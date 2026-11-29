@@ -163,7 +163,7 @@ const syncing = computed(
 )
 const ready = ref(false)
 const loadError = ref('')
-const error = computed(() => loadError.value || task.error.value)
+const error = computed(() => loadError.value)
 let generation = 0
 async function load(notify = false) {
 	if (modeQuery.data.value !== 'starlight') return

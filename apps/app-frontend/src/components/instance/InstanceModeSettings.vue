@@ -3,6 +3,7 @@ import { ButtonStyled, defineMessages, useVIntl } from '@modrinth/ui'
 import { computed, watch } from 'vue'
 
 import InstanceModeOptions from '@/components/instance/InstanceModeOptions.vue'
+import { isHostedInstallErrorHandled } from '@/composables/hosted-install-errors'
 import { useInstanceMode, useSetInstanceMode } from '@/composables/useInstanceMode'
 import type { InstanceMode } from '@/helpers/hosted-packs'
 
@@ -22,11 +23,12 @@ const saving = computed(
 	() => save.isPending.value && save.variables.value?.instanceId === props.instanceId,
 )
 const selection = computed(() => (saving.value ? save.variables.value?.mode : query.data.value))
-const failure = computed(
-	() =>
+const failure = computed(() => {
+	const error =
 		query.error.value ??
-		(save.variables.value?.instanceId === props.instanceId ? save.error.value : null),
-)
+		(save.variables.value?.instanceId === props.instanceId ? save.error.value : null)
+	return isHostedInstallErrorHandled(error) ? null : error
+})
 function select(mode: InstanceMode) {
 	if (props.disabled || saving.value || !query.data.value || query.data.value === mode) return
 	save.mutate({ instanceId: props.instanceId, mode })

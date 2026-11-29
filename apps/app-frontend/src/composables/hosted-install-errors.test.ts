@@ -57,6 +57,17 @@ test('concurrent sync callers share one final error and one dialog', async () =>
 	)
 })
 
+test('sync while Minecraft is running reports a handled busy dialog with retry', async () => {
+	platform.hostedTestSync = async () => {
+		throw new Error('Invalid input: Close Minecraft before synchronizing its modpack')
+	}
+	await assert.rejects(runHostedSync('running-game'), (error) => isHostedInstallErrorHandled(error))
+	const failure = hostedInstallFailures.value[0]!
+	assert.equal(failure.kind, 'busy')
+	assert.equal(failure.instanceId, 'running-game')
+	assert.equal(typeof failure.retry, 'function')
+})
+
 test('creation retry remembers the selected directory before an instance exists', async () => {
 	const roots: Array<string | null | undefined> = []
 	platform.hostedTestCreate = async (root) => {
