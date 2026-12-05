@@ -33,6 +33,27 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.5-beta4',
+		version: '1.0.5-beta4',
+		publishedAt: '2026-12-05',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.5-beta4',
+			'zh-CN': 'Starlight Launcher 1.0.5-beta4',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US': 'Fixed missing SHA-512 hashes for CurseForge files in exported modpacks.',
+					'zh-CN': '修复导出整合包时 CurseForge 文件缺少 SHA-512 校验值的问题。',
+				},
+				{
+					'en-US': 'Fixed hosted modpack synchronization errors not appearing in a dialog.',
+					'zh-CN': '修复托管整合包同步失败时未显示错误弹窗的问题。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.5-beta3',
 		version: '1.0.5-beta3',
 		publishedAt: '2026-11-27',

@@ -16,8 +16,9 @@ use async_zip::tokio::write::ZipFileWriter;
 use async_zip::{Compression, DeflateOption, ZipEntryBuilder};
 use futures::io::AsyncWriteExt;
 use path_util::SafeRelativeUtf8UnixPathBuf;
+use sha2::{Digest, Sha512};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 
@@ -580,9 +581,10 @@ async fn create_mrpack_json_inner(
                 _ => {}
             }
         }
-        let Some((hashes, download)) = remote else {
+        let Some((mut hashes, download)) = remote else {
             continue;
         };
+        complete_export_hashes(&disk_path, disk_size, &mut hashes).await?;
         let relative_path = path.as_str().replace('\\', "/");
         let Ok(path) = mrpack_relative_path(&original_content_relative_path(
             &relative_path,
@@ -616,6 +618,52 @@ async fn create_mrpack_json_inner(
     })
 }
 
+/// Supply missing hashes from the same local bytes that matched the provider.
+async fn complete_export_hashes(
+    path: &Path,
+    expected_size: u64,
+    hashes: &mut HashMap<PackFileHash, String>,
+) -> crate::Result<()> {
+    if hashes
+        .get(&PackFileHash::Sha512)
+        .is_some_and(|hash| !hash.trim().is_empty())
+    {
+        return Ok(());
+    }
+    let mut file = File::open(path)
+        .await
+        .map_err(|e| IOError::with_path(e, path))?;
+    let mut sha1 = sha1_smol::Sha1::new();
+    let mut sha512 = Sha512::new();
+    let mut size = 0_u64;
+    let mut buffer = vec![0; COPY_BUFFER_SIZE];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .await
+            .map_err(|e| IOError::with_path(e, path))?;
+        if count == 0 {
+            break;
+        }
+        size += count as u64;
+        sha1.update(&buffer[..count]);
+        sha512.update(&buffer[..count]);
+    }
+    if size != expected_size
+        || !hashes.get(&PackFileHash::Sha1).is_some_and(|expected| {
+            expected.eq_ignore_ascii_case(&sha1.digest().to_string())
+        })
+    {
+        return Err(crate::ErrorKind::InputError(format!(
+            "File changed while exporting modpack: {}",
+            path.display()
+        ))
+        .into());
+    }
+    hashes.insert(PackFileHash::Sha512, format!("{:x}", sha512.finalize()));
+    Ok(())
+}
+
 #[async_recursion::async_recursion]
 async fn add_all_recursive_folder_paths(
     folder: &PathBuf,
@@ -640,9 +688,49 @@ async fn add_all_recursive_folder_paths(
 
 #[cfg(test)]
 mod tests {
+    use crate::pack::install_from::PackFileHash;
     use crate::state::{CreateDirectLinkInstance, State};
+    use std::collections::HashMap;
     use std::sync::Arc;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn export_fills_missing_sha512_from_matching_local_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mod.jar");
+        std::fs::write(&path, b"abc").unwrap();
+        let mut hashes = HashMap::from([(
+            PackFileHash::Sha1,
+            "a9993e364706816aba3e25717850c26c9cd0d89d".to_string(),
+        )]);
+        super::complete_export_hashes(&path, 3, &mut hashes)
+            .await
+            .unwrap();
+        assert_eq!(
+            hashes[&PackFileHash::Sha512],
+            concat!(
+                "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a",
+                "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn export_rejects_file_changed_after_sha1_matching() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mod.jar");
+        std::fs::write(&path, b"xyz").unwrap();
+        let mut hashes = HashMap::from([(
+            PackFileHash::Sha1,
+            "a9993e364706816aba3e25717850c26c9cd0d89d".to_string(),
+        )]);
+        assert!(
+            super::complete_export_hashes(&path, 3, &mut hashes)
+                .await
+                .is_err()
+        );
+        assert!(!hashes.contains_key(&PackFileHash::Sha512));
+    }
 
     #[test]
     fn mrpack_paths_normalize_windows_separators() {
