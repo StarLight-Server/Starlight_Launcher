@@ -529,19 +529,11 @@ async fn update_persisted_operation(
 }
 
 async fn store_restore_preview(
+    pool: &SqlitePool,
     operation_id: Uuid,
     preview: &BackupRestorePreview,
-) {
-    if !State::initialized() {
-        return;
-    }
-    let Ok(state) = State::get().await else {
-        return;
-    };
-    let Ok(Some((_, pool))) = open_repository(&state, false).await else {
-        return;
-    };
-    let _ = sqlx::query(
+) -> crate::Result<()> {
+    let update = sqlx::query(
         "UPDATE backup_operations SET preview_added_files = ?,
          preview_modified_files = ?, preview_deleted_files = ?,
          preview_plan_token = ? WHERE id = ?",
@@ -551,9 +543,15 @@ async fn store_restore_preview(
     .bind(preview.deleted_files as i64)
     .bind(&preview.plan_token)
     .bind(operation_id.to_string())
-    .execute(&pool)
-    .await;
-    pool.close().await;
+    .execute(pool)
+    .await?;
+    if update.rows_affected() != 1 {
+        return Err(crate::ErrorKind::FSError(
+            "Restore preview operation is no longer available".to_string(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 pub async fn list_operations(
@@ -2757,82 +2755,135 @@ pub async fn start_restore_preview(snapshot_id: &str) -> crate::Result<Uuid> {
         Some(snapshot_id),
     )
     .await?;
-    let (cancellation, cancellable) =
-        register_backup_operation(operation_id, &instance_id);
+    let operation =
+        RestoreOperation::register(operation_id, instance_id, total_bytes);
     let snapshot_id = snapshot_id.to_string();
     tokio::spawn(async move {
-        let progress = RestorePreviewProgress {
-            operation_id,
-            instance_id: instance_id.clone(),
-            total_bytes,
-            cancellation: cancellation.clone(),
-        };
-        let result = preview_restore_inner(&snapshot_id, Some(&progress)).await;
-        let (stage, final_state, processed_bytes, message, state) =
-            match &result {
-                Ok(preview) => {
-                    store_restore_preview(operation_id, preview).await;
-                    (
-                        InstanceBackupProgressStage::Completed,
-                        InstanceBackupOperationFinalState::Completed,
-                        total_bytes,
-                        None,
-                        BackupOperationState::Completed,
-                    )
-                }
-                Err(error) if cancellation.is_cancelled() => (
-                    InstanceBackupProgressStage::Cancelled,
-                    InstanceBackupOperationFinalState::Cancelled,
-                    0,
-                    Some(error.to_string()),
-                    BackupOperationState::Cancelled,
-                ),
-                Err(error) => (
-                    InstanceBackupProgressStage::Failed,
-                    InstanceBackupOperationFinalState::Failed,
-                    0,
-                    Some(error.to_string()),
-                    BackupOperationState::Failed,
-                ),
-            };
-        cancellable.store(false, Ordering::Release);
-        update_persisted_operation(
-            operation_id,
-            state,
-            Some(processed_bytes),
-            Some(total_bytes),
-            Some(false),
-            message.as_deref(),
-            Some(&snapshot_id),
-        )
-        .await;
-        emit_backup_progress(
-            operation_id,
-            Some(&instance_id),
-            InstanceBackupOperationType::RestorePreview,
-            stage,
-            processed_bytes,
-            total_bytes,
-            Some(final_state),
-            Some(&snapshot_id),
-            message,
-        )
-        .await;
-        unregister_backup_operation(&instance_id, operation_id);
+        let result =
+            preview_restore_inner(&snapshot_id, Some(&operation)).await;
+        operation
+            .finish(
+                InstanceBackupOperationType::RestorePreview,
+                snapshot_id,
+                result.map(|_| ()),
+            )
+            .await;
     });
     Ok(operation_id)
 }
 
-struct RestorePreviewProgress {
+struct RestoreOperation {
     operation_id: Uuid,
     instance_id: String,
     total_bytes: u64,
     cancellation: CancellationToken,
+    cancellable: Arc<AtomicBool>,
+}
+
+impl RestoreOperation {
+    fn register(
+        operation_id: Uuid,
+        instance_id: String,
+        total_bytes: u64,
+    ) -> Self {
+        let (cancellation, cancellable) =
+            register_backup_operation(operation_id, &instance_id);
+        Self {
+            operation_id,
+            instance_id,
+            total_bytes,
+            cancellation,
+            cancellable,
+        }
+    }
+
+    /// A successful cancellation owns the same flag as preview publication
+    /// and the first restore write, including plans with no changed paths.
+    fn finish_validation(&self) -> crate::Result<()> {
+        if self.cancellable.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        // The cancelling thread can still be between the flag and the token.
+        self.cancellation.cancel();
+        Err(crate::ErrorKind::OtherError(
+            "Backup restore was canceled".to_string(),
+        )
+        .into())
+    }
+
+    fn final_event(
+        &self,
+        operation_type: InstanceBackupOperationType,
+        snapshot_id: String,
+        result: crate::Result<()>,
+    ) -> (BackupOperationState, InstanceBackupProgressPayload) {
+        let (stage, final_state, processed_bytes, message, state) = match result
+        {
+            Ok(()) => (
+                InstanceBackupProgressStage::Completed,
+                InstanceBackupOperationFinalState::Completed,
+                self.total_bytes,
+                None,
+                BackupOperationState::Completed,
+            ),
+            Err(error) if self.cancellation.is_cancelled() => (
+                InstanceBackupProgressStage::Cancelled,
+                InstanceBackupOperationFinalState::Cancelled,
+                0,
+                Some(error.to_string()),
+                BackupOperationState::Cancelled,
+            ),
+            Err(error) => (
+                InstanceBackupProgressStage::Failed,
+                InstanceBackupOperationFinalState::Failed,
+                0,
+                Some(error.to_string()),
+                BackupOperationState::Failed,
+            ),
+        };
+        (
+            state,
+            InstanceBackupProgressPayload {
+                operation_id: self.operation_id,
+                instance_id: Some(self.instance_id.clone()),
+                operation_type,
+                stage,
+                processed_bytes,
+                total_bytes: self.total_bytes,
+                final_state: Some(final_state),
+                snapshot_id: Some(snapshot_id),
+                message,
+            },
+        )
+    }
+
+    async fn finish(
+        self,
+        operation_type: InstanceBackupOperationType,
+        snapshot_id: String,
+        result: crate::Result<()>,
+    ) {
+        self.cancellable.store(false, Ordering::Release);
+        let (state, event) =
+            self.final_event(operation_type, snapshot_id, result);
+        update_persisted_operation(
+            self.operation_id,
+            state,
+            Some(event.processed_bytes),
+            Some(self.total_bytes),
+            Some(false),
+            event.message.as_deref(),
+            event.snapshot_id.as_deref(),
+        )
+        .await;
+        let _ = crate::event::emit::emit_instance_backup_progress(event).await;
+        unregister_backup_operation(&self.instance_id, self.operation_id);
+    }
 }
 
 async fn preview_restore_inner(
     snapshot_id: &str,
-    progress: Option<&RestorePreviewProgress>,
+    progress: Option<&RestoreOperation>,
 ) -> crate::Result<BackupRestorePreview> {
     let state = State::get().await?;
     let (instance_id, _) = snapshot_operation_metadata(snapshot_id).await?;
@@ -2856,6 +2907,11 @@ async fn preview_restore_inner(
     let plan =
         build_restore_plan(snapshot_id, &instance_id, &root, &pool, progress)
             .await?;
+    if let Some(operation) = progress {
+        operation.finish_validation()?;
+        store_restore_preview(&pool, operation.operation_id, &plan.preview)
+            .await?;
+    }
     pool.close().await;
     Ok(plan.preview)
 }
@@ -2874,14 +2930,14 @@ pub async fn restore_snapshot(
         Some(snapshot_id),
     )
     .await?;
-    let (cancellation, cancellable) =
-        register_backup_operation(operation_id, &instance_id);
+    let operation =
+        RestoreOperation::register(operation_id, instance_id, total_bytes);
     let snapshot_id = snapshot_id.to_string();
     let plan_token = plan_token.to_string();
     tokio::spawn(async move {
         emit_backup_progress(
             operation_id,
-            Some(&instance_id),
+            Some(&operation.instance_id),
             InstanceBackupOperationType::Restore,
             InstanceBackupProgressStage::Validating,
             0,
@@ -2891,74 +2947,11 @@ pub async fn restore_snapshot(
             None,
         )
         .await;
-        if cancellation.is_cancelled() {
-            update_persisted_operation(
-                operation_id,
-                BackupOperationState::Cancelled,
-                Some(0),
-                Some(total_bytes),
-                Some(false),
-                Some("Backup restore was canceled"),
-                Some(&snapshot_id),
-            )
+        let result =
+            restore_snapshot_inner(&snapshot_id, &plan_token, &operation).await;
+        operation
+            .finish(InstanceBackupOperationType::Restore, snapshot_id, result)
             .await;
-            unregister_backup_operation(&instance_id, operation_id);
-            return;
-        }
-        let result = restore_snapshot_inner(
-            &snapshot_id,
-            &plan_token,
-            &cancellable,
-            operation_id,
-        )
-        .await;
-        let (stage, final_state, processed_bytes, message, state) = match result
-        {
-            Ok(()) => (
-                InstanceBackupProgressStage::Completed,
-                InstanceBackupOperationFinalState::Completed,
-                total_bytes,
-                None,
-                BackupOperationState::Completed,
-            ),
-            Err(error) if cancellation.is_cancelled() => (
-                InstanceBackupProgressStage::Cancelled,
-                InstanceBackupOperationFinalState::Cancelled,
-                0,
-                Some(error.to_string()),
-                BackupOperationState::Cancelled,
-            ),
-            Err(error) => (
-                InstanceBackupProgressStage::Failed,
-                InstanceBackupOperationFinalState::Failed,
-                0,
-                Some(error.to_string()),
-                BackupOperationState::Failed,
-            ),
-        };
-        update_persisted_operation(
-            operation_id,
-            state,
-            Some(processed_bytes),
-            Some(total_bytes),
-            Some(false),
-            message.as_deref(),
-            Some(&snapshot_id),
-        )
-        .await;
-        emit_backup_progress(
-            operation_id,
-            Some(&instance_id),
-            InstanceBackupOperationType::Restore,
-            stage,
-            processed_bytes,
-            total_bytes,
-            Some(final_state),
-            Some(&snapshot_id),
-            message,
-        )
-        .await;
-        unregister_backup_operation(&instance_id, operation_id);
     });
     Ok(operation_id)
 }
@@ -2968,7 +2961,7 @@ async fn build_restore_plan(
     expected_instance_id: &str,
     root: &Path,
     pool: &SqlitePool,
-    progress: Option<&RestorePreviewProgress>,
+    progress: Option<&RestoreOperation>,
 ) -> crate::Result<RestorePlan> {
     let (instance_id, scope_mode): (String, String) = sqlx::query_as(
         "SELECT instance_id, scope_mode FROM backup_snapshots WHERE id = ?",
@@ -3120,7 +3113,7 @@ async fn scan_restore_entries(
     whole_root: bool,
     selected_roots: &[(String, bool)],
     exclusions: &[BackupExclusion],
-    progress: Option<&RestorePreviewProgress>,
+    progress: Option<&RestoreOperation>,
 ) -> crate::Result<BTreeMap<String, RestoreEntry>> {
     let mut pending = Vec::new();
     if whole_root {
@@ -3528,9 +3521,15 @@ async fn apply_restore_roots(
 async fn restore_snapshot_inner(
     snapshot_id: &str,
     expected_plan_token: &str,
-    cancellable: &AtomicBool,
-    operation_id: Uuid,
+    operation: &RestoreOperation,
 ) -> crate::Result<()> {
+    if operation.cancellation.is_cancelled() {
+        return Err(crate::ErrorKind::OtherError(
+            "Backup restore was canceled".to_string(),
+        )
+        .into());
+    }
+    let operation_id = operation.operation_id;
     let state = State::get().await?;
     let (instance_id, _) = snapshot_operation_metadata(snapshot_id).await?;
     let _maintenance_guard = lock_instance_maintenance(&instance_id).await;
@@ -3561,16 +3560,10 @@ async fn restore_snapshot_inner(
         )
         .into());
     }
+    operation.finish_validation()?;
     if plan.roots.is_empty() {
         pool.close().await;
         return Ok(());
-    }
-    if !cancellable.swap(false, Ordering::AcqRel) {
-        pool.close().await;
-        return Err(crate::ErrorKind::OtherError(
-            "Backup restore was canceled".to_string(),
-        )
-        .into());
     }
     update_persisted_operation(
         operation_id,
@@ -4509,6 +4502,156 @@ mod tests {
                 .unwrap(),
             b"current"
         );
+    }
+
+    async fn unchanged_snapshot() -> (tempfile::TempDir, BackupSnapshot) {
+        use crate::state::test_fixtures::{global_state, unmanaged_instance};
+
+        let state = global_state().await;
+        let instance = unmanaged_instance(&state, "backup").await.instance;
+        crate::state::instances::commands::set_instance_install_stage(
+            &instance.id,
+            crate::state::InstanceInstallStage::Installed,
+            &state.pool,
+        )
+        .await
+        .unwrap();
+        // Keep launcher metadata outside the game directory so the scan
+        // completes without entering its per-file cancellation check.
+        let game = tempfile::tempdir().unwrap();
+        sqlx::query("UPDATE instances SET game_dir_override = ? WHERE id = ?")
+            .bind(game.path().to_string_lossy().as_ref())
+            .bind(&instance.id)
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let (_, root) = instance_and_root(&instance.id, &state).await.unwrap();
+        assert!(std::fs::read_dir(root).unwrap().next().is_none());
+        enable(&instance.id, vec![]).await.unwrap();
+        let snapshot = create_snapshot(
+            &instance.id,
+            Uuid::new_v4(),
+            CancellationToken::new(),
+            Arc::new(AtomicBool::new(true)),
+        )
+        .await
+        .unwrap();
+        (game, snapshot)
+    }
+
+    async fn finished_operation(instance: &str, id: Uuid) -> BackupOperation {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while has_active_instance_operation(instance) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("backup task should finalize and unregister");
+        list_operations(Some(instance), false)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|operation| operation.id == id)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn cancelled_preview_never_publishes_an_empty_plan() {
+        let (_game, snapshot) = Box::pin(unchanged_snapshot()).await;
+        let instance = &snapshot.instance_id;
+        let guard = lock_instance_maintenance(instance).await;
+        let id = start_restore_preview(&snapshot.id).await.unwrap();
+        assert!(cancel_backup(id).await.unwrap());
+        drop(guard);
+        let operation = finished_operation(instance, id).await;
+        assert_eq!(operation.state, BackupOperationState::Cancelled);
+        assert!(operation.cancel_requested);
+        assert!(!operation.cancellable);
+        assert!(operation.restore_preview.is_none());
+
+        let retry = start_restore_preview(&snapshot.id).await.unwrap();
+        let completed = finished_operation(instance, retry).await;
+        assert_eq!(completed.state, BackupOperationState::Completed);
+        assert!(completed.restore_preview.is_some());
+        assert!(!cancel_backup(retry).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn cancelled_restore_cannot_complete_an_unchanged_plan() {
+        let (_game, snapshot) = Box::pin(unchanged_snapshot()).await;
+        let preview = preview_restore_inner(&snapshot.id, None).await.unwrap();
+        let operation = RestoreOperation::register(
+            Uuid::new_v4(),
+            snapshot.instance_id.clone(),
+            snapshot.logical_size,
+        );
+        // The cancel request won the flag just before signalling its token.
+        operation.cancellable.store(false, Ordering::Release);
+        let result = restore_snapshot_inner(
+            &snapshot.id,
+            &preview.plan_token,
+            &operation,
+        )
+        .await;
+        assert!(result.unwrap_err().to_string().contains("canceled"));
+        assert!(operation.cancellation.is_cancelled());
+        unregister_backup_operation(
+            &operation.instance_id,
+            operation.operation_id,
+        );
+
+        let retry = restore_snapshot(&snapshot.id, &preview.plan_token)
+            .await
+            .unwrap();
+        let completed = finished_operation(&snapshot.instance_id, retry).await;
+        assert_eq!(completed.state, BackupOperationState::Completed);
+        assert!(!completed.cancellable);
+    }
+
+    #[tokio::test]
+    async fn early_restore_cancellation_reports_a_terminal_event() {
+        let id = Uuid::new_v4();
+        let operation = RestoreOperation::register(id, id.to_string(), 42);
+        assert!(cancel_backup(id).await.unwrap());
+        let result =
+            restore_snapshot_inner("snapshot", "unused", &operation).await;
+        let (state, event) = operation.final_event(
+            InstanceBackupOperationType::Restore,
+            "snapshot".to_string(),
+            result,
+        );
+        assert_eq!(state, BackupOperationState::Cancelled);
+        assert_eq!(event.operation_id, id);
+        assert_eq!(event.snapshot_id.as_deref(), Some("snapshot"));
+        assert_eq!(event.processed_bytes, 0);
+        assert_eq!(event.total_bytes, 42);
+        assert!(matches!(
+            event.stage,
+            InstanceBackupProgressStage::Cancelled
+        ));
+        assert!(matches!(
+            event.final_state,
+            Some(InstanceBackupOperationFinalState::Cancelled)
+        ));
+        unregister_backup_operation(&operation.instance_id, id);
+    }
+
+    #[tokio::test]
+    async fn preview_requires_a_persisted_operation() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = empty_restore_snapshot(temp.path()).await;
+        let preview = compare_restore_entries(
+            "snapshot",
+            BTreeMap::new(),
+            BTreeMap::new(),
+        )
+        .preview;
+        assert!(
+            store_restore_preview(&pool, Uuid::new_v4(), &preview)
+                .await
+                .is_err()
+        );
+        pool.close().await;
     }
 
     #[tokio::test]
