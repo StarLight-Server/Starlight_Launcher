@@ -1361,7 +1361,8 @@ async fn synchronize_with_progress(
             .await?
             .effective_max_concurrent_downloads()
             .clamp(1, MAX_HOSTED_CONCURRENT_FILES);
-        let current = std::sync::Mutex::new(BTreeMap::<String, u64>::new());
+        let current =
+            std::sync::Mutex::new(progress::DownloadBytes::new(total_files));
         let completed = AtomicUsize::new(0);
         progress.download(
             0,
@@ -1369,8 +1370,9 @@ async fn synchronize_with_progress(
             &format!("文件 0/{total_files}"),
             true,
         );
-        downloaded += control::collect_downloads(stream::iter(pending_downloads.into_values().map(
-            |(file, url, object)| {
+        let jobs = pending_downloads.into_values().enumerate();
+        downloaded += control::collect_downloads(stream::iter(jobs.map(
+            |(index, (file, url, object))| {
                 let current = &current;
                 let completed = &completed;
                 let state = &state;
@@ -1402,14 +1404,12 @@ async fn synchronize_with_progress(
                     };
                     let file_size = file.size;
                     let file_path = file.path.clone();
-                    let progress_key = file.path.clone();
                     let mut on_progress = |received: u64, _total: u64| {
                         let mut bytes = current
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        bytes.insert(progress_key.clone(), received.min(file_size));
                         progress.download(
-                            bytes.values().sum(),
+                            bytes.update(index, received, file_size),
                             total_bytes,
                             &format!(
                                 "文件 {}/{} · {}",
@@ -1450,8 +1450,7 @@ async fn synchronize_with_progress(
                         let mut bytes = current
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        bytes.insert(progress_key, file_size);
-                        bytes.values().sum()
+                        bytes.update(index, file_size, file_size)
                     };
                     progress.download(
                         completed_bytes,

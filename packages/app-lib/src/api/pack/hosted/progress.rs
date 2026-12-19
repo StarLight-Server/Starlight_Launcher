@@ -12,9 +12,44 @@ pub(super) struct PackProgress {
     last_update: Mutex<Instant>,
 }
 
+/// Download callbacks report an absolute position that can decrease on retry.
+pub(super) struct DownloadBytes {
+    positions: Vec<u64>,
+    total: u64,
+}
+
+impl DownloadBytes {
+    pub fn new(files: usize) -> Self {
+        Self {
+            positions: vec![0; files],
+            total: 0,
+        }
+    }
+
+    pub fn update(&mut self, index: usize, received: u64, size: u64) -> u64 {
+        let position = &mut self.positions[index];
+        let next = received.min(size);
+        self.total = self.total - *position + next;
+        *position = next;
+        self.total
+    }
+}
+
 #[cfg(all(test, not(feature = "tauri")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_bytes_handle_interleaved_retries_and_duplicate_completion() {
+        let mut bytes = DownloadBytes::new(3);
+        assert_eq!(bytes.update(1, 3, 10), 3);
+        assert_eq!(bytes.update(0, 8, 8), 11);
+        assert_eq!(bytes.update(1, 3, 10), 11);
+        assert_eq!(bytes.update(1, 0, 10), 8);
+        assert_eq!(bytes.update(2, 100, 6), 14);
+        assert_eq!(bytes.update(1, 10, 10), 24);
+        assert_eq!(bytes.update(1, 10, 10), 24);
+    }
 
     #[tokio::test]
     async fn phases_and_failure_remain_in_snapshots_until_the_task_ends() {

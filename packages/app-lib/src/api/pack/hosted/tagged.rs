@@ -690,7 +690,8 @@ pub(super) async fn download(
         .clamp(1, 16);
     let batch_id = uuid::Uuid::new_v4().to_string();
     let total = files.iter().map(|(file, _, _)| file.size).sum::<u64>();
-    let current = std::sync::Mutex::new(BTreeMap::<String, u64>::new());
+    let current =
+        std::sync::Mutex::new(progress::DownloadBytes::new(files.len()));
     let mut work = Vec::new();
     for (file, url, object) in files {
         let bar = init_loading(
@@ -708,8 +709,9 @@ pub(super) async fn download(
         set_loading(&bar, 0, file.size, "等待下载")?;
         work.push((file, url, object, bar));
     }
+    let jobs = work.into_iter().enumerate();
     control::collect_downloads(
-        stream::iter(work.into_iter().map(|(file, url, object, bar)| {
+        stream::iter(jobs.map(|(index, (file, url, object, bar))| {
             let current = &current;
             let state = &state;
             async move {
@@ -729,12 +731,8 @@ pub(super) async fn download(
                                 "正在下载",
                             );
                             let mut bytes = current.lock().unwrap();
-                            bytes.insert(
-                                file.path.clone(),
-                                received.min(file.size),
-                            );
                             progress.download(
-                                bytes.values().sum(),
+                                bytes.update(index, received, file.size),
                                 total,
                                 "标签 Mod",
                                 false,
@@ -758,6 +756,15 @@ pub(super) async fn download(
                     .await?;
                     ensure_session(auth).await?;
                     set_loading(&bar, file.size, file.size, "下载完成")?;
+                    // Cache hits and shared downloads can complete without a callback.
+                    let mut bytes = current.lock().unwrap();
+                    let received = bytes.update(index, file.size, file.size);
+                    progress.download(
+                        received,
+                        total,
+                        "标签 Mod",
+                        received == total,
+                    );
                     Ok::<_, crate::Error>(file.size)
                 }
                 .await;
