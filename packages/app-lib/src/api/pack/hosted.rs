@@ -693,6 +693,12 @@ async fn apply_files(
                         live.display()
                     ))
                 })?;
+            if hash(&staged_path).await?.as_ref() != Some(next) {
+                return Err(invalid(format!(
+                    "整合包文件在应用前校验失败，请重试同步：{}",
+                    action.path
+                )));
+            }
             staged.as_file().sync_all().map_err(|error| {
                 crate::Error::from(crate::util::io::IOError::with_path(
                     error,
@@ -703,7 +709,7 @@ async fn apply_files(
                     staged_path.display()
                 ))
             })?;
-            staged.persist(&live).map_err(|error| {
+            staged.persist_noclobber(&live).map_err(|error| {
                 crate::Error::from(error.error).with_context(format!(
                     "提交整合包文件失败；临时文件：{}；目标文件：{}",
                     staged_path.display(),
@@ -731,8 +737,24 @@ async fn restore_files(
         let live = target(root, &action.path)?;
         let backup = target(root, &format!("{}/{}", backup_dir, action.path))?;
         if backup.is_file() {
-            if live.exists() {
-                tokio::fs::remove_file(&live).await?;
+            if action.old_hash.is_none()
+                || hash(&backup).await? != action.old_hash
+            {
+                return Err(invalid(format!(
+                    "整合包备份校验失败，已保留现有文件：{}",
+                    backup.display()
+                )));
+            }
+            if let Some(current) = hash(&live).await? {
+                if action.old_hash.as_ref() == Some(&current) {
+                    continue;
+                }
+                if action.next_hash.as_ref() != Some(&current) {
+                    return Err(invalid(format!(
+                        "整合包更新中断后文件已被修改，请先将其移至其他位置再重试恢复：{}",
+                        live.display()
+                    )));
+                }
             }
             tokio::fs::create_dir_all(live.parent().unwrap()).await?;
             tokio::fs::rename(backup, live).await?;
@@ -1827,6 +1849,50 @@ mod tests {
             InstanceMode::StarLight
         );
     }
+    #[tokio::test]
+    async fn corrupted_cache_cannot_replace_an_installed_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let cache = root.join(".starlight-pack-cache");
+        std::fs::create_dir(&cache).unwrap();
+        let live = root.join("existing.jar");
+        std::fs::write(&live, b"old").unwrap();
+        let expected = format!("{:x}", Sha256::digest(b"new"));
+        std::fs::write(cache.join(&expected), b"bad").unwrap();
+        let actions = [Action {
+            path: "existing.jar".into(),
+            old_hash: hash(&live).await.unwrap(),
+            next_hash: Some(expected),
+        }];
+        let backup = ".starlight-pack-backup-corrupted-object";
+        assert!(apply_files(root, &cache, backup, &actions).await.is_err());
+        restore_files(root, backup, &actions).await.unwrap();
+        assert_eq!(std::fs::read(live).unwrap(), b"old");
+    }
+
+    #[tokio::test]
+    async fn recovery_preserves_edits_made_after_an_interrupted_update() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let backup = ".starlight-pack-backup-edited";
+        let saved = root.join(backup).join("options.txt");
+        let live = root.join("options.txt");
+        std::fs::create_dir(root.join(backup)).unwrap();
+        std::fs::write(&saved, b"old").unwrap();
+        std::fs::write(&live, b"user edit").unwrap();
+        let actions = [Action {
+            path: "options.txt".into(),
+            old_hash: hash(&saved).await.unwrap(),
+            next_hash: Some(format!("{:x}", Sha256::digest(b"new"))),
+        }];
+        assert!(restore_files(root, backup, &actions).await.is_err());
+        assert_eq!(std::fs::read(&live).unwrap(), b"user edit");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"old");
+        std::fs::rename(&live, root.join("user-copy.txt")).unwrap();
+        restore_files(root, backup, &actions).await.unwrap();
+        assert_eq!(std::fs::read(live).unwrap(), b"old");
+    }
+
     #[tokio::test]
     async fn partial_update_recovers_modified_added_and_removed_files() {
         let directory = tempfile::tempdir().unwrap();
