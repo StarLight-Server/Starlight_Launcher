@@ -922,7 +922,8 @@ async function uploadTicketForInstance(instanceId: string): Promise<LogShareTick
 }
 
 async function recordShared(
-	entry: Pick<SharedLogInput, 'id' | 'url' | 'raw' | 'token' | 'provider' | 'truncated'>,
+	instance: Partial<MinecraftLaunchErrorPayload>,
+	entry: SharedLogInput,
 ): Promise<void> {
 	try {
 		await record_shared_log({
@@ -931,8 +932,8 @@ async function recordShared(
 			raw: entry.raw,
 			token: entry.token,
 			provider: entry.provider,
-			instance_id: payload.value.instance_id ?? null,
-			instance_name: payload.value.instance_name ?? null,
+			instance_id: instance.instance_id ?? null,
+			instance_name: instance.instance_name ?? null,
 			truncated: entry.truncated,
 			created_at: Math.floor(Date.now() / 1000),
 		})
@@ -972,14 +973,16 @@ async function shareDiagnostic(): Promise<void> {
 	const stale = () => version !== analysisVersion
 	sharing.value = true
 	shareUrl.value = ''
-	const instanceId = payload.value.instance_id!
+	// A completed upload belongs to its original instance even if another
+	// crash replaces the modal while the upload or clipboard is pending.
+	const instance = payload.value
+	const instanceId = instance.instance_id!
 	try {
 		if (logShareSettings.value.share_provider === 'logshare') {
 			const ticket = await uploadTicketForInstance(instanceId)
-			if (stale()) return
 			if (ticket?.url) {
-				shareUrl.value = ticket.url
-				await recordShared({
+				if (!stale()) shareUrl.value = ticket.url
+				await recordShared(instance, {
 					id: ticket.id,
 					url: ticket.url,
 					raw: ticket.raw,
@@ -987,9 +990,10 @@ async function shareDiagnostic(): Promise<void> {
 					provider: 'logshare',
 					truncated: false,
 				})
-				await copyToClipboard(ticket.url)
+				if (!stale()) await copyToClipboard(ticket.url)
 				return
 			}
+			if (stale()) return
 			addNotification({
 				title: formatMessage(messages.shareFallback),
 				type: 'warning',
@@ -1005,28 +1009,7 @@ async function shareDiagnostic(): Promise<void> {
 			return
 		}
 		const result = await shareLogs(client, shareContent)
-		if (stale()) return
-		if (result.truncated) {
-			addNotification({
-				title: formatMessage(messages.shareTruncated),
-				type: 'warning',
-			})
-		}
-		if (!stale()) shareUrl.value = result.url
-		try {
-			await navigator.clipboard.writeText(result.url)
-			addNotification({
-				title: formatMessage(messages.shareCopied),
-				type: 'success',
-			})
-		} catch (error) {
-			console.error('Failed to copy shared diagnostic URL', error)
-			addNotification({
-				title: formatMessage(messages.shareReady),
-				type: 'success',
-			})
-		}
-		await recordShared({
+		await recordShared(instance, {
 			id: result.url,
 			url: result.url,
 			raw: '',
@@ -1034,7 +1017,17 @@ async function shareDiagnostic(): Promise<void> {
 			provider: 'mclogs',
 			truncated: result.truncated,
 		})
+		if (stale()) return
+		if (result.truncated) {
+			addNotification({
+				title: formatMessage(messages.shareTruncated),
+				type: 'warning',
+			})
+		}
+		shareUrl.value = result.url
+		await copyToClipboard(result.url)
 	} catch (error) {
+		if (stale()) return
 		console.error('Failed to share crash diagnostic', error)
 		addNotification({
 			title: formatMessage(messages.shareFailed),
