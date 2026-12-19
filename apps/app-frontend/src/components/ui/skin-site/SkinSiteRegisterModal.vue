@@ -9,12 +9,8 @@ import {
 } from '@modrinth/ui'
 import { computed, onUnmounted, ref } from 'vue'
 
-import { reloadSkinSiteSession, signInSkinSite } from '@/composables/skin-site-session'
-import {
-	skinSiteRegister,
-	skinSiteRegisterCondition,
-	skinSiteRegisterEmailVerify,
-} from '@/helpers/skin-site-api'
+import { registerSkinSite } from '@/composables/skin-site-session'
+import { skinSiteRegisterCondition, skinSiteRegisterEmailVerify } from '@/helpers/skin-site-api'
 
 import SkinSiteCaptchaModal from './SkinSiteCaptchaModal.vue'
 
@@ -174,7 +170,7 @@ function beginRegister() {
 async function onCaptchaVerified(clientId: string) {
 	working.value = true
 	try {
-		const result = await skinSiteRegister({
+		const result = await registerSkinSite({
 			email: email.value.trim(),
 			emailVerifyCode: code.value.trim(),
 			password: password.value,
@@ -183,12 +179,9 @@ async function onCaptchaVerified(clientId: string) {
 			clientId,
 		})
 		if (!result.success) {
-			handleError(new Error(result.errorMessage))
+			if (result.errorType !== 'Superseded') handleError(new Error(result.errorMessage))
 			return
 		}
-		// Registration returns a JWT; persist it through the normal sign-in path.
-		await signInSkinSite({ username: result.payload.username, password: password.value, clientId })
-		await reloadSkinSiteSession()
 		addNotification({ type: 'success', title: formatMessage(messages.success) })
 		modal.value?.hide()
 		emit('signed-in')

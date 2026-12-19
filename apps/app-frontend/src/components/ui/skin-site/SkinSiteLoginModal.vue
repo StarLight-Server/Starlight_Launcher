@@ -9,7 +9,7 @@ import {
 } from '@modrinth/ui'
 import { computed, ref } from 'vue'
 
-import { reloadSkinSiteSession, signInSkinSite } from '@/composables/skin-site-session'
+import { signInSkinSite } from '@/composables/skin-site-session'
 
 import SkinSiteCaptchaModal from './SkinSiteCaptchaModal.vue'
 import SkinSitePasswordResetModal from './SkinSitePasswordResetModal.vue'
@@ -94,10 +94,9 @@ async function onCaptchaVerified(clientId: string) {
 			clientId,
 		})
 		if (!result.success) {
-			handleError(new Error(result.errorMessage))
+			if (result.errorType !== 'Superseded') handleError(new Error(result.errorMessage))
 			return
 		}
-		await reloadSkinSiteSession()
 		addNotification({ type: 'success', title: formatMessage(messages.success) })
 		modal.value?.hide()
 		reset()

@@ -6,11 +6,13 @@ import {
 	setSkinSiteToken,
 	skinSiteCurrentUser,
 	skinSiteLogin,
+	type SkinSiteLoginResult,
 	skinSiteLuck,
 	skinSitePlayerList,
 	type SkinSitePlayerSkin,
 	skinSitePlayerSkin,
 	skinSiteRefresh,
+	skinSiteRegister,
 	type SkinSiteResponse,
 	skinSiteUploadTexture,
 	type SkinSiteUser as ApiSkinSiteUser,
@@ -100,7 +102,7 @@ function renewSkinSiteToken(): Promise<boolean> {
 			if (result.success) {
 				if (typeof result.payload?.jwt !== 'string' || !result.payload.jwt.trim()) return false
 				setSkinSiteToken(result.payload.jwt)
-				return true
+				return getSkinSiteToken() === result.payload.jwt
 			}
 			if (result.errorCode === 401 || result.errorCode === 403) invalidateSkinSiteSession()
 			return false
@@ -112,6 +114,42 @@ function renewSkinSiteToken(): Promise<boolean> {
 	}
 	void request.promise.then(clearRequest, clearRequest)
 	return request.promise
+}
+
+function sessionFailure(
+	errorMessage: string,
+	errorType = 'InvalidResponse',
+): SkinSiteResponse<never> {
+	return { success: false, errorCode: 0, errorMessage, errorType, timestamp: Date.now() }
+}
+
+function supersededLogin() {
+	return sessionFailure('登录状态已变化。', 'Superseded')
+}
+
+async function loadSessionUser(revision: number): Promise<SkinSiteResponse<ApiSkinSiteUser>> {
+	const result = await skinSiteCurrentUser()
+	if (revision !== sessionRevision) return supersededLogin()
+	if (!result.success) {
+		if (result.errorCode === 401 || result.errorCode === 403) invalidateSkinSiteSession()
+		else status.value = 'error'
+		return result
+	}
+	const profile = result.payload
+	if (
+		typeof profile?.uuid !== 'string' ||
+		!profile.uuid.trim() ||
+		typeof profile.username !== 'string' ||
+		!profile.username.trim()
+	) {
+		status.value = 'error'
+		return sessionFailure('皮肤站返回的用户资料不完整，请重试。')
+	}
+	if (user.value && user.value.uuid !== profile.uuid) clearSessionState()
+	user.value = toUser(profile)
+	status.value = 'signed-in'
+	void requestSkinSitePlayers().catch(() => {})
+	return result
 }
 
 /**
@@ -135,20 +173,7 @@ export function initSkinSiteSession(): Promise<void> {
 			return
 		}
 		if (revision !== sessionRevision) return
-		const result = await skinSiteCurrentUser()
-		if (revision !== sessionRevision) return
-		if (result.success) {
-			if (user.value && user.value.uuid !== result.payload.uuid) clearSessionState()
-			user.value = toUser(result.payload)
-			status.value = 'signed-in'
-			void requestSkinSitePlayers().catch(() => {})
-		} else if (result.errorCode === 401 || result.errorCode === 403) {
-			clearSkinSiteToken()
-			clearSessionState()
-			status.value = 'signed-out'
-		} else {
-			status.value = 'error'
-		}
+		await loadSessionUser(revision)
 	})()
 		.catch(() => {
 			if (revision === sessionRevision) status.value = 'error'
@@ -167,31 +192,51 @@ export function reloadSkinSiteSession(): Promise<void> {
 	return initSkinSiteSession()
 }
 
-export async function signInSkinSite(payload: {
-	username: string
-	password: string
-	clientId: string
-}): Promise<SkinSiteResponse<{ username: string; jwt: string }>> {
+async function authenticate(
+	request: () => Promise<SkinSiteResponse<SkinSiteLoginResult>>,
+): Promise<SkinSiteResponse<SkinSiteLoginResult>> {
 	const attemptRevision = ++loginRevision
-	const result = await skinSiteLogin(payload)
-	if (result.success && attemptRevision === loginRevision) {
-		const revision = ++sessionRevision
-		initialized = null
-		status.value = 'checking'
-		clearSessionState()
-		setSkinSiteToken(result.payload.jwt)
-		const current = await skinSiteCurrentUser()
-		if (revision !== sessionRevision) return result
-		if (current.success) {
-			user.value = toUser(current.payload)
-			status.value = 'signed-in'
-			void requestSkinSitePlayers().catch(() => {})
-		} else {
-			user.value = { uuid: '', username: result.payload.username, permissions: [] }
-			status.value = 'signed-in'
-		}
+	const result = await request()
+	if (attemptRevision !== loginRevision) return supersededLogin()
+	if (!result.success) return result
+	const token = result.payload?.jwt
+	if (typeof token !== 'string' || !token.trim()) {
+		return sessionFailure('皮肤站未返回有效的登录凭据，请重试。')
 	}
-	return result
+	setSkinSiteToken(token)
+	if (getSkinSiteToken() !== token) {
+		return sessionFailure('无法保存皮肤站登录凭据，请重试。', 'StorageError')
+	}
+	const revision = ++sessionRevision
+	status.value = 'checking'
+	clearSessionState()
+	const verification = loadSessionUser(revision)
+	// Other views may initialize while the new account is being verified.
+	initialized = verification.then(
+		() => undefined,
+		() => undefined,
+	)
+	try {
+		const current = await verification
+		if (!current.success) {
+			if (revision === sessionRevision) initialized = null
+			return current
+		}
+		return revision === sessionRevision ? result : supersededLogin()
+	} catch (error) {
+		if (revision !== sessionRevision) return supersededLogin()
+		status.value = 'error'
+		initialized = null
+		throw error
+	}
+}
+
+export function signInSkinSite(payload: Parameters<typeof skinSiteLogin>[0]) {
+	return authenticate(() => skinSiteLogin(payload))
+}
+
+export function registerSkinSite(payload: Parameters<typeof skinSiteRegister>[0]) {
+	return authenticate(() => skinSiteRegister(payload))
 }
 
 /** Reject an old credential without cancelling a newer explicit login attempt. */

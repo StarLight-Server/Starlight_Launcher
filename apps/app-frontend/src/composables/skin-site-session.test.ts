@@ -221,6 +221,114 @@ test('explicit sign-out discards a late successful login', async () => {
 
 const player = { uuid: 'player', name: 'Player', isMojang: false }
 
+const login = { username: 'Player', password: 'test', clientId: 'captcha' }
+
+test('an unusable login result cannot replace an existing account or its saved token', async () => {
+	storage.set(tokenKey, 'old-token')
+	await session.initSkinSiteSession()
+	respond = async () => ok({ username: 'Player', jwt: '   ' })
+	const result = await session.signInSkinSite(login)
+	assert.equal(result.success, false)
+	assert.equal(storage.get(tokenKey), 'fresh-token')
+	assert.equal(session.skinSiteUser.value?.uuid, user.uuid)
+})
+
+test('a rejected new credential does not produce a signed-in placeholder account', async () => {
+	respond = async (url) =>
+		url.endsWith('/login')
+			? ok({ username: 'Player', jwt: 'rejected' })
+			: Response.json({ errorMessage: 'Rejected' }, { status: 401 })
+	const result = await session.signInSkinSite(login)
+	assert.equal(result.success, false)
+	assert.equal(session.skinSiteStatus.value, 'signed-out')
+	assert.equal(session.skinSiteUser.value, null)
+	assert.equal(storage.has(tokenKey), false)
+})
+
+test('a temporary profile error is retryable without displaying a signed-in placeholder', async () => {
+	respond = async (url) =>
+		url.endsWith('/login')
+			? ok({ username: 'Player', jwt: 'retry-token' })
+			: Response.json({ errorMessage: 'Try again' }, { status: 503 })
+	const result = await session.signInSkinSite(login)
+	assert.equal(result.success, false)
+	assert.equal(session.skinSiteStatus.value, 'error')
+	assert.equal(session.skinSiteUser.value, null)
+	assert.equal(storage.get(tokenKey), 'retry-token')
+	respond = async (url) =>
+		url.endsWith('/refresh') ? ok({ jwt: 'renewed' }) : url.endsWith('/user') ? ok(user) : ok([])
+	await session.initSkinSiteSession()
+	assert.equal(session.skinSiteUser.value?.uuid, user.uuid)
+})
+
+test('registration verifies the returned token without submitting the captcha twice', async () => {
+	respond = async (url) => {
+		if (url.endsWith('/register')) return ok({ username: 'Player', jwt: 'registration-token' })
+		if (url.endsWith('/user')) return ok(user)
+		if (url.endsWith('/player')) return ok([])
+		return Response.json({ errorMessage: 'Captcha already used' }, { status: 403 })
+	}
+	const result = await session.registerSkinSite({
+		clientId: 'used-once',
+		email: 'example@example.invalid',
+		emailVerifyCode: 'fixture',
+		password: 'fixture',
+	})
+	await session.waitForSkinSiteSession()
+	assert.equal(result.success, true)
+	assert.equal(session.skinSiteUser.value?.uuid, user.uuid)
+	assert.equal(storage.get(tokenKey), 'registration-token')
+	assert.deepEqual(calls, [
+		{ path: '/starlight/register', token: undefined },
+		{ path: '/starlight/user', token: 'Bearer registration-token' },
+		{ path: '/starlight/skin/player', token: 'Bearer registration-token' },
+	])
+})
+
+test('other views wait for login verification without a second token renewal', async () => {
+	const profile = deferred<Response>()
+	respond = async (url) => {
+		if (url.endsWith('/login')) return ok({ username: 'Player', jwt: 'new-token' })
+		if (url.endsWith('/user')) return profile.promise
+		return ok([])
+	}
+	const attempt = session.signInSkinSite(login)
+	await new Promise((resolve) => setImmediate(resolve))
+	const other = session.waitForSkinSiteSession()
+	assert.equal(session.skinSiteStatus.value, 'checking')
+	profile.resolve(ok(user))
+	await Promise.all([attempt, other])
+	assert.equal(session.skinSiteStatus.value, 'signed-in')
+	assert.equal(calls.filter((call) => call.path.endsWith('/refresh')).length, 0)
+	assert.equal(calls.filter((call) => call.path.endsWith('/user')).length, 1)
+})
+
+test('signing out while a login is being verified suppresses its success notification', async () => {
+	const profile = deferred<Response>()
+	respond = async (url) =>
+		url.endsWith('/login') ? ok({ username: 'Player', jwt: 'new-token' }) : profile.promise
+	const attempt = session.signInSkinSite(login)
+	await new Promise((resolve) => setImmediate(resolve))
+	session.signOutSkinSite()
+	profile.resolve(ok(user))
+	const result = await attempt
+	assert.ok(!result.success && result.errorType === 'Superseded')
+	assert.equal(session.skinSiteStatus.value, 'signed-out')
+	assert.equal(storage.has(tokenKey), false)
+})
+
+test('login cannot silently authenticate against an old token if storage is read-only', async (t) => {
+	storage.set(tokenKey, 'saved-token')
+	t.mock.method(localStorage, 'setItem', () => {
+		throw new Error('unavailable')
+	})
+	respond = async () => ok({ username: 'Player', jwt: 'cannot-save' })
+	const result = await session.signInSkinSite(login)
+	assert.ok(!result.success && result.errorType === 'StorageError')
+	assert.equal(storage.get(tokenKey), 'saved-token')
+	assert.equal(calls.length, 1)
+})
+
 async function startWithPendingPlayers() {
 	const pending = deferred<Response>()
 	storage.set(tokenKey, 'old-token')
