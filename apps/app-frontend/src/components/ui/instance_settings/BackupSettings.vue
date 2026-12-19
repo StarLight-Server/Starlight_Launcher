@@ -18,7 +18,7 @@ import {
 	type BackupExclusion,
 	type BackupOperation,
 	type BackupOperationState,
-	type BackupProgressStage,
+	type BackupProgressEvent,
 	type BackupRestorePreview,
 	type BackupSnapshot,
 	cancelBackup,
@@ -172,6 +172,10 @@ const restorePreview = ref<BackupRestorePreview | null>(null)
 const deleteModal = ref<InstanceType<typeof NewModal>>()
 const restoreModal = ref<InstanceType<typeof NewModal>>()
 let unlisten: (() => void) | null = null
+let disposed = false
+let instanceVersion = 0
+let refreshVersion = 0
+let lastEventId: string | undefined
 
 const eligible = computed(() => config.value?.eligibility === 'eligible')
 const terminalStates: BackupOperationState[] = ['completed', 'cancelled', 'failed', 'interrupted']
@@ -201,16 +205,9 @@ const operationLabel = computed(() => {
 	}
 })
 
-function operationFromEvent(event: {
-	operationId: string
-	operationType: BackupOperation['operation_type']
-	instanceId?: string
-	stage: BackupProgressStage
-	processedBytes: number
-	totalBytes: number
-	snapshotId?: string
-	message?: string
-}): BackupOperation {
+function operationFromEvent(event: BackupProgressEvent): BackupOperation {
+	const previous = operation.value?.id === event.operationId ? operation.value : null
+	const cancelling = previous?.cancel_requested === true
 	const now = Date.now()
 	const state: BackupOperationState =
 		event.stage === 'restoring' || event.stage === 'copying'
@@ -226,18 +223,16 @@ function operationFromEvent(event: {
 		state,
 		processed_bytes: event.processedBytes,
 		total_bytes: event.totalBytes,
-		cancellable: event.stage === 'scanning' || event.stage === 'hashing',
-		cancel_requested: false,
+		cancellable: !cancelling && (event.stage === 'scanning' || event.stage === 'hashing'),
+		cancel_requested: cancelling,
 		error: event.message,
-		created_at: operation.value?.id === event.operationId ? operation.value.created_at : now,
+		created_at: previous?.created_at ?? now,
 		updated_at: now,
 		finished_at: ['completed', 'cancelled', 'failed'].includes(event.stage) ? now : undefined,
 	}
 }
 
-async function refreshOperation() {
-	const operations = await listBackupOperations(instance.value.id)
-	const latest = operations[0] ?? null
+function applyLatestOperation(latest?: BackupOperation) {
 	operation.value =
 		latest && (isRunningState(latest.state) || ['failed', 'interrupted'].includes(latest.state))
 			? latest
@@ -271,39 +266,50 @@ const unavailableReason = computed(() => {
 })
 
 async function refresh() {
+	const request = ++refreshVersion
+	const instanceId = instance.value.id
+	const previous = operation.value
+	const current = () => !disposed && request === refreshVersion && instanceId === instance.value.id
 	loading.value = true
 	try {
-		const nextConfig = await getBackupConfig(instance.value.id)
+		const nextConfig = await getBackupConfig(instanceId)
+		if (!current()) return
+		const [nextRoot, nextSnapshots] = await Promise.all([
+			nextConfig.eligibility === 'eligible' ? get_full_path(instanceId) : '',
+			listBackups(instanceId),
+		])
+		if (!current()) return
 		config.value = nextConfig
 		excludedPaths.value = nextConfig.enabled ? [...nextConfig.excluded_paths] : []
-		const [nextRoot, nextSnapshots] = await Promise.all([
-			nextConfig.eligibility === 'eligible' ? get_full_path(instance.value.id) : '',
-			listBackups(instance.value.id),
-		])
 		instanceRoot.value = nextRoot
 		snapshots.value = nextSnapshots
-		await refreshOperation()
+		const operations = await listBackupOperations(instanceId)
+		if (current() && operation.value === previous) applyLatestOperation(operations[0])
 	} catch (error) {
-		handleError(error)
+		if (current()) handleError(error)
 	} finally {
-		loading.value = false
+		if (current()) loading.value = false
 	}
 }
 
-async function runAction(name: string, task: () => Promise<void>) {
+async function runAction(name: string, task: (current: () => boolean) => Promise<void>) {
+	const owner = instanceVersion
+	const current = () => !disposed && owner === instanceVersion
 	action.value = name
 	try {
-		await task()
+		await task(current)
 	} catch (error) {
-		handleError(error)
+		if (current()) handleError(error)
 	} finally {
-		action.value = null
+		if (current()) action.value = null
 	}
 }
 
 function enable() {
-	void runAction('enable', async () => {
-		config.value = await enableBackups(instance.value.id, excludedPaths.value)
+	void runAction('enable', async (current) => {
+		const updated = await enableBackups(instance.value.id, excludedPaths.value)
+		if (!current()) return
+		config.value = updated
 		editingExclusions.value = false
 	})
 }
@@ -314,95 +320,90 @@ function beginEditingExclusions() {
 }
 
 function saveExclusions() {
-	void runAction('exclusions', async () => {
-		config.value = await updateBackupExclusions(instance.value.id, excludedPaths.value)
+	void runAction('exclusions', async (current) => {
+		const updated = await updateBackupExclusions(instance.value.id, excludedPaths.value)
+		if (!current()) return
+		config.value = updated
 		editingExclusions.value = false
 	})
 }
 
+function showQueuedOperation(
+	id: string,
+	type: 'create' | 'restore_preview' | 'restore',
+	snapshot?: BackupSnapshot,
+) {
+	// Desktop progress can arrive before the command returns its operation ID.
+	if (lastEventId === id) return
+	operation.value = {
+		id,
+		operation_type: type,
+		instance_id: instance.value.id,
+		snapshot_id: snapshot?.id,
+		state: 'queued',
+		processed_bytes: 0,
+		total_bytes: snapshot?.logical_size ?? 0,
+		cancellable: true,
+		cancel_requested: false,
+		created_at: Date.now(),
+		updated_at: Date.now(),
+	}
+}
+
 function start() {
-	void runAction('start', async () => {
+	void runAction('start', async (current) => {
 		const id = await startBackup(instance.value.id)
-		operation.value = {
-			id,
-			operation_type: 'create',
-			instance_id: instance.value.id,
-			state: 'queued',
-			processed_bytes: 0,
-			total_bytes: 0,
-			cancellable: true,
-			cancel_requested: false,
-			created_at: Date.now(),
-			updated_at: Date.now(),
-		}
+		if (current()) showQueuedOperation(id, 'create')
 	})
 }
 
 function cancel() {
-	if (!operation.value || !canCancel.value) return
-	void runAction('cancel', async () => {
-		if (await cancelBackup(operation.value!.id)) {
-			operation.value = {
-				...operation.value!,
-				cancellable: false,
-				cancel_requested: true,
-			}
-		}
+	const id = operation.value?.id
+	if (!id || !canCancel.value) return
+	void runAction('cancel', async (current) => {
+		const accepted = await cancelBackup(id)
+		if (!accepted || !current() || operation.value?.id !== id || !isRunning.value) return
+		operation.value = { ...operation.value, cancellable: false, cancel_requested: true }
 	})
 }
 
 function confirmDelete(snapshot: BackupSnapshot) {
+	if (snapshot.instance_id !== instance.value.id) return
 	selectedSnapshot.value = snapshot
 	deleteModal.value?.show()
 }
 
 function confirmRestore(snapshot: BackupSnapshot) {
-	void runAction(`preview:${snapshot.id}`, async () => {
+	if (snapshot.instance_id !== instance.value.id) return
+	void runAction(`preview:${snapshot.id}`, async (current) => {
 		selectedSnapshot.value = snapshot
+		restorePreview.value = null
 		const id = await startBackupRestorePreview(snapshot.id)
-		operation.value = {
-			id,
-			operation_type: 'restore_preview',
-			instance_id: instance.value.id,
-			snapshot_id: snapshot.id,
-			state: 'queued',
-			processed_bytes: 0,
-			total_bytes: snapshot.logical_size,
-			cancellable: true,
-			cancel_requested: false,
-			created_at: Date.now(),
-			updated_at: Date.now(),
-		}
+		if (current()) showQueuedOperation(id, 'restore_preview', snapshot)
 	})
 }
 
 function removeSnapshot() {
-	if (!selectedSnapshot.value) return
-	void runAction(`delete:${selectedSnapshot.value.id}`, async () => {
-		await deleteBackup(selectedSnapshot.value!.id)
+	const snapshot = selectedSnapshot.value
+	if (!snapshot || snapshot.instance_id !== instance.value.id) return
+	void runAction(`delete:${snapshot.id}`, async (current) => {
+		await deleteBackup(snapshot.id)
+		if (!current()) return
 		await refresh()
+		if (!current()) return
 		deleteModal.value?.hide()
 		selectedSnapshot.value = null
 	})
 }
 
 function restoreSnapshot() {
-	if (!selectedSnapshot.value || !restorePreview.value) return
-	void runAction(`restore:${selectedSnapshot.value.id}`, async () => {
-		const id = await restoreBackup(selectedSnapshot.value!.id, restorePreview.value!.plan_token)
-		operation.value = {
-			id,
-			operation_type: 'restore',
-			instance_id: instance.value.id,
-			snapshot_id: selectedSnapshot.value!.id,
-			state: 'queued',
-			processed_bytes: 0,
-			total_bytes: selectedSnapshot.value!.logical_size,
-			cancellable: true,
-			cancel_requested: false,
-			created_at: Date.now(),
-			updated_at: Date.now(),
-		}
+	const snapshot = selectedSnapshot.value
+	const preview = restorePreview.value
+	if (!snapshot || snapshot.instance_id !== instance.value.id || !preview) return
+	void runAction(`restore:${snapshot.id}`, async (current) => {
+		const id = await restoreBackup(snapshot.id, preview.plan_token)
+		if (!current()) return
+		showQueuedOperation(id, 'restore', snapshot)
 		restoreModal.value?.hide()
 		selectedSnapshot.value = null
 		restorePreview.value = null
@@ -410,24 +411,29 @@ function restoreSnapshot() {
 }
 
 function disable() {
-	void runAction('disable', async () => {
+	void runAction('disable', async (current) => {
 		await disableBackups(instance.value.id)
-		await refresh()
+		if (current()) await refresh()
 	})
 }
 
-onMounted(async () => {
-	unlisten = await listenBackupProgress(async (event) => {
-		if (
-			!['create', 'restore', 'restore_preview'].includes(event.operationType) ||
-			event.instanceId !== instance.value.id
-		)
-			return
-		operation.value = operationFromEvent(event)
-		if (event.operationType === 'restore_preview' && event.stage === 'completed') {
-			const completed = (await listBackupOperations(instance.value.id)).find(
-				(candidate) => candidate.id === event.operationId,
-			)
+async function handleProgress(event: BackupProgressEvent) {
+	if (
+		disposed ||
+		!['create', 'restore', 'restore_preview'].includes(event.operationType) ||
+		event.instanceId !== instance.value.id
+	)
+		return
+	lastEventId = event.operationId
+	operation.value = operationFromEvent(event)
+	if (event.operationType === 'restore_preview' && event.stage === 'completed') {
+		const owner = instanceVersion
+		const current = () =>
+			!disposed && owner === instanceVersion && operation.value?.id === event.operationId
+		try {
+			const operations = await listBackupOperations(instance.value.id)
+			if (!current()) return
+			const completed = operations.find((candidate) => candidate.id === event.operationId)
 			const snapshot = snapshots.value.find((candidate) => candidate.id === event.snapshotId)
 			if (completed?.restore_preview && snapshot) {
 				selectedSnapshot.value = snapshot
@@ -436,18 +442,50 @@ onMounted(async () => {
 				restoreModal.value?.show()
 				return
 			}
+		} catch (error) {
+			if (!current()) return
+			handleError(error)
 		}
-		if (['completed', 'cancelled', 'failed'].includes(event.stage)) {
-			void refresh()
-		}
-	})
+	}
+	if (['completed', 'cancelled', 'failed'].includes(event.stage)) void refresh()
+}
+
+onMounted(async () => {
+	try {
+		const stop = await listenBackupProgress(handleProgress)
+		if (disposed) return stop()
+		unlisten = stop
+	} catch (error) {
+		if (disposed) return
+		handleError(error)
+	}
 	await refresh()
 })
 
-onUnmounted(() => unlisten?.())
+onUnmounted(() => {
+	disposed = true
+	unlisten?.()
+})
+
 watch(
 	() => instance.value.id,
-	() => void refresh(),
+	() => {
+		instanceVersion++
+		lastEventId = undefined
+		operation.value = null
+		action.value = null
+		selectedSnapshot.value = null
+		restorePreview.value = null
+		deleteModal.value?.hide()
+		restoreModal.value?.hide()
+		config.value = null
+		snapshots.value = []
+		instanceRoot.value = ''
+		editingExclusions.value = false
+		excludedPaths.value = []
+		void refresh()
+	},
+	{ flush: 'sync' },
 )
 </script>
 

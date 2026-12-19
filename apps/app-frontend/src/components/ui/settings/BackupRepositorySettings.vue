@@ -33,6 +33,9 @@ const movedBytes = ref(0)
 const moveTotalBytes = ref(0)
 const movingOperationId = ref<string | null>(null)
 let unlisten: (() => void) | null = null
+let disposed = false
+let refreshVersion = 0
+let progressVersion = 0
 
 const messages = defineMessages({
 	title: { id: 'settings.backups.repository.title', defaultMessage: 'Backup repository' },
@@ -65,53 +68,72 @@ const messages = defineMessages({
 })
 
 async function refresh() {
+	const request = ++refreshVersion
+	const current = () => !disposed && request === refreshVersion
 	loading.value = true
 	try {
-		status.value = await getBackupRepositoryStatus()
+		const nextStatus = await getBackupRepositoryStatus()
+		if (current()) status.value = nextStatus
 	} catch (error) {
-		handleError(error)
+		if (current()) handleError(error)
 	} finally {
-		loading.value = false
+		if (current()) loading.value = false
 	}
 }
 
 async function changeLocation() {
 	const selection = await filePicker.pickFolder?.()
-	if (!selection) return
+	if (!selection || disposed || moving.value) return
 	moving.value = true
+	movingOperationId.value = null
 	movedBytes.value = 0
 	moveTotalBytes.value = 0
 	try {
-		movingOperationId.value = await moveBackupRepository(selection.path)
+		const id = await moveBackupRepository(selection.path)
+		if (!disposed && moving.value) movingOperationId.value = id
 	} catch (error) {
+		if (disposed) return
 		handleError(error)
 		moving.value = false
 	}
 }
 
 onMounted(async () => {
-	unlisten = await listenBackupProgress((event) => {
-		if (event.operationType !== 'repository_move') return
-		if (movingOperationId.value && event.operationId !== movingOperationId.value) return
-		movingOperationId.value = event.operationId
-		moving.value = !event.finalState
-		movedBytes.value = event.processedBytes
-		moveTotalBytes.value = event.totalBytes
-		if (event.finalState) void refresh()
-	})
-	const activeMove = (await listBackupOperations(undefined, true)).find(
-		(operation) => operation.operation_type === 'repository_move',
-	)
-	if (activeMove) {
-		movingOperationId.value = activeMove.id
-		moving.value = true
-		movedBytes.value = activeMove.processed_bytes
-		moveTotalBytes.value = activeMove.total_bytes
+	try {
+		const stop = await listenBackupProgress((event) => {
+			if (disposed || event.operationType !== 'repository_move') return
+			if (movingOperationId.value && event.operationId !== movingOperationId.value) return
+			progressVersion++
+			movingOperationId.value = event.finalState ? null : event.operationId
+			moving.value = !event.finalState
+			movedBytes.value = event.processedBytes
+			moveTotalBytes.value = event.totalBytes
+			if (event.finalState) void refresh()
+		})
+		if (disposed) return stop()
+		unlisten = stop
+		const revision = progressVersion
+		const activeMove = (await listBackupOperations(undefined, true)).find(
+			(operation) => operation.operation_type === 'repository_move',
+		)
+		if (disposed) return
+		if (activeMove && revision === progressVersion) {
+			movingOperationId.value = activeMove.id
+			moving.value = true
+			movedBytes.value = activeMove.processed_bytes
+			moveTotalBytes.value = activeMove.total_bytes
+		}
+	} catch (error) {
+		if (disposed) return
+		handleError(error)
 	}
 	await refresh()
 })
 
-onUnmounted(() => unlisten?.())
+onUnmounted(() => {
+	disposed = true
+	unlisten?.()
+})
 </script>
 
 <template>
