@@ -319,16 +319,6 @@ const graphStructureKey = computed(
 			.join('|')}`,
 )
 
-function treeRootIdsForDirection(graphData: DependencyGraph, treeDirection: DependencyDirection) {
-	if (treeDirection === 'requires') return graphData.rootIds
-	return graphData.nodes
-		.filter((node) => !(graphData.edgesBySource.get(node.id)?.length ?? 0))
-		.map((node) => node.id)
-		.sort((left, right) =>
-			graphData.nodeById.get(left)!.title.localeCompare(graphData.nodeById.get(right)!.title),
-		)
-}
-
 function toggleExpanded(nodeId: string) {
 	const next = new Set(expandedIds.value)
 	if (next.has(nodeId)) next.delete(nodeId)
@@ -578,9 +568,7 @@ function show(contentItems: ContentItem[]) {
 	viewMode.value = 'tree'
 	direction.value = 'requiredBy'
 	nodeOffsets.value = new Map()
-	expandedIds.value = new Set(
-		treeRootIdsForDirection(buildDependencyGraph(contentItems), 'requiredBy'),
-	)
+	expandedIds.value = new Set(graph.value.requiredByRootIds)
 	zoom.value = 1
 	pan.value = { x: 0, y: 0 }
 	nextTick(() => modal.value?.show())
@@ -599,9 +587,13 @@ function hide() {
 	modal.value?.hide()
 }
 
-watch(direction, () => {
-	expandedIds.value = new Set()
-})
+watch(
+	direction,
+	() => {
+		expandedIds.value = new Set()
+	},
+	{ flush: 'sync' },
+)
 
 watch(viewMode, (mode) => {
 	if (mode === 'graph') nextTick(scheduleGraphFit)

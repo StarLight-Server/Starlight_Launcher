@@ -89,6 +89,46 @@ test('deduplicates edges and stops tree traversal at cycles and shared reference
 	assert.ok(rows.length < 6)
 })
 
+test('shows cycles in both tree directions without promoting every member to a root', () => {
+	const graph = buildDependencyGraph([
+		item('a', '1', { requires: [ref('b'), ref('c')] }),
+		item('b', '1', { requires: [ref('a')] }),
+		item('c', '1', { requires: [ref('b')] }),
+	])
+	const ids = new Set(['a', 'b', 'c'].map(nodeId))
+	assert.deepEqual(graph.cycleIds, ids)
+	for (const direction of ['requires', 'requiredBy'] as const) {
+		const rows = getDependencyTreeRows(graph, ids, direction)
+		assert.deepEqual(rows.filter((row) => !row.depth).map((row) => row.nodeId), [nodeId('a')])
+		assert.deepEqual(new Set(rows.map((row) => row.nodeId)), ids)
+		assert.ok(rows.some((row) => row.kind === 'cycle'))
+	}
+})
+
+test('cycles with external dependencies have roots only at the ends of the chain', () => {
+	const graph = buildDependencyGraph([
+		item('parent', '1', { requires: [ref('a')] }),
+		item('a', '1', { requires: [ref('b'), ref('library')] }),
+		item('b', '1', { requires: [ref('a')] }),
+		item('library', '1'),
+	])
+	assert.deepEqual(graph.rootIds, [nodeId('parent')])
+	assert.deepEqual(graph.cycleIds, new Set(['a', 'b'].map(nodeId)))
+	const rows = getDependencyTreeRows(graph, new Set(), 'requiredBy')
+	assert.deepEqual(rows.map((row) => row.nodeId), [nodeId('library')])
+})
+
+test('marks self-dependencies as cycles and keeps shared reference row keys unique', () => {
+	const graph = buildDependencyGraph([
+		...['a', 'b', 'c'].map((id) => item(id, '1', { requires: [ref('library')] })),
+		item('library', '1', { requires: [ref('library')] }),
+	])
+	const rows = getDependencyTreeRows(graph, new Set(graph.nodes.map((node) => node.id)))
+	assert.equal(rows.filter((row) => row.kind === 'cycle').length, 1)
+	assert.equal(rows.filter((row) => row.kind === 'reference').length, 2)
+	assert.equal(new Set(rows.map((row) => row.id)).size, rows.length)
+})
+
 test('preserves isolated content as a root without dependency edges', () => {
 	const graph = buildDependencyGraph([item('standalone', '1')])
 	assert.deepEqual(graph.rootIds, [nodeId('standalone')])

@@ -48,6 +48,7 @@ export type DependencyGraph = {
 	edgesBySource: Map<string, DependencyGraphEdge[]>
 	edgesByTarget: Map<string, DependencyGraphEdge[]>
 	rootIds: string[]
+	requiredByRootIds: string[]
 	cycleIds: Set<string>
 	unresolvedIds: Set<string>
 }
@@ -229,29 +230,55 @@ function findNodesForReference(
 	return nodesByItemKey.get(`project:${reference.projectId}`) ?? []
 }
 
-function markCycles(
-	nodes: DependencyGraphNode[],
+/** Each strongly connected group needs a single entry point in either tree direction. */
+function dependencyRoots(
+	nodes: Map<string, DependencyGraphNode>,
 	edgesBySource: Map<string, DependencyGraphEdge[]>,
-): Set<string> {
-	const state = new Map<string, 0 | 1 | 2>()
-	const cycleIds = new Set<string>()
+	edgesByTarget: Map<string, DependencyGraphEdge[]>,
+) {
+	const visited = new Set<string>()
+	const order: string[] = []
+	function visit(id: string) {
+		if (visited.has(id)) return
+		visited.add(id)
+		for (const edge of edgesBySource.get(id) ?? []) visit(edge.target)
+		order.push(id)
+	}
+	for (const id of nodes.keys()) visit(id)
 
-	function visit(id: string, stack: string[]) {
-		const currentState = state.get(id) ?? 0
-		if (currentState === 2) return
-		if (currentState === 1) {
-			const cycleStart = stack.indexOf(id)
-			for (const cycleId of stack.slice(cycleStart)) cycleIds.add(cycleId)
-			return
+	const byTitle = (a: string, b: string) => nodes.get(a)!.title.localeCompare(nodes.get(b)!.title)
+	const cycleIds = new Set<string>()
+	const rootIds: string[] = []
+	const requiredByRootIds: string[] = []
+	visited.clear()
+	for (const id of order.reverse()) {
+		if (visited.has(id)) continue
+		const group = new Set([id])
+		for (const member of group) {
+			visited.add(member)
+			for (const { source } of edgesByTarget.get(member) ?? []) {
+				if (!visited.has(source)) group.add(source)
+			}
 		}
 
-		state.set(id, 1)
-		for (const edge of edgesBySource.get(id) ?? []) visit(edge.target, [...stack, id])
-		state.set(id, 2)
+		const members = [...group].sort(byTitle)
+		if (members.length > 1 || edgesBySource.get(id)?.some((edge) => edge.target === id)) {
+			for (const member of members) cycleIds.add(member)
+		}
+		const hasParent = members.some((member) =>
+			edgesByTarget.get(member)?.some((edge) => !group.has(edge.source)),
+		)
+		const hasChild = members.some((member) =>
+			edgesBySource.get(member)?.some((edge) => !group.has(edge.target)),
+		)
+		if (!hasParent) rootIds.push(members[0]!)
+		if (!hasChild) requiredByRootIds.push(members[0]!)
 	}
-
-	for (const node of nodes) visit(node.id, [])
-	return cycleIds
+	return {
+		cycleIds,
+		rootIds: rootIds.sort(byTitle),
+		requiredByRootIds: requiredByRootIds.sort(byTitle),
+	}
 }
 
 export function buildDependencyGraph(items: ContentItem[]): DependencyGraph {
@@ -306,28 +333,15 @@ export function buildDependencyGraph(items: ContentItem[]): DependencyGraph {
 		edgesByTarget.set(edge.target, targetEdges)
 	}
 
-	const cycleIds = markCycles(allNodes, edgesBySource)
+	const { cycleIds, rootIds, requiredByRootIds } = dependencyRoots(
+		nodes,
+		edgesBySource,
+		edgesByTarget,
+	)
 	const unresolvedIds = new Set(allNodes.filter((node) => !node.resolved).map((node) => node.id))
 	for (const node of allNodes) {
 		node.cycle = cycleIds.has(node.id)
 		node.shared = (edgesByTarget.get(node.id)?.length ?? 0) > 1
-	}
-
-	const rootIds = allNodes
-		.filter((node) => !(edgesByTarget.get(node.id)?.length ?? 0))
-		.map((node) => node.id)
-		.sort((a, b) => (nodes.get(a)!.title ?? '').localeCompare(nodes.get(b)!.title ?? ''))
-	const covered = new Set<string>()
-	const visitFromRoot = (id: string) => {
-		if (covered.has(id)) return
-		covered.add(id)
-		for (const edge of edgesBySource.get(id) ?? []) visitFromRoot(edge.target)
-	}
-	for (const rootId of rootIds) visitFromRoot(rootId)
-	for (const node of allNodes
-		.filter((candidate) => !covered.has(candidate.id))
-		.sort((a, b) => a.title.localeCompare(b.title))) {
-		rootIds.push(node.id)
 	}
 
 	return {
@@ -337,6 +351,7 @@ export function buildDependencyGraph(items: ContentItem[]): DependencyGraph {
 		edgesBySource,
 		edgesByTarget,
 		rootIds,
+		requiredByRootIds,
 		cycleIds,
 		unresolvedIds,
 	}
@@ -349,15 +364,10 @@ export function getDependencyTreeRows(
 ): DependencyTreeRow[] {
 	const rows: DependencyTreeRow[] = []
 	const seen = new Set<string>()
-	const roots =
-		direction === 'requires'
-			? graph.rootIds
-			: graph.nodes
-					.filter((node) => !(graph.edgesBySource.get(node.id)?.length ?? 0))
-					.map((node) => node.id)
-					.sort((a, b) => graph.nodeById.get(a)!.title.localeCompare(graph.nodeById.get(b)!.title))
+	const roots = direction === 'requires' ? graph.rootIds : graph.requiredByRootIds
+	const stack = new Set<string>()
 
-	function visit(nodeId: string, depth: number, stack: Set<string>) {
+	function visit(nodeId: string, depth: number, parentId?: string) {
 		const node = graph.nodeById.get(nodeId)
 		if (!node) return
 		const edges =
@@ -379,7 +389,7 @@ export function getDependencyTreeRows(
 			})
 		} else {
 			rows.push({
-				id: `reference:${nodeId}:${depth}`,
+				id: `reference:${parentId}:${nodeId}`,
 				nodeId,
 				depth,
 				kind: 'reference',
@@ -390,10 +400,11 @@ export function getDependencyTreeRows(
 		}
 
 		if (!expanded) return
+		stack.add(nodeId)
 		for (const childId of children) {
 			if (stack.has(childId)) {
 				rows.push({
-					id: `cycle:${childId}:${depth + 1}`,
+					id: `cycle:${nodeId}:${childId}`,
 					nodeId: childId,
 					depth: depth + 1,
 					kind: 'cycle',
@@ -402,11 +413,12 @@ export function getDependencyTreeRows(
 				})
 				continue
 			}
-			visit(childId, depth + 1, new Set([...stack, nodeId]))
+			visit(childId, depth + 1, nodeId)
 		}
+		stack.delete(nodeId)
 	}
 
-	for (const rootId of roots) visit(rootId, 0, new Set())
+	for (const rootId of roots) visit(rootId, 0)
 	return rows
 }
 
