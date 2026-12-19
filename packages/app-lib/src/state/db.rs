@@ -1548,17 +1548,24 @@ mod tests {
             .unwrap();
 
         for (path, marker) in [(&source, "beta"), (&target, "release")] {
-            let pool = open_app_db_pool(path).await.unwrap();
+            // Finish the fixture connection before emulating stale WAL files.
+            // A pooled WAL connection can still have the SHM file mapped on Windows.
+            let mut connection = SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .connect()
+                .await
+                .unwrap();
             sqlx::query("CREATE TABLE marker (value TEXT NOT NULL)")
-                .execute(&pool)
+                .execute(&mut connection)
                 .await
                 .unwrap();
             sqlx::query("INSERT INTO marker (value) VALUES (?)")
                 .bind(marker)
-                .execute(&pool)
+                .execute(&mut connection)
                 .await
                 .unwrap();
-            pool.close().await;
+            connection.close().await.unwrap();
         }
         tokio::fs::write(sidecar_path(&target, "-wal"), b"stale wal")
             .await
