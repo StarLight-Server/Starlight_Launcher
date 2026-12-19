@@ -95,24 +95,31 @@ export async function refreshCrashAnalysis(
 	if (state.pending) return state.pending
 	state.loading.value = true
 	state.error.value = null
-	state.pending = analyze_crash(instanceId)
+	const request: Promise<CrashAnalysisResult | null> = analyze_crash(instanceId)
 		.then((analysis: CrashAnalysisResult) => {
+			if (state.pending !== request) return null
 			state.analysis.value = analysis
 			return analysis
 		})
-		.catch((error) => {
+		.catch((error: unknown) => {
+			if (state.pending !== request) return null
 			state.error.value = error
 			throw error
 		})
 		.finally(() => {
+			if (state.pending !== request) return
 			state.loading.value = false
 			state.pending = undefined
 		})
-	return state.pending
+	state.pending = request
+	return request
 }
 
 export function clearCrashAnalysis(instanceId: string): void {
-	const state = getState(instanceId)
+	const state = states.get(instanceId)
+	if (!state) return
+	state.pending = undefined
+	state.loading.value = false
 	state.analysis.value = null
 	state.error.value = null
 }

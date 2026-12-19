@@ -790,6 +790,7 @@ function formatInsights(value: unknown): string {
 }
 
 async function loadLogShareSummary(instanceId: string): Promise<void> {
+	if (!mounted || instanceId !== payload.value.instance_id) return
 	if (!isLogShareAutoAnalysis.value || logShareSummaryLoading.value) return
 	if (logShareSettings.value.no_storage) {
 		logShareSummaryState.value = 'unavailable'
@@ -834,14 +835,13 @@ async function analyzeAndUpdate(
 		console.error('Failed to analyze Minecraft crash', error)
 		return null
 	})
+	if (!mounted || version !== analysisVersion) return null
 	lastAnalysis = analysis
 	modChangesAvailable.value = !!analysis?.mod_changes.length
-	if (mounted && version === analysisVersion) {
-		const updatedPayload = applyAnalysis(modalPayload, analysis)
-		if (!analysis?.findings.length && fallbackHint) updatedPayload.hint = fallbackHint
-		if (updatedPayload.hint === formatMessage(messages.analyzing)) updatedPayload.hint = ''
-		payload.value = updatedPayload
-	}
+	const updatedPayload = applyAnalysis(modalPayload, analysis)
+	if (!analysis?.findings.length && fallbackHint) updatedPayload.hint = fallbackHint
+	if (updatedPayload.hint === formatMessage(messages.analyzing)) updatedPayload.hint = ''
+	payload.value = updatedPayload
 	void loadLogShareSummary(modalPayload.instance_id)
 	return analysis
 }
@@ -999,6 +999,7 @@ async function shareDiagnostic(): Promise<void> {
 		await crashLogsPromise
 		if (stale()) return
 		const shareContent = lastAnalysis?.combined_log || (await combinedCrashLogContent())
+		if (stale()) return
 		if (!shareContent) {
 			notifyNoLogContent()
 			return
@@ -1194,8 +1195,10 @@ async function handleProcessEvent(event: ProcessEvent): Promise<void> {
 	if (event.event === 'launched') {
 		activeRuns.set(event.instance_id, event.uuid)
 		clearCrashAnalysis(event.instance_id)
-		lastAnalysis = null
-		modChangesAvailable.value = false
+		if (payload.value.instance_id === event.instance_id) {
+			lastAnalysis = null
+			modChangesAvailable.value = false
+		}
 		return
 	}
 	if (event.event !== 'finished' || activeRuns.get(event.instance_id) !== event.uuid) return
@@ -1204,14 +1207,15 @@ async function handleProcessEvent(event: ProcessEvent): Promise<void> {
 		return
 	}
 
+	const currentRun = () => mounted && activeRuns.get(event.instance_id) === event.uuid
 	await new Promise((resolve) => setTimeout(resolve, 2000))
-	if (!mounted || activeRuns.get(event.instance_id) !== event.uuid) return
+	if (!currentRun()) return
 
 	try {
 		await refreshAIAvailability()
-		if (!mounted || activeRuns.get(event.instance_id) !== event.uuid) return
+		if (!currentRun()) return
 		const instance = await getInstance(event.instance_id).catch(() => null)
-		if (!mounted) return
+		if (!currentRun()) return
 
 		if (isLogShareAutoAnalysis.value) {
 			const shown = show({
@@ -1226,7 +1230,7 @@ async function handleProcessEvent(event: ProcessEvent): Promise<void> {
 			console.error('Failed to analyze finished Minecraft process', error)
 			return null
 		})
-		if (!mounted) return
+		if (!currentRun()) return
 
 		const shown = show(
 			applyAnalysis(
@@ -1255,7 +1259,9 @@ onMounted(async () => {
 		return
 	}
 	unlistenProcess = unlisten
-	unlistenLogShareAi = await logshare_ai_listener(handleLogShareAiEvent)
+	const unlistenAi = await logshare_ai_listener(handleLogShareAiEvent)
+	if (!mounted) unlistenAi()
+	else unlistenLogShareAi = unlistenAi
 })
 
 onUnmounted(() => {
