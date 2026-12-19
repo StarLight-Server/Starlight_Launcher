@@ -160,9 +160,11 @@ pub struct CensoredString(String);
 impl CensoredString {
     pub fn censor(mut s: String, credentials_list: &[Credentials]) -> Self {
         let username = whoami::username();
-        s = s
-            .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
-            .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
+        if !username.is_empty() {
+            s = s
+                .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
+                .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
+        }
         for credentials in credentials_list {
             // Use the offline profile to guarantee that this function does not cause
             // Mojang API request, and is never delayed by a network request. The offline
@@ -173,11 +175,13 @@ impl CensoredString {
                     "{MINECRAFT_ACCESS_TOKEN}",
                 );
             }
-            s = s
-                .replace(
+            if !credentials.offline_profile.name.is_empty() {
+                s = s.replace(
                     &credentials.offline_profile.name,
                     "{MINECRAFT_USERNAME}",
-                )
+                );
+            }
+            s = s
                 .replace(
                     &credentials.offline_profile.id.as_simple().to_string(),
                     "{MINECRAFT_UUID}",
@@ -928,6 +932,24 @@ mod tests {
     use crate::state::CreateDirectLinkInstance;
     use std::sync::Arc;
     use tempfile::TempDir;
+
+    #[test]
+    fn missing_profile_name_does_not_expand_every_character() {
+        let mut account = Credentials::offline("ExampleUser").unwrap();
+        account.offline_profile.name.clear();
+        account.access_token = "placeholder-access-token".into();
+        let text = format!(
+            "正常日志 0 {} {} {}",
+            account.access_token,
+            account.offline_profile.id.as_simple(),
+            account.offline_profile.id
+        );
+        let filtered = CensoredString::censor(text, &[account]);
+        assert_eq!(
+            filtered.as_str(),
+            "正常日志 0 {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_UUID} {MINECRAFT_UUID}"
+        );
+    }
 
     /// The launcher state is a process-wide singleton; initialize it once and
     /// reuse it so `State::get()` resolves inside these APIs. The state root
