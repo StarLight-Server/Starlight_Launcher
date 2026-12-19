@@ -41,15 +41,17 @@ fn key(destination: &Path, integrity: &Integrity) -> String {
 /// Publishes the flight's terminal state when the leader future is dropped,
 /// so waiters observe failure or cancellation instead of waiting for a
 /// notification that will never fire again.
-struct LeaderGuard {
-    state: watch::Sender<Option<Option<DownloadResult>>>,
+struct LeaderGuard<'a> {
+    key: &'a str,
+    flight: &'a InFlight,
     published: bool,
 }
 
-impl LeaderGuard {
-    fn new(state: watch::Sender<Option<Option<DownloadResult>>>) -> Self {
+impl<'a> LeaderGuard<'a> {
+    fn new(key: &'a str, flight: &'a InFlight) -> Self {
         Self {
-            state,
+            key,
+            flight,
             published: false,
         }
     }
@@ -58,19 +60,23 @@ impl LeaderGuard {
     /// carries the verified result shared with followers.
     fn publish(mut self, outcome: Option<DownloadResult>) {
         self.published = true;
-        let _ = self.state.send(Some(outcome));
+        // A follower can hold the flight before subscribing to its channel.
+        self.flight.state.send_replace(Some(outcome));
     }
 }
 
-impl Drop for LeaderGuard {
+impl Drop for LeaderGuard<'_> {
     fn drop(&mut self) {
         if !self.published {
             // The leader future was dropped before publishing a terminal
             // state (cancellation, panic, or the caller abandoning the
             // flight). Release every waiter with a terminal failure so it can
             // retry its own operation instead of hanging.
-            let _ = self.state.send(Some(None));
+            self.flight.state.send_replace(Some(None));
         }
+        FLIGHTS.remove_if(self.key, |_, current| {
+            std::ptr::eq(current.as_ptr(), self.flight)
+        });
     }
 }
 
@@ -94,7 +100,7 @@ where
 
     use dashmap::mapref::entry::Entry;
     let flight_key = key(destination, integrity);
-    let (flight, leader) = match FLIGHTS.entry(flight_key) {
+    let (flight, leader) = match FLIGHTS.entry(flight_key.clone()) {
         Entry::Occupied(mut entry) => match entry.get().upgrade() {
             Some(flight) => (flight, false),
             None => {
@@ -115,7 +121,7 @@ where
     };
 
     if leader {
-        let guard = LeaderGuard::new(flight.state.clone());
+        let guard = LeaderGuard::new(&flight_key, &flight);
         match operation().await {
             Ok(downloaded) => {
                 guard.publish(Some(downloaded.clone()));
@@ -158,6 +164,53 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn follower_can_subscribe_after_success_and_the_slot_is_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("artifact.jar");
+        let integrity = Integrity::sha1("deadbeef").with_size(7);
+        let flight_key = key(&path, &integrity);
+        let mut follower = None;
+        run(&path, &integrity, || async {
+            // The follower obtained the flight, but has not subscribed yet.
+            follower = FLIGHTS.get(&flight_key).unwrap().upgrade();
+            Ok(DownloadResult {
+                path: path.clone(),
+                url: "https://example.invalid/artifact.jar".into(),
+                source: super::super::fetch::DownloadRouteSource::Official,
+                size: 7,
+                attempts: 1,
+                fallback_count: 0,
+            })
+        })
+        .await
+        .unwrap();
+        let receiver = follower.unwrap().state.subscribe();
+        assert_eq!(
+            receiver.borrow().as_ref().unwrap().as_ref().unwrap().size,
+            7
+        );
+        assert!(!FLIGHTS.contains_key(&flight_key));
+    }
+
+    #[tokio::test]
+    async fn canceled_leader_retains_failure_for_a_late_subscriber() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("artifact.jar");
+        let integrity = Integrity::sha1("deadbeef").with_size(7);
+        let flight_key = key(&path, &integrity);
+        let follower = {
+            let task = run(&path, &integrity, || std::future::pending());
+            tokio::pin!(task);
+            assert!(futures::poll!(task.as_mut()).is_pending());
+            FLIGHTS.get(&flight_key).unwrap().upgrade().unwrap()
+        };
+        let receiver = follower.state.subscribe();
+        assert!(matches!(*receiver.borrow(), Some(None)));
+        drop(follower);
+        assert!(!FLIGHTS.contains_key(&flight_key));
+    }
 
     #[tokio::test]
     async fn concurrent_callers_share_successful_result() {
