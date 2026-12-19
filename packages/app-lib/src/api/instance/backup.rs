@@ -1407,8 +1407,11 @@ pub async fn cancel_backup(operation_id: Uuid) -> crate::Result<bool> {
     let token = operation.token.clone();
     drop(operation);
     token.cancel();
-    if State::initialized() {
-        update_cancel_requested(operation_id).await?;
+    if State::initialized()
+        && let Err(error) = update_cancel_requested(operation_id).await
+    {
+        // The in-memory cancellation has already won against snapshot saving.
+        tracing::warn!(%operation_id, %error, "Could not persist backup cancellation");
     }
     Ok(true)
 }
@@ -4316,6 +4319,7 @@ mod tests {
             register_backup_operation(operation_id, "instance");
         assert!(cancel_backup(operation_id).await.unwrap());
         assert!(cancellation.is_cancelled());
+        assert!(!cancel_backup(operation_id).await.unwrap());
         BACKUP_CANCELLATIONS.remove(&operation_id);
 
         let operation_id = Uuid::new_v4();
