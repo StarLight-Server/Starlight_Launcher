@@ -85,17 +85,48 @@ fn log_directories_for_type(
 }
 
 fn is_log_file_for_type(log_type: LogType, file_name: &str) -> bool {
+    if file_name.contains(['/', '\\', ':', '\0']) {
+        return false;
+    }
+    let lower = file_name.to_ascii_lowercase();
     match log_type {
         LogType::JvmCrash => {
-            let lower = file_name.to_ascii_lowercase();
             lower.starts_with("hs_err") && lower.ends_with(".log")
         }
-        LogType::LauncherLog => matches!(
-            file_name.to_ascii_lowercase().as_str(),
-            "launcher_log.txt" | "latest_stdout.log"
-        ),
-        _ => true,
+        LogType::LauncherLog => {
+            matches!(lower.as_str(), "launcher_log.txt" | "latest_stdout.log")
+        }
+        LogType::InfoLog | LogType::CrashReport => {
+            let name = lower.strip_suffix(".gz").unwrap_or(&lower);
+            name.ends_with(".log") || name.ends_with(".txt")
+        }
     }
+}
+
+fn find_log_file(
+    state: &State,
+    game_dir: &Path,
+    log_type: LogType,
+    name: &str,
+) -> crate::Result<PathBuf> {
+    if !is_log_file_for_type(log_type, name) {
+        return Err(crate::ErrorKind::InputError(
+            "Invalid log filename or type".into(),
+        )
+        .into());
+    }
+    log_directories_for_type(state, game_dir, log_type)
+        .into_iter()
+        .map(|directory| directory.join(name))
+        .find(|path| {
+            path.symlink_metadata().is_ok_and(|metadata| {
+                metadata.is_file() && !io::is_symlink_or_reparse(&metadata)
+            })
+        })
+        .ok_or_else(|| {
+            crate::ErrorKind::OtherError(format!("Log file not found: {name}"))
+                .into()
+        })
 }
 
 const LOG_COMPACTION_THRESHOLD: usize = 20;
@@ -515,14 +546,12 @@ pub async fn get_logs_from_type(
         {
             let entry: std::fs::DirEntry =
                 entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-            let age = entry
-                .metadata()?
-                .modified()
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            let path = entry.path();
-            if !path.is_file() {
+            let metadata = entry.metadata()?;
+            if !metadata.is_file() || io::is_symlink_or_reparse(&metadata) {
                 continue;
             }
+            let age = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let path = entry.path();
             if let Some(file_name) = path.file_name() {
                 let file_name = file_name.to_string_lossy().to_string();
                 if !is_log_file_for_type(log_type, &file_name) {
@@ -600,20 +629,12 @@ pub async fn get_logs_by_filename(
         .directories
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
-    let path = log_directories_for_type(&state, &game_dir, log_type)
-        .into_iter()
-        .map(|directory| directory.join(&filename))
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            crate::ErrorKind::OtherError(format!(
-                "Log file not found: {filename}"
-            ))
-        })?;
+    let path = find_log_file(&state, &game_dir, log_type, &filename)?;
 
     let metadata = std::fs::metadata(&path)?;
     let age = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 
-    Logs::build(log_type, age, &game_dir, filename, Some(true)).await
+    Logs::build(log_type, age, &game_dir, filename, Some(false)).await
 }
 
 async fn get_output_by_filename_from_path(
@@ -622,15 +643,7 @@ async fn get_output_by_filename_from_path(
     log_type: LogType,
     file_name: &str,
 ) -> crate::Result<CensoredString> {
-    let path = log_directories_for_type(state, game_dir, log_type)
-        .into_iter()
-        .map(|directory| directory.join(file_name))
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            crate::ErrorKind::OtherError(format!(
-                "Log file not found: {file_name}"
-            ))
-        })?;
+    let path = find_log_file(state, game_dir, log_type, file_name)?;
 
     let credentials = Credentials::get_all(&state.pool)
         .await?
@@ -639,7 +652,7 @@ async fn get_output_by_filename_from_path(
         .collect::<Vec<_>>();
 
     if let Some(ext) = path.extension() {
-        if ext == "gz" {
+        if ext.eq_ignore_ascii_case("gz") {
             let file = std::fs::File::open(&path)
                 .map_err(|e| IOError::with_path(e, &path))?;
             let gz =
@@ -654,7 +667,9 @@ async fn get_output_by_filename_from_path(
             )
             .await;
             return Ok(CensoredString::censor(compacted.output, &credentials));
-        } else if ext == "log" || ext == "txt" {
+        } else if ext.eq_ignore_ascii_case("log")
+            || ext.eq_ignore_ascii_case("txt")
+        {
             let file = std::fs::File::open(&path)
                 .map_err(|e| IOError::with_path(e, &path))?;
             let mut reader = std::io::BufReader::new(file);
@@ -702,13 +717,42 @@ pub async fn delete_logs(instance_id: &str) -> crate::Result<()> {
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
     let logs_folder = state.directories.game_logs_dir(&game_dir);
+    match logs_folder.symlink_metadata() {
+        Ok(meta) if io::is_symlink_or_reparse(&meta) => {
+            return Err(crate::ErrorKind::InputError(
+                "Cannot clear a linked log directory".into(),
+            )
+            .into());
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(error) => {
+            return Err(IOError::with_path(error, &logs_folder).into());
+        }
+        Ok(_) => {}
+    }
+    let running = state.process_manager.get_all().iter().any(|process| {
+        process.instance_id == instance_id
+            || process.instance_path == instance_path
+    });
     for entry in std::fs::read_dir(&logs_folder)
         .map_err(|e| IOError::with_path(e, &logs_folder))?
     {
         let entry = entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-        let path = entry.path();
-        if path.is_dir() {
-            io::remove_dir_all(&path).await?;
+        let metadata = entry.metadata()?;
+        if !metadata.is_file() || io::is_symlink_or_reparse(&metadata) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if running && !name.ends_with(".gz") {
+            continue;
+        }
+        if name.ends_with(".log")
+            || name.ends_with(".log.gz")
+            || name == "launcher_log.txt"
+        {
+            io::remove_file(entry.path()).await?;
         }
     }
     Ok(())
@@ -727,15 +771,17 @@ pub async fn delete_logs_by_filename(
         .directories
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
-    let path = log_directories_for_type(&state, &game_dir, log_type)
-        .into_iter()
-        .map(|directory| directory.join(filename))
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            crate::ErrorKind::OtherError(format!(
-                "Log file not found: {filename}"
-            ))
-        })?;
+    let path = find_log_file(&state, &game_dir, log_type, filename)?;
+    if path.parent().is_some_and(|directory| {
+        directory
+            .symlink_metadata()
+            .is_ok_and(|meta| io::is_symlink_or_reparse(&meta))
+    }) {
+        return Err(crate::ErrorKind::InputError(
+            "Cannot delete from a linked log directory".into(),
+        )
+        .into());
+    }
     io::remove_file(&path).await?;
     Ok(())
 }
@@ -1106,6 +1152,58 @@ mod tests {
             "ordinary instances keep resolving through their relative profile path"
         );
         assert!(game_dir_override.is_none());
+    }
+
+    #[tokio::test]
+    async fn deleting_instance_logs_removes_logs_but_preserves_other_data() {
+        let (minecraft, metadata) =
+            create_direct_link_fixture("logs-cleanup").await;
+        let logs = minecraft.path().join("versions/logs-cleanup/logs");
+        std::fs::create_dir_all(logs.join("archive")).unwrap();
+        for name in [
+            "debug.log",
+            "2026-01-01-1.log.gz",
+            "archive/note.txt",
+            "keep.json",
+        ] {
+            std::fs::write(logs.join(name), b"data").unwrap();
+        }
+        delete_logs(&metadata.instance.id).await.unwrap();
+        assert!(!logs.join("debug.log").exists());
+        assert!(!logs.join("2026-01-01-1.log.gz").exists());
+        assert!(logs.join("archive/note.txt").is_file());
+        assert!(logs.join("keep.json").is_file());
+    }
+
+    #[tokio::test]
+    async fn log_browser_ignores_unrelated_files_and_returns_requested_contents()
+     {
+        let (minecraft, metadata) =
+            create_direct_link_fixture("logs-read").await;
+        let version = minecraft.path().join("versions/logs-read");
+        let logs = version.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("latest.log"), b"started\n").unwrap();
+        std::fs::write(logs.join("config.json"), b"{}").unwrap();
+        std::fs::write(version.join("options.txt"), b"settings").unwrap();
+        let id = &metadata.instance.id;
+        let log =
+            get_logs_by_filename(id, LogType::InfoLog, "latest.log".into())
+                .await
+                .unwrap();
+        assert_eq!(log.output.unwrap().as_str(), "started\n");
+        let listed = get_logs(id, None).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(
+            delete_logs_by_filename(id, LogType::LauncherLog, "options.txt")
+                .await
+                .is_err()
+        );
+        assert!(version.join("options.txt").is_file());
+        delete_logs_by_filename(id, LogType::InfoLog, "latest.log")
+            .await
+            .unwrap();
+        assert!(!logs.join("latest.log").exists());
     }
 
     #[tokio::test]
