@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
+import { deferred } from '../test/deferred.ts'
+
 type FetchHandler = (url: string, options: RequestInit) => Promise<Response>
 const testGlobal = globalThis as unknown as {
 	skinSiteTestFetch: FetchHandler
@@ -220,7 +222,7 @@ test('explicit sign-out discards a late successful login', async () => {
 const player = { uuid: 'player', name: 'Player', isMojang: false }
 
 async function startWithPendingPlayers() {
-	const pending = Promise.withResolvers<Response>()
+	const pending = deferred<Response>()
 	storage.set(tokenKey, 'old-token')
 	respond = async (url) => {
 		if (url.endsWith('/starlight/skin/player')) return pending.promise
@@ -246,7 +248,7 @@ test('sign-out discards the old player list before loading any textures', async 
 
 test('an older list cannot clear a replacement request or publish its error', async () => {
 	const { pending, request } = await startWithPendingPlayers()
-	const newer = Promise.withResolvers<Response>()
+	const newer = deferred<Response>()
 	respond = async (url) => (url.endsWith('/starlight/skin/player') ? newer.promise : ok({}))
 	const reload = session.reloadSkinSitePlayers()
 	pending.resolve(Response.json({ errorMessage: 'Old error' }, { status: 503 }))
@@ -261,8 +263,8 @@ test('an older list cannot clear a replacement request or publish its error', as
 
 test('a texture arriving after an account change cannot replace the new players', async () => {
 	const { pending, request } = await startWithPendingPlayers()
-	const texture = Promise.withResolvers<Response>()
-	const started = Promise.withResolvers<void>()
+	const texture = deferred<Response>()
+	const started = deferred<void>()
 	respond = async (url) => {
 		if (url.endsWith('/player/skin/player')) {
 			started.resolve()
@@ -288,7 +290,7 @@ test('sign-out while preparing a texture prevents an upload with a different ses
 	const { pending, request } = await startWithPendingPlayers()
 	pending.resolve(ok([player]))
 	await request
-	const png = Promise.withResolvers<Response>()
+	const png = deferred<Response>()
 	t.mock.method(globalThis, 'fetch', () => png.promise)
 	const upload = session.requestSkinSiteSkinUpdate(
 		player.uuid,

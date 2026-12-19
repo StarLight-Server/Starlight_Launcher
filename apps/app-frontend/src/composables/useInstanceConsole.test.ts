@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 
+import { deferred } from '../test/deferred.ts'
+
 type LogEntry = { log_type: string; filename: string; output?: string }
 const testGlobal = globalThis as unknown as {
 	listTestLogs: () => Promise<LogEntry[]>
@@ -38,7 +40,7 @@ const second = { log_type: 'CrashReport', filename: 'same.log' }
 test('a list from before invalidation cannot replace the new list', async (t) => {
 	const view = useInstanceConsole('test')
 	t.after(view.destroy)
-	const old = Promise.withResolvers<LogEntry[]>()
+	const old = deferred<LogEntry[]>()
 	testGlobal.listTestLogs = () => old.promise
 	const pending = view.getHistoricalLogs()
 	view.invalidate()
@@ -52,7 +54,7 @@ test('a list from before invalidation cannot replace the new list', async (t) =>
 test('late reads do not overwrite the selected log, even with the same filename', async (t) => {
 	const view = useInstanceConsole('test')
 	t.after(view.destroy)
-	const old = Promise.withResolvers<string>()
+	const old = deferred<string>()
 	testGlobal.readTestLog = async (_, type) => (type === first.log_type ? old.promise : 'second')
 	const pending = view.selectHistoricalLog(first)
 	await view.selectHistoricalLog(second)
@@ -71,7 +73,7 @@ test('empty, loading and failed reads clear the previous output', async (t) => {
 	await view.selectHistoricalLog({ ...second, output: '' })
 	assert.deepEqual(view.historicalConsole.output.value, [])
 	await view.selectHistoricalLog({ ...first, output: 'previous' })
-	const failed = Promise.withResolvers<string>()
+	const failed = deferred<string>()
 	testGlobal.readTestLog = () => failed.promise
 	const pending = view.selectHistoricalLog(second)
 	assert.deepEqual(view.historicalConsole.output.value, [])
@@ -83,13 +85,13 @@ test('empty, loading and failed reads clear the previous output', async (t) => {
 test('returning to live output or leaving the page discards outstanding reads', async (t) => {
 	const view = useInstanceConsole('test')
 	t.after(view.destroy)
-	const old = Promise.withResolvers<string>()
+	const old = deferred<string>()
 	testGlobal.readTestLog = () => old.promise
 	const pending = view.selectHistoricalLog(first)
 	await view.selectHistoricalLog(undefined)
 	old.reject(new Error('old selection'))
 	await pending
-	const last = Promise.withResolvers<string>()
+	const last = deferred<string>()
 	testGlobal.readTestLog = () => last.promise
 	const loaded = view.selectHistoricalLog(second)
 	view.invalidate()
