@@ -158,8 +158,15 @@ pub struct LiveLogSnapshot {
 #[serde(transparent)]
 pub struct CensoredString(String);
 impl CensoredString {
-    pub fn censor(mut s: String, credentials_list: &[Credentials]) -> Self {
-        let username = whoami::username();
+    pub fn censor(s: String, credentials_list: &[Credentials]) -> Self {
+        Self::censor_for_user(s, credentials_list, &whoami::username())
+    }
+
+    fn censor_for_user(
+        mut s: String,
+        credentials_list: &[Credentials],
+        username: &str,
+    ) -> Self {
         if !username.is_empty() {
             s = s
                 .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
@@ -801,13 +808,18 @@ pub async fn get_live_log_snapshot(
         .map(|x| x.1)
         .collect::<Vec<_>>();
     let snapshot = crate::state::get_live_log_snapshot(instance_id);
+    let username = whoami::username();
     Ok(LiveLogSnapshot {
         lines: snapshot
             .lines
             .into_iter()
             .map(|line| LiveLogLine {
                 sequence: line.sequence,
-                message: CensoredString::censor(line.message, &credentials),
+                message: CensoredString::censor_for_user(
+                    line.message,
+                    &credentials,
+                    &username,
+                ),
             })
             .collect(),
         last_sequence: snapshot.last_sequence,
@@ -932,6 +944,30 @@ mod tests {
     use crate::state::CreateDirectLinkInstance;
     use std::sync::Arc;
     use tempfile::TempDir;
+
+    #[test]
+    fn snapshot_censoring_masks_both_path_styles_and_multiple_profiles() {
+        let mut first = Credentials::offline("ExampleUser").unwrap();
+        first.access_token = "placeholder-access-token".into();
+        let second = Credentials::offline("OtherUser").unwrap();
+        let text = format!(
+            "C:\\Users\\LocalUser\\game /home/LocalUser/cache {} {} {} {} {}",
+            first.offline_profile.name,
+            second.offline_profile.name,
+            first.access_token,
+            second.offline_profile.id.as_simple(),
+            first.offline_profile.id,
+        );
+        let result = CensoredString::censor_for_user(
+            text,
+            &[first, second],
+            "LocalUser",
+        );
+        assert_eq!(
+            result.as_str(),
+            "C:\\Users\\{COMPUTER_USERNAME}\\game /home/{COMPUTER_USERNAME}/cache {MINECRAFT_USERNAME} {MINECRAFT_USERNAME} {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_UUID} {MINECRAFT_UUID}"
+        );
+    }
 
     #[test]
     fn missing_profile_name_does_not_expand_every_character() {
