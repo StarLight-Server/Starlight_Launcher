@@ -2374,6 +2374,21 @@ async fn cleanup_pending_repository_paths(state: &State) -> crate::Result<()> {
     Ok(())
 }
 
+fn is_restore_operation_name(name: &str) -> bool {
+    name.strip_prefix(RESTORE_PREFIX).is_some_and(|id| {
+        Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
+    })
+}
+
+async fn restore_is_committed(operation_root: &Path) -> crate::Result<bool> {
+    let path = operation_root.join(RESTORE_COMMITTED);
+    match tokio::fs::read(&path).await {
+        Ok(contents) => Ok(contents == b"committed"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
 async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
     let instances = state.directories.instances_dir();
     let mut entries = match tokio::fs::read_dir(&instances).await {
@@ -2387,16 +2402,15 @@ async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if !name.starts_with(RESTORE_PREFIX)
-            || !entry.file_type().await?.is_dir()
-        {
+        if !is_restore_operation_name(&name) {
             continue;
         }
         let operation_root = entry.path();
-        if tokio::fs::symlink_metadata(operation_root.join(RESTORE_COMMITTED))
-            .await
-            .is_ok()
-        {
+        let metadata = tokio::fs::symlink_metadata(&operation_root).await?;
+        if !metadata.is_dir() || io::is_symlink_or_reparse(&metadata) {
+            continue;
+        }
+        if restore_is_committed(&operation_root).await? {
             io::remove_dir_all(&operation_root).await?;
             continue;
         }
@@ -2451,31 +2465,28 @@ async fn recover_whole_root_restore(
     ensure_canonical_exclusions(exclusions)?;
     let staged = operation_root.join("staged");
     let rollback_root = operation_root.join("rollback").join("instance");
-    if tokio::fs::symlink_metadata(&rollback_root).await.is_ok() {
+    if restore_path_exists(&rollback_root).await? {
         validate_exclusion_ancestors(&rollback_root, exclusions).await?;
         for exclusion in exclusions.iter().rev() {
             let destination = join_relative(&rollback_root, &exclusion.path);
             let from_current = join_relative(root, &exclusion.path);
             let from_staged = join_relative(&staged, &exclusion.path);
-            let source = if tokio::fs::symlink_metadata(&from_current)
-                .await
-                .is_ok()
-            {
+            let source = if restore_path_exists(&from_current).await? {
                 Some(from_current)
-            } else if tokio::fs::symlink_metadata(&from_staged).await.is_ok() {
+            } else if restore_path_exists(&from_staged).await? {
                 Some(from_staged)
             } else {
                 None
             };
             if let Some(source) = source {
-                remove_path_if_exists(&destination).await;
+                io::remove_dir_all(&destination).await?;
                 if let Some(parent) = destination.parent() {
                     io::create_dir_all(parent).await?;
                 }
                 rename_backup_path(&source, &destination).await?;
             }
         }
-        remove_path_if_exists(root).await;
+        io::remove_dir_all(root).await?;
         if let Some(parent) = root.parent() {
             io::create_dir_all(parent).await?;
         }
@@ -2491,6 +2502,13 @@ async fn recover_restore_operation(
     roots: &[RestoreJournalRoot],
 ) -> crate::Result<()> {
     let rollback = operation_root.join("rollback");
+    // This directory is created after staging, before the first live rename.
+    // A crash while copying the snapshot cannot have changed the instance.
+    if !restore_path_exists(&rollback).await? {
+        io::remove_dir_all(operation_root).await?;
+        return Ok(());
+    }
+    let staged = operation_root.join("staged");
     for journal_root in roots.iter().rev() {
         let normalized = normalize_relative_directory(&journal_root.path)?;
         if normalized != journal_root.path {
@@ -2501,23 +2519,30 @@ async fn recover_restore_operation(
         }
         let current = join_relative(root, &normalized);
         let old = join_relative(&rollback, &normalized);
-        if tokio::fs::symlink_metadata(&old).await.is_ok() {
-            remove_path_if_exists(&current).await;
+        if restore_path_exists(&old).await? {
+            io::remove_dir_all(&current).await?;
             if let Some(parent) = current.parent() {
                 io::create_dir_all(parent).await?;
             }
             rename_backup_path(&old, &current).await?;
-        } else if !journal_root.had_current {
-            remove_path_if_exists(&current).await;
+        } else if !journal_root.had_current
+            && !restore_path_exists(&join_relative(&staged, &normalized))
+                .await?
+        {
+            // An addition still in staging was never moved into the live tree.
+            io::remove_dir_all(&current).await?;
         }
     }
     io::remove_dir_all(operation_root).await?;
     Ok(())
 }
 
-async fn remove_path_if_exists(path: &Path) {
-    let _ = io::remove_dir_all(path).await;
-    let _ = tokio::fs::remove_file(path).await;
+async fn restore_path_exists(path: &Path) -> crate::Result<bool> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
 }
 
 async fn rename_backup_path(
@@ -2551,11 +2576,15 @@ async fn rename_backup_path(
 }
 
 async fn mark_restore_committed(operation_root: &Path) -> crate::Result<()> {
-    let mut marker =
-        tokio::fs::File::create(operation_root.join(RESTORE_COMMITTED)).await?;
+    // Publish only after the full marker is durable. If writing fails, the
+    // next start must still be able to retry the rollback.
+    let temporary = operation_root.join("committing");
+    let mut marker = tokio::fs::File::create(&temporary).await?;
     marker.write_all(b"committed").await?;
     marker.sync_all().await?;
-    Ok(())
+    drop(marker);
+    rename_backup_path(&temporary, &operation_root.join(RESTORE_COMMITTED))
+        .await
 }
 
 async fn sweep_unindexed_objects(
@@ -3468,17 +3497,25 @@ async fn apply_restore_roots(
 ) -> crate::Result<()> {
     let staged = operation_root.join("staged");
     let rollback = operation_root.join("rollback");
+    io::create_dir_all(&rollback).await?;
     for journal_root in roots {
         let current = join_relative(root, &journal_root.path);
         let old = join_relative(&rollback, &journal_root.path);
-        if tokio::fs::symlink_metadata(&current).await.is_ok() {
+        if restore_path_exists(&current).await? != journal_root.had_current {
+            return Err(crate::ErrorKind::InputError(format!(
+                "The instance changed while preparing the restore: {}",
+                journal_root.path
+            ))
+            .into());
+        }
+        if journal_root.had_current {
             if let Some(parent) = old.parent() {
                 io::create_dir_all(parent).await?;
             }
             rename_backup_path(&current, &old).await?;
         }
         let new = join_relative(&staged, &journal_root.path);
-        if tokio::fs::symlink_metadata(&new).await.is_ok() {
+        if restore_path_exists(&new).await? {
             if let Some(parent) = current.parent() {
                 io::create_dir_all(parent).await?;
             }
@@ -3552,9 +3589,7 @@ async fn restore_snapshot_inner(
         .instances_dir()
         .join(format!("{RESTORE_PREFIX}{restore_journal_id}"));
     let staged = operation_root.join("staged");
-    let rollback = operation_root.join("rollback");
     io::create_dir_all(&staged).await?;
-    io::create_dir_all(&rollback).await?;
     let journal = RestoreJournal {
         instance_id: instance_id.clone(),
         roots: plan.roots.clone(),
@@ -3640,7 +3675,7 @@ async fn replace_whole_root(
             continue;
         }
         let destination = join_relative(&staged, &exclusion.path);
-        remove_path_if_exists(&destination).await;
+        io::remove_dir_all(&destination).await?;
         if let Some(parent) = destination.parent() {
             io::create_dir_all(parent).await?;
         }
@@ -5027,6 +5062,124 @@ mod tests {
         .await
         .unwrap();
         assert!(!exists);
+    }
+
+    #[tokio::test]
+    async fn restore_cleanup_requires_an_operation_name_and_complete_marker() {
+        assert!(!is_restore_operation_name(".backup-restore-old-world"));
+        assert!(!is_restore_operation_name("instance"));
+        let name = format!("{RESTORE_PREFIX}{}", Uuid::new_v4());
+        assert!(is_restore_operation_name(&name));
+        let temp = tempfile::tempdir().unwrap();
+        let operation = temp.path().join(name);
+        std::fs::create_dir(&operation).unwrap();
+        assert!(!restore_is_committed(&operation).await.unwrap());
+        let marker = operation.join(RESTORE_COMMITTED);
+        std::fs::write(&marker, b"comm").unwrap();
+        assert!(!restore_is_committed(&operation).await.unwrap());
+        std::fs::remove_file(&marker).unwrap();
+        mark_restore_committed(&operation).await.unwrap();
+        assert!(restore_is_committed(&operation).await.unwrap());
+        assert!(!operation.join("committing").exists());
+    }
+
+    #[tokio::test]
+    async fn interrupted_staging_does_not_remove_live_additions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let operation = temp.path().join("operation");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(operation.join("staged")).unwrap();
+        std::fs::write(root.join("new.txt"), b"local").unwrap();
+
+        recover_restore_operation(
+            &root,
+            &operation,
+            &[RestoreJournalRoot {
+                path: "new.txt".to_string(),
+                had_current: false,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(root.join("new.txt")).unwrap(), b"local");
+        assert!(!operation.exists());
+    }
+
+    #[tokio::test]
+    async fn restore_rejects_new_live_files_and_only_reverts_applied_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let operation = temp.path().join("operation");
+        let staged = operation.join("staged");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(root.join("existing.txt"), b"original").unwrap();
+        std::fs::write(staged.join("existing.txt"), b"restore").unwrap();
+        std::fs::write(staged.join("new.txt"), b"restore").unwrap();
+        let roots = [
+            RestoreJournalRoot {
+                path: "existing.txt".to_string(),
+                had_current: true,
+            },
+            RestoreJournalRoot {
+                path: "new.txt".to_string(),
+                had_current: false,
+            },
+        ];
+        // The new file was absent from the preview and appeared while staging.
+        std::fs::write(root.join("new.txt"), b"local").unwrap();
+        assert!(
+            apply_restore_roots(&root, &operation, &roots)
+                .await
+                .is_err()
+        );
+        recover_restore_operation(&root, &operation, &roots)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(root.join("existing.txt")).unwrap(),
+            b"original"
+        );
+        assert_eq!(std::fs::read(root.join("new.txt")).unwrap(), b"local");
+        assert!(!operation.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn restore_keeps_the_journal_if_an_applied_file_cannot_be_removed() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let operation = temp.path().join("operation");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(operation.join("rollback")).unwrap();
+        std::fs::write(operation.join(RESTORE_JOURNAL), b"pending").unwrap();
+        let path = root.join("restored.txt");
+        std::fs::write(&path, b"restored").unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let roots = [RestoreJournalRoot {
+            path: "restored.txt".to_string(),
+            had_current: false,
+        }];
+
+        assert!(
+            recover_restore_operation(&root, &operation, &roots)
+                .await
+                .is_err()
+        );
+        assert!(operation.join(RESTORE_JOURNAL).exists());
+        drop(locked);
+        recover_restore_operation(&root, &operation, &roots)
+            .await
+            .unwrap();
+        assert!(!path.exists());
+        assert!(!operation.exists());
     }
 
     #[tokio::test]
