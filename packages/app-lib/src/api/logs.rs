@@ -942,7 +942,7 @@ pub async fn get_generic_live_log_cursor(
 mod tests {
     use super::*;
     use crate::state::CreateDirectLinkInstance;
-    use std::sync::Arc;
+    use crate::state::test_fixtures::{global_state, unmanaged_instance};
     use tempfile::TempDir;
 
     #[test]
@@ -985,19 +985,6 @@ mod tests {
             filtered.as_str(),
             "正常日志 0 {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_UUID} {MINECRAFT_UUID}"
         );
-    }
-
-    /// The launcher state is a process-wide singleton; initialize it once and
-    /// reuse it so `State::get()` resolves inside these APIs. The state root
-    /// is intentionally leaked (`.keep()`) because the shared state outlives
-    /// this function.
-    async fn global_state() -> Arc<State> {
-        if !State::initialized() {
-            let root = TempDir::new().unwrap().keep();
-            let _ =
-                State::init_for_test(root.to_string_lossy().to_string()).await;
-        }
-        State::get().await.unwrap()
     }
 
     /// Creates a directly associated instance whose linked `.minecraft`
@@ -1188,18 +1175,7 @@ mod tests {
     #[tokio::test]
     async fn ordinary_instance_still_resolves_to_relative_path() {
         let state = global_state().await;
-        let metadata = crate::api::instance::create(
-            format!("logs-normal {}", uuid::Uuid::new_v4()),
-            "1.20.1".to_string(),
-            crate::state::ModLoader::Vanilla,
-            None,
-            None,
-            crate::state::InstanceLink::Unmanaged,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let metadata = unmanaged_instance(&state, "logs-normal").await;
 
         let (resolved, game_dir_override) =
             resolve_instance_path(&metadata.instance.id, &state)

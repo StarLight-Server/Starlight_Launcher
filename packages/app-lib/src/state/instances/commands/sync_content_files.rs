@@ -626,12 +626,12 @@ fn mergeable_tracked_file<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::test_fixtures::{global_state, unmanaged_instance};
     use crate::state::{
         CurseForgeFileId, CurseForgeProjectId, ModrinthProjectId,
         ModrinthVersionId,
     };
     use std::fs;
-    use std::sync::Arc;
 
     fn modrinth_ref() -> ContentProviderRef {
         ContentProviderRef::Modrinth {
@@ -696,19 +696,6 @@ mod tests {
     // -----------------------------------------------------------------------
     // Directly associated instances scan their linked installation
     // -----------------------------------------------------------------------
-
-    /// The launcher state is a process-wide singleton; initialize it once and
-    /// reuse it so `State::get()` (used by the hash cache) resolves inside
-    /// these APIs. The state root is intentionally leaked (`.keep()`) because
-    /// the shared state outlives this function.
-    async fn global_state() -> Arc<State> {
-        if !State::initialized() {
-            let root = tempfile::TempDir::new().unwrap().keep();
-            let _ =
-                State::init_for_test(root.to_string_lossy().to_string()).await;
-        }
-        State::get().await.unwrap()
-    }
 
     fn write_self_contained_version(minecraft: &Path, version_id: &str) {
         let version_dir = minecraft.join("versions").join(version_id);
@@ -835,18 +822,7 @@ mod tests {
     #[tokio::test]
     async fn ordinary_instance_refresh_still_scans_its_profile_directory() {
         let state = global_state().await;
-        let metadata = crate::api::instance::create(
-            format!("sync-normal {}", uuid::Uuid::new_v4()),
-            "1.20.1".to_string(),
-            crate::state::ModLoader::Vanilla,
-            None,
-            None,
-            crate::state::InstanceLink::Unmanaged,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let metadata = unmanaged_instance(&state, "sync-normal").await;
 
         let mods = state
             .directories
@@ -876,18 +852,7 @@ mod tests {
     #[tokio::test]
     async fn refresh_reconciles_externally_replaced_profile_mods() {
         let state = global_state().await;
-        let metadata = crate::api::instance::create(
-            format!("sync-external {}", uuid::Uuid::new_v4()),
-            "1.20.1".to_string(),
-            crate::state::ModLoader::Vanilla,
-            None,
-            None,
-            crate::state::InstanceLink::Unmanaged,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let metadata = unmanaged_instance(&state, "sync-external").await;
         let instance = &metadata.instance;
         let mods = state.directories.instance_game_dir(instance).join("mods");
         fs::create_dir_all(&mods).unwrap();

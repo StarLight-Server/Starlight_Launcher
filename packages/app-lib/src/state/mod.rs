@@ -77,6 +77,10 @@ pub mod server_join_log;
 // Global state
 // RwLock on state only has concurrent reads, except for config dir change which takes control of the State
 static LAUNCHER_STATE: OnceCell<Arc<State>> = OnceCell::const_new();
+
+#[cfg(test)]
+pub(crate) mod test_fixtures;
+
 const MAX_CONCURRENT_INSTALL_JOBS: usize = 1;
 const AUTO_DOWNLOAD_CONCURRENCY_INITIAL: usize = 64;
 const AUTO_DOWNLOAD_CONCURRENCY_MIN: usize = 16;
@@ -551,7 +555,7 @@ impl State {
         Ok(())
     }
 
-    #[cfg(all(test, not(feature = "tauri")))]
+    #[cfg(test)]
     pub(crate) async fn init_for_test(
         app_identifier: String,
     ) -> crate::Result<Arc<Self>> {

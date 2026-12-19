@@ -37,22 +37,9 @@ pub async fn get_mod_full_path(
 mod tests {
     use super::*;
     use crate::state::CreateDirectLinkInstance;
+    use crate::state::test_fixtures::{global_state, unmanaged_instance};
     use std::path::Path;
-    use std::sync::Arc;
     use tempfile::TempDir;
-
-    /// The launcher state is a process-wide singleton; initialize it once and
-    /// reuse it so `State::get()` resolves inside these APIs. The state root
-    /// is intentionally leaked (`.keep()`) because the shared state outlives
-    /// this function.
-    async fn global_state() -> Arc<State> {
-        if !State::initialized() {
-            let root = TempDir::new().unwrap().keep();
-            let _ =
-                State::init_for_test(root.to_string_lossy().to_string()).await;
-        }
-        State::get().await.unwrap()
-    }
 
     async fn create_direct_link_fixture(
         label: &str,
@@ -188,18 +175,7 @@ mod tests {
     #[tokio::test]
     async fn ordinary_instance_still_resolves_to_its_profile_directory() {
         let state = global_state().await;
-        let metadata = crate::api::instance::create(
-            format!("paths-normal {}", uuid::Uuid::new_v4()),
-            "1.20.1".to_string(),
-            crate::state::ModLoader::Vanilla,
-            None,
-            None,
-            crate::state::InstanceLink::Unmanaged,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let metadata = unmanaged_instance(&state, "paths-normal").await;
 
         std::fs::create_dir_all(
             state

@@ -689,9 +689,9 @@ async fn add_all_recursive_folder_paths(
 #[cfg(test)]
 mod tests {
     use crate::pack::install_from::PackFileHash;
-    use crate::state::{CreateDirectLinkInstance, State};
+    use crate::state::CreateDirectLinkInstance;
+    use crate::state::test_fixtures::global_state;
     use std::collections::HashMap;
-    use std::sync::Arc;
     use tempfile::TempDir;
 
     #[tokio::test]
@@ -738,19 +738,6 @@ mod tests {
             super::mrpack_relative_path(r"config\subdir\options.txt").unwrap();
 
         assert_eq!(path.as_str(), "config/subdir/options.txt");
-    }
-
-    /// The launcher state is a process-wide singleton; initialize it once and
-    /// reuse it so `State::get()` resolves inside these APIs. The state root
-    /// is intentionally leaked (`.keep()`) because the shared state outlives
-    /// this function.
-    async fn global_state() -> Arc<State> {
-        if !State::initialized() {
-            let root = TempDir::new().unwrap().keep();
-            let _ =
-                State::init_for_test(root.to_string_lossy().to_string()).await;
-        }
-        State::get().await.unwrap()
     }
 
     #[tokio::test]

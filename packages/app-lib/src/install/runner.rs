@@ -5081,6 +5081,7 @@ fn modpack_details(location: &CreatePackLocation) -> InstallPhaseDetails {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::test_fixtures::global_state;
 
     fn physical_test_item(
         content_id: &str,
@@ -5835,19 +5836,6 @@ mod tests {
                 InstallJobEventKind::RollbackStarted { .. }
             )));
         }
-    }
-
-    /// The launcher state is a process-wide singleton; initialize it once and
-    /// reuse it so `State::get()` resolves inside these APIs. The state root
-    /// is intentionally leaked (`.keep()`) because the shared state outlives
-    /// this function.
-    async fn global_state() -> std::sync::Arc<State> {
-        if !State::initialized() {
-            let root = tempfile::tempdir().unwrap().keep();
-            let _ =
-                State::init_for_test(root.to_string_lossy().to_string()).await;
-        }
-        State::get().await.unwrap()
     }
 
     #[tokio::test]
