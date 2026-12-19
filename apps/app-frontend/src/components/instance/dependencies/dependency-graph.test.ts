@@ -195,6 +195,28 @@ test('returns the complete relationship context for a filtered node', () => {
 	assert.deepEqual(related, new Set([nodeId('a'), nodeId('b'), nodeId('c')]))
 })
 
+test('partitions only visible edges when a connecting dependency is hidden', () => {
+	const graph = buildDependencyGraph([
+		item('a', '1', { requires: [ref('b')] }),
+		item('b', '1', { requires: [ref('hidden')] }),
+		item('hidden', '1', { requires: [ref('c')] }),
+		item('c', '1', { requires: [ref('d')] }),
+		item('d', '1'),
+	])
+	const visible = new Set(['a', 'b', 'c', 'd'].map(nodeId))
+	const components = getConnectedComponents(graph, visible)
+	assert.deepEqual(components, [
+		{ edgeCount: 1, nodeIds: ['a', 'b'].map(nodeId) },
+		{ edgeCount: 1, nodeIds: ['c', 'd'].map(nodeId) },
+	])
+	const layout = layoutDependencyGraph(graph, visible)
+	assert.deepEqual(
+		layout.components.map(({ edgeCount, nodeIds }) => ({ edgeCount, nodeIds })),
+		components,
+	)
+	assert.equal(layout.edges.length, 2)
+})
+
 test('connects each edge from a source output port to a target input port with an HTML connector', () => {
 	const graph = buildDependencyGraph([item('a', '1', { requires: [ref('b')] }), item('b', '1')])
 	const layout = layoutDependencyGraph(graph)

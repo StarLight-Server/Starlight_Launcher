@@ -102,12 +102,10 @@ type NodePosition = {
 	y: number
 }
 
-type ComponentLayout = {
-	edges: DependencyGraphLayoutEdge[]
-	height: number
+type GraphComponent = {
 	nodeIds: string[]
-	nodes: Array<DependencyGraphNode & NodePosition>
-	width: number
+	nodes: DependencyGraphNode[]
+	edges: DependencyGraphEdge[]
 }
 
 const emptyDependency = (): NonNullable<ContentItem['dependency']> => ({
@@ -425,20 +423,15 @@ export function getDependencyTreeRows(
 export function getRelatedNodeIds(
 	graph: DependencyGraph,
 	nodeIds: ReadonlySet<string>,
+	visibleIds?: ReadonlySet<string>,
 ): Set<string> {
 	const related = new Set(nodeIds)
-	const queue = [...nodeIds]
-	while (queue.length) {
-		const id = queue.shift()!
-		for (const edge of [
-			...(graph.edgesBySource.get(id) ?? []),
-			...(graph.edgesByTarget.get(id) ?? []),
-		]) {
-			const next = edge.source === id ? edge.target : edge.source
-			if (!related.has(next)) {
-				related.add(next)
-				queue.push(next)
-			}
+	for (const id of related) {
+		for (const { target } of graph.edgesBySource.get(id) ?? []) {
+			if (!visibleIds || visibleIds.has(target)) related.add(target)
+		}
+		for (const { source } of graph.edgesByTarget.get(id) ?? []) {
+			if (!visibleIds || visibleIds.has(source)) related.add(source)
 		}
 	}
 	return related
@@ -448,23 +441,34 @@ export function getConnectedComponents(
 	graph: DependencyGraph,
 	visibleIds: ReadonlySet<string>,
 ): Array<{ edgeCount: number; nodeIds: string[] }> {
-	const components: Array<{ edgeCount: number; nodeIds: string[] }> = []
-	const remaining = new Set(visibleIds)
+	return partitionGraph(graph, visibleIds).map(({ edges, nodeIds }) => ({
+		edgeCount: edges.length,
+		nodeIds,
+	}))
+}
 
-	while (remaining.size) {
-		const start = remaining.values().next().value as string
-		const nodeIds = getRelatedNodeIds(graph, new Set([start]))
-		const componentIds = [...nodeIds].filter((id) => visibleIds.has(id)).sort()
-		for (const id of componentIds) remaining.delete(id)
-		const edgeCount = graph.edges.filter(
-			(edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target),
-		).length
-		components.push({ edgeCount, nodeIds: componentIds })
+function partitionGraph(
+	graph: DependencyGraph,
+	visibleIds: ReadonlySet<string>,
+): GraphComponent[] {
+	const components: GraphComponent[] = []
+	const byId = new Map<string, GraphComponent>()
+	for (const start of visibleIds) {
+		if (byId.has(start)) continue
+		const ids = getRelatedNodeIds(graph, new Set([start]), visibleIds)
+		const component: GraphComponent = { nodeIds: [...ids].sort(), nodes: [], edges: [] }
+		for (const id of ids) byId.set(id, component)
+		components.push(component)
 	}
 
+	// Keep the original drawing order within each component.
+	for (const node of graph.nodes) byId.get(node.id)?.nodes.push(node)
+	for (const edge of graph.edges) {
+		if (visibleIds.has(edge.target)) byId.get(edge.source)?.edges.push(edge)
+	}
 	return components.sort(
 		(left, right) =>
-			right.edgeCount - left.edgeCount ||
+			right.edges.length - left.edges.length ||
 			right.nodeIds.length - left.nodeIds.length ||
 			left.nodeIds[0]!.localeCompare(right.nodeIds[0]!),
 	)
@@ -516,11 +520,10 @@ function edgeGeometry(
 
 function layoutComponent(
 	graph: DependencyGraph,
-	nodeIds: string[],
+	{ nodeIds, nodes: nodesToLayout, edges }: GraphComponent,
 	nodeOffsets: ReadonlyMap<string, NodePosition>,
-): ComponentLayout {
+) {
 	const visibleIds = new Set(nodeIds)
-	const nodesToLayout = graph.nodes.filter((node) => visibleIds.has(node.id))
 	const depths = nodeDepths(graph, visibleIds)
 	const groups = new Map<number, DependencyGraphNode[]>()
 	for (const node of nodesToLayout) {
@@ -555,13 +558,6 @@ function layoutComponent(
 	}
 
 	const nodes = nodesToLayout.map((node) => ({ ...node, ...normalizedPositions.get(node.id)! }))
-	const edges = graph.edges
-		.filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target))
-		.map((edge) => ({
-			...edge,
-			...edgeGeometry(normalizedPositions.get(edge.source)!, normalizedPositions.get(edge.target)!),
-		}))
-
 	return {
 		edges,
 		height: Math.max(
@@ -587,7 +583,7 @@ export function layoutDependencyGraph(
 			.filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target))
 			.flatMap((edge) => [edge.source, edge.target]),
 	)
-	const components = getConnectedComponents(graph, relationshipIds)
+	const components = partitionGraph(graph, relationshipIds)
 	if (!components.length) {
 		return {
 			components: [],
@@ -598,13 +594,10 @@ export function layoutDependencyGraph(
 		}
 	}
 
-	const layouts = components.map((component) => ({
-		component,
-		layout: layoutComponent(graph, component.nodeIds, nodeOffsets),
-	}))
+	const layouts = components.map((component) => layoutComponent(graph, component, nodeOffsets))
 	const rowWidth = Math.max(
 		dependencyGraphMetrics.minWidth - dependencyGraphMetrics.canvasPadding * 2,
-		Math.max(...layouts.map(({ layout }) => layout.width)),
+		Math.max(...layouts.map((layout) => layout.width)),
 	)
 	let cursorX = dependencyGraphMetrics.canvasPadding
 	let cursorY = dependencyGraphMetrics.canvasPadding
@@ -613,38 +606,34 @@ export function layoutDependencyGraph(
 	const nodes: DependencyGraphLayout['nodes'] = []
 	const edges: DependencyGraphLayout['edges'] = []
 
-	for (const { component, layout } of layouts) {
+	for (const layout of layouts) {
 		if (cursorX > dependencyGraphMetrics.canvasPadding && cursorX + layout.width > rowWidth) {
 			cursorX = dependencyGraphMetrics.canvasPadding
 			cursorY += rowHeight + dependencyGraphMetrics.componentGap
 			rowHeight = 0
 		}
-		const id = component.nodeIds.join('|')
+		const id = layout.nodeIds.join('|')
 		layoutComponents.push({
-			edgeCount: component.edgeCount,
+			edgeCount: layout.edges.length,
 			height: layout.height,
 			id,
-			nodeIds: component.nodeIds,
+			nodeIds: layout.nodeIds,
 			width: layout.width,
 			x: cursorX,
 			y: cursorY,
 		})
-		nodes.push(
-			...layout.nodes.map((node) => ({ ...node, x: node.x + cursorX, y: node.y + cursorY })),
-		)
-		edges.push(
-			...layout.edges.map((edge) => {
-				const source = layout.nodes.find((node) => node.id === edge.source)!
-				const target = layout.nodes.find((node) => node.id === edge.target)!
-				return {
-					...edge,
-					...edgeGeometry(
-						{ x: source.x + cursorX, y: source.y + cursorY },
-						{ x: target.x + cursorX, y: target.y + cursorY },
-					),
-				}
-			}),
-		)
+		const positioned = new Map<string, NodePosition>()
+		for (const node of layout.nodes) {
+			const placed = { ...node, x: node.x + cursorX, y: node.y + cursorY }
+			nodes.push(placed)
+			positioned.set(node.id, placed)
+		}
+		for (const edge of layout.edges) {
+			edges.push({
+				...edge,
+				...edgeGeometry(positioned.get(edge.source)!, positioned.get(edge.target)!),
+			})
+		}
 		cursorX += layout.width + dependencyGraphMetrics.componentGap
 		rowHeight = Math.max(rowHeight, layout.height)
 	}
