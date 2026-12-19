@@ -3343,18 +3343,27 @@ fn compare_restore_entries(
             .cmp(&right.matches('/').count())
             .then_with(|| left.cmp(right))
     });
-    let mut roots: Vec<RestoreJournalRoot> = Vec::new();
-    for path in changed_paths {
-        if roots.iter().any(|root| {
-            path == root.path || path.starts_with(&format!("{}/", root.path))
-        }) {
+    // Parents precede their descendants. Look up only whole path components
+    // so a change under "mods" never selects "mods-old".
+    let mut selected = HashSet::new();
+    let mut roots = Vec::new();
+    for path in &changed_paths {
+        if restore_path_is_selected(path, &selected) {
             continue;
         }
-        let had_current = current.keys().any(|current_path| {
-            current_path == &path
-                || current_path.starts_with(&format!("{path}/"))
+        selected.insert(path.as_str());
+        let had_current = current.contains_key(path) || {
+            // Legacy snapshots can omit the directory entry itself.
+            let prefix = format!("{path}/");
+            current
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|(key, _)| key.starts_with(&prefix))
+        };
+        roots.push(RestoreJournalRoot {
+            path: path.clone(),
+            had_current,
         });
-        roots.push(RestoreJournalRoot { path, had_current });
     }
     RestorePlan {
         preview: BackupRestorePreview {
@@ -3394,10 +3403,11 @@ fn update_restore_plan_token(
     token.update([u8::from(entry.link_is_directory.unwrap_or(false))]);
 }
 
-fn restore_path_is_selected(path: &str, roots: &[RestoreJournalRoot]) -> bool {
-    roots.iter().any(|root| {
-        path == root.path || path.starts_with(&format!("{}/", root.path))
-    })
+fn restore_path_is_selected(path: &str, roots: &HashSet<&str>) -> bool {
+    roots.contains(path)
+        || path
+            .match_indices('/')
+            .any(|(end, _)| roots.contains(&path[..end]))
 }
 
 async fn materialize_restore_plan(
@@ -3406,8 +3416,9 @@ async fn materialize_restore_plan(
     entries: &[RestoreEntry],
     roots: &[RestoreJournalRoot],
 ) -> crate::Result<()> {
+    let selected = roots.iter().map(|root| root.path.as_str()).collect();
     for entry in entries {
-        if !restore_path_is_selected(&entry.path, roots) {
+        if !restore_path_is_selected(&entry.path, &selected) {
             continue;
         }
         let destination = join_relative(staged, &entry.path);
@@ -4192,6 +4203,45 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["config/add.txt", "config/delete.txt", "config/modify.txt"]
         );
+    }
+
+    #[test]
+    fn restore_selection_matches_whole_path_components_and_implicit_parents() {
+        let current = BTreeMap::from([
+            (
+                "mods-archive".to_string(),
+                restore_file("mods-archive", "a"),
+            ),
+            (
+                "mods/sub/old".to_string(),
+                restore_file("mods/sub/old", "b"),
+            ),
+            ("saves-extra".to_string(), restore_file("saves-extra", "c")),
+        ]);
+        let target = BTreeMap::from([
+            ("mods".to_string(), restore_directory("mods")),
+            (
+                "mods/sub/new".to_string(),
+                restore_file("mods/sub/new", "d"),
+            ),
+            ("saves".to_string(), restore_directory("saves")),
+            ("saves-extra".to_string(), restore_file("saves-extra", "c")),
+        ]);
+        let plan = compare_restore_entries("snapshot", current, target);
+        let roots = plan
+            .roots
+            .iter()
+            .map(|root| (root.path.as_str(), root.had_current))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roots,
+            [("mods", true), ("mods-archive", true), ("saves", false)]
+        );
+        let selected = roots.iter().map(|(path, _)| *path).collect();
+        assert!(restore_path_is_selected("mods/sub/new", &selected));
+        assert!(restore_path_is_selected("saves", &selected));
+        assert!(!restore_path_is_selected("saves-extra", &selected));
+        assert!(!restore_path_is_selected("saves2/world", &selected));
     }
 
     #[test]
