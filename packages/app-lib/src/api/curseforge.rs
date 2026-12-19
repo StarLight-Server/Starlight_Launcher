@@ -779,6 +779,18 @@ pub struct CurseForgeModpackTarget {
     pub loader_version: Option<String>,
 }
 
+impl CurseForgeModpackTarget {
+    fn content_set_patch(&self) -> crate::state::AppliedContentSetPatch {
+        crate::state::AppliedContentSetPatch {
+            source_kind: Some(ContentSourceKind::CurseForge),
+            game_version: Some(self.game_version.clone()),
+            protocol_version: Some(None),
+            loader: Some(self.loader),
+            loader_version: Some(self.loader_version.clone()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CurseForgeModpackManifest {
@@ -843,6 +855,7 @@ pub(crate) struct CurseForgePackExpectedOverride {
 
 #[derive(Clone, Debug)]
 pub(crate) struct CurseForgePackExpectedContent {
+    minecraft: CurseForgeManifestMinecraft,
     pub members: Vec<CurseForgePackExpectedMember>,
     pub overrides: Vec<CurseForgePackExpectedOverride>,
 }
@@ -1043,6 +1056,7 @@ pub(crate) async fn get_modpack_expected_members_with_reporter(
         });
     }
     Ok(CurseForgePackExpectedContent {
+        minecraft: manifest.minecraft,
         members: expected,
         overrides,
     })
@@ -3286,7 +3300,7 @@ pub async fn get_modpack_target(
         let mut archive =
             zip::ZipArchive::new(file).map_err(modpack_zip_error)?;
         let manifest = read_modpack_manifest(&mut archive)?;
-        modpack_target(&manifest)
+        modpack_target(&manifest.minecraft)
     })
     .await??;
     Ok(target)
@@ -3507,7 +3521,7 @@ pub async fn install_modpack_with_reporter(
     let instance_game_version =
         instance_target.try_get::<String, _>("game_version")?;
     let instance_loader = instance_target.try_get::<String, _>("loader")?;
-    let target = modpack_target(&manifest)?;
+    let target = modpack_target(&manifest.minecraft)?;
     let loader = (target.loader != ModLoader::Vanilla)
         .then(|| target.loader.as_str().to_string());
     if instance_game_version != manifest.minecraft.version
@@ -3971,13 +3985,7 @@ pub async fn install_modpack_with_reporter(
                     project_id: request.project_id.to_string(),
                     version_id: request.file_id.to_string(),
                 }),
-                content_set_patch: Some(crate::state::AppliedContentSetPatch {
-                    source_kind: Some(ContentSourceKind::CurseForge),
-                    game_version: Some(manifest.minecraft.version.clone()),
-                    protocol_version: Some(None),
-                    loader: Some(target.loader),
-                    loader_version: Some(target.loader_version.clone()),
-                }),
+                content_set_patch: Some(target.content_set_patch()),
                 ..EditInstance::default()
             },
         )
@@ -4041,7 +4049,7 @@ pub async fn install_modpack_from_local_archive_with_reporter(
     })
     .await??;
 
-    let target = modpack_target(&manifest)?;
+    let target = modpack_target(&manifest.minecraft)?;
     let loader = (target.loader != ModLoader::Vanilla)
         .then(|| target.loader.as_str().to_string());
     let pack_name = manifest
@@ -4557,26 +4565,9 @@ pub(crate) async fn update_managed_modpack_with_reporter(
         reporter.as_ref(),
     )
     .await?;
-    let pack_file = get_file(project_id, file_id).await?;
-    let game_version = pack_file
-        .game_versions
-        .iter()
-        .find(|value| loader_type(value).is_none())
-        .cloned()
-        .unwrap_or_else(|| metadata.applied_content_set.game_version.clone());
-    let loader = pack_file
-        .game_versions
-        .iter()
-        .find_map(|value| {
-            loader_type(value).map(|_| value.to_ascii_lowercase())
-        })
-        .or_else(|| {
-            Some(metadata.applied_content_set.loader.as_str().to_string())
-        });
-    let content_set_loader = loader
-        .as_deref()
-        .map(crate::data::ModLoader::try_from_string)
-        .transpose()?;
+    // File tags can list multiple game versions and omit the loader build.
+    // Use the same archive manifest as the expected pack members.
+    let target = modpack_target(&expected.minecraft)?;
     let installed_releases = members
         .iter()
         .filter(|member| {
@@ -4625,8 +4616,9 @@ pub(crate) async fn update_managed_modpack_with_reporter(
                 ..CurseForgeInstallResult::default()
             },
             overrides_written: 0,
-            minecraft_version: game_version,
-            loader,
+            minecraft_version: target.game_version,
+            loader: (target.loader != ModLoader::Vanilla)
+                .then(|| target.loader.as_str().to_string()),
         });
     }
 
@@ -4740,13 +4732,7 @@ pub(crate) async fn update_managed_modpack_with_reporter(
                 project_id: project_id.to_string(),
                 version_id: file_id.to_string(),
             }),
-            content_set_patch: Some(crate::state::AppliedContentSetPatch {
-                source_kind: Some(ContentSourceKind::CurseForge),
-                game_version: Some(game_version),
-                protocol_version: Some(None),
-                loader: content_set_loader,
-                loader_version: Some(None),
-            }),
+            content_set_patch: Some(target.content_set_patch()),
             ..EditInstance::default()
         },
     )
@@ -5137,17 +5123,16 @@ fn curseforge_override_content(
 }
 
 fn modpack_target(
-    manifest: &CurseForgeModpackManifest,
+    minecraft: &CurseForgeManifestMinecraft,
 ) -> crate::Result<CurseForgeModpackTarget> {
-    let Some(manifest_loader) = manifest
-        .minecraft
+    let Some(manifest_loader) = minecraft
         .mod_loaders
         .iter()
         .find(|loader| loader.primary)
-        .or_else(|| manifest.minecraft.mod_loaders.first())
+        .or_else(|| minecraft.mod_loaders.first())
     else {
         return Ok(CurseForgeModpackTarget {
-            game_version: manifest.minecraft.version.clone(),
+            game_version: minecraft.version.clone(),
             loader: ModLoader::Vanilla,
             loader_version: None,
         });
@@ -5160,7 +5145,7 @@ fn modpack_target(
         .and_then(|version| version.strip_prefix('-'))
         .filter(|version| !version.is_empty());
     let disguised_cleanroom = family == "forge"
-        && manifest.minecraft.version == "1.12.2"
+        && minecraft.version == "1.12.2"
         && manifest_loader_version
             .is_some_and(|version| version.starts_with("0."));
     let loader = match family {
@@ -5183,7 +5168,7 @@ fn modpack_target(
         .map(str::to_string);
 
     Ok(CurseForgeModpackTarget {
-        game_version: manifest.minecraft.version.clone(),
+        game_version: minecraft.version.clone(),
         loader,
         loader_version,
     })
@@ -11040,7 +11025,7 @@ mod tests {
         };
 
         assert_eq!(
-            modpack_target(&manifest).unwrap(),
+            modpack_target(&manifest.minecraft).unwrap(),
             CurseForgeModpackTarget {
                 game_version: "1.12.2".to_string(),
                 loader: ModLoader::Forge,
@@ -11066,13 +11051,36 @@ mod tests {
         };
 
         assert_eq!(
-            modpack_target(&manifest).unwrap(),
+            modpack_target(&manifest.minecraft).unwrap(),
             CurseForgeModpackTarget {
                 game_version: "1.12.2".to_string(),
                 loader: ModLoader::Cleanroom,
                 loader_version: Some("0.3.0-alpha".to_string()),
             }
         );
+    }
+
+    #[test]
+    fn managed_update_keeps_the_primary_loader_build_from_the_manifest() {
+        let manifest: CurseForgeModpackManifest = serde_json::from_str(
+            r#"{"minecraft":{"version":"1.21.1","modLoaders":[
+                {"id":"forge-52.0.1","primary":false},
+                {"id":"neoforge-21.1.80","primary":true}
+            ]}}"#,
+        )
+        .unwrap();
+        let expected = CurseForgePackExpectedContent {
+            minecraft: manifest.minecraft,
+            members: Vec::new(),
+            overrides: Vec::new(),
+        };
+        let patch = modpack_target(&expected.minecraft)
+            .unwrap()
+            .content_set_patch();
+        assert_eq!(patch.game_version.as_deref(), Some("1.21.1"));
+        assert_eq!(patch.loader, Some(ModLoader::NeoForge));
+        assert_eq!(patch.loader_version, Some(Some("21.1.80".into())));
+        assert_eq!(patch.protocol_version, Some(None));
     }
 
     #[test]
@@ -11088,14 +11096,18 @@ mod tests {
             version: None,
         };
 
+        let target = modpack_target(&manifest.minecraft).unwrap();
         assert_eq!(
-            modpack_target(&manifest).unwrap(),
+            target,
             CurseForgeModpackTarget {
                 game_version: "1.20.1".to_string(),
                 loader: ModLoader::Vanilla,
                 loader_version: None,
             }
         );
+        let patch = target.content_set_patch();
+        assert_eq!(patch.loader, Some(ModLoader::Vanilla));
+        assert_eq!(patch.loader_version, Some(None));
     }
 
     #[test]
