@@ -124,17 +124,22 @@ export function createConsoleState(): ConsoleState {
 	let outputTextLength = 0
 
 	function appendLines(lines: LogLine[]) {
+		const archive = output.value
 		for (const line of lines) {
 			const text = truncateLogText(line.text)
-			output.value.push(text === line.text ? line : { ...line, text })
+			archive.push(text === line.text ? line : { ...line, text })
 			outputTextLength += text.length
 		}
 
-		while (output.value.length > ARCHIVE_CAPACITY || outputTextLength > ARCHIVE_TEXT_CAPACITY) {
-			const removed = output.value.shift()
-			if (!removed) break
-			outputTextLength -= removed.text.length
+		let removeCount = 0
+		while (
+			archive.length - removeCount > ARCHIVE_CAPACITY ||
+			outputTextLength > ARCHIVE_TEXT_CAPACITY
+		) {
+			outputTextLength -= archive[removeCount++]!.text.length
 		}
+		if (removeCount === 1) archive.shift()
+		else if (removeCount > 1) archive.splice(0, removeCount)
 	}
 
 	function flushBuffer() {
