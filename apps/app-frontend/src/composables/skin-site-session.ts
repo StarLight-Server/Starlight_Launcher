@@ -39,6 +39,7 @@ const players = ref<SkinSitePlayer[]>([])
 const playersStatus = ref<SkinSitePlayersStatus>('idle')
 const selectedPlayerId = ref<string | null>(null)
 let playersRequest: Promise<SkinSitePlayer[]> | null = null
+let playersRevision = 0
 
 export const skinSiteUser = readonly(user)
 export const skinSiteStatus = readonly(status)
@@ -54,7 +55,14 @@ function toUser(raw: ApiSkinSiteUser): SkinSiteUser {
 	}
 }
 
+function invalidatePlayersRequest() {
+	playersRevision++
+	playersRequest = null
+	if (playersStatus.value === 'checking') playersStatus.value = 'idle'
+}
+
 function clearSessionState() {
+	invalidatePlayersRequest()
 	user.value = null
 	players.value = []
 	playersStatus.value = 'idle'
@@ -117,6 +125,7 @@ export function initSkinSiteSession(): Promise<void> {
 	initialized = (async () => {
 		const token = getSkinSiteToken()
 		if (!token) {
+			clearSessionState()
 			status.value = 'signed-out'
 			return
 		}
@@ -129,6 +138,7 @@ export function initSkinSiteSession(): Promise<void> {
 		const result = await skinSiteCurrentUser()
 		if (revision !== sessionRevision) return
 		if (result.success) {
+			if (user.value && user.value.uuid !== result.payload.uuid) clearSessionState()
 			user.value = toUser(result.payload)
 			status.value = 'signed-in'
 			void requestSkinSitePlayers().catch(() => {})
@@ -152,6 +162,7 @@ export function initSkinSiteSession(): Promise<void> {
 /** Force a re-check (e.g. after the user signs in from another view). */
 export function reloadSkinSiteSession(): Promise<void> {
 	sessionRevision++
+	invalidatePlayersRequest()
 	initialized = null
 	return initSkinSiteSession()
 }
@@ -166,6 +177,8 @@ export async function signInSkinSite(payload: {
 	if (result.success && attemptRevision === loginRevision) {
 		const revision = ++sessionRevision
 		initialized = null
+		status.value = 'checking'
+		clearSessionState()
 		setSkinSiteToken(result.payload.jwt)
 		const current = await skinSiteCurrentUser()
 		if (revision !== sessionRevision) return result
@@ -292,20 +305,23 @@ async function buildPlayer(entry: {
 }
 
 export function requestSkinSitePlayers(): Promise<SkinSitePlayer[]> {
-	if (playersRequest) return playersRequest
 	if (status.value !== 'signed-in' || !user.value) {
 		// Keep the status meaningful so the UI does not spin forever: an
 		// unauthenticated request means "not loaded yet", not "loading".
 		playersStatus.value = 'idle'
 		return Promise.reject(new Error('请先登录 StarLight 皮肤站。'))
 	}
+	if (playersRequest) return playersRequest
 
+	const revision = playersRevision
 	playersStatus.value = 'checking'
 	playersRequest = (async () => {
 		try {
 			const list = await skinSitePlayerList()
+			if (revision !== playersRevision) return []
 			if (!list.success) throw new Error(list.errorMessage)
 			const built = await Promise.all(list.payload.map(buildPlayer))
+			if (revision !== playersRevision) return []
 			players.value = built
 			if (selectedPlayerId.value && !built.some((p) => p.uuid === selectedPlayerId.value)) {
 				selectedPlayerId.value = null
@@ -313,10 +329,11 @@ export function requestSkinSitePlayers(): Promise<SkinSitePlayer[]> {
 			playersStatus.value = 'ready'
 			return players.value
 		} catch (error) {
+			if (revision !== playersRevision) return []
 			playersStatus.value = 'error'
 			throw error
 		} finally {
-			playersRequest = null
+			if (revision === playersRevision) playersRequest = null
 		}
 	})()
 	return playersRequest
@@ -328,7 +345,7 @@ export function requestSkinSitePlayers(): Promise<SkinSitePlayer[]> {
  * page while the first attempt raced the session check).
  */
 export function reloadSkinSitePlayers(): Promise<SkinSitePlayer[]> {
-	playersRequest = null
+	invalidatePlayersRequest()
 	return requestSkinSitePlayers()
 }
 
@@ -376,17 +393,22 @@ export async function requestSkinSiteSkinUpdate(
 		throw new Error('皮肤图片无效或过大。')
 	}
 
+	const revision = sessionRevision
 	const file = await dataUrlToFile(textureDataUrl, `${player.name}.png`)
+	if (revision !== sessionRevision) throw new Error('登录状态已变化，请重新选择玩家。')
 	const result = await skinSiteUploadTexture(playerId, file, 'SKIN', { model })
 	if (!result.success) throw new Error(result.errorMessage)
+	if (revision !== sessionRevision) return
 
 	const refreshed = await skinSitePlayerSkin(playerId)
+	if (revision !== sessionRevision) return
 	if (refreshed.success && refreshed.payload?.skin) {
 		const updated = await buildPlayer({
 			uuid: player.uuid,
 			name: player.name,
 			isMojang: player.isMojang,
 		})
+		if (revision !== sessionRevision) return
 		players.value = players.value.map((entry) => (entry.uuid === playerId ? updated : entry))
 	}
 }

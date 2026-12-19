@@ -217,6 +217,90 @@ test('explicit sign-out discards a late successful login', async () => {
 	assert.equal(storage.has(tokenKey), false)
 })
 
+const player = { uuid: 'player', name: 'Player', isMojang: false }
+
+async function startWithPendingPlayers() {
+	const pending = Promise.withResolvers<Response>()
+	storage.set(tokenKey, 'old-token')
+	respond = async (url) => {
+		if (url.endsWith('/starlight/skin/player')) return pending.promise
+		if (url.endsWith('/user')) return ok(user)
+		return ok({ jwt: 'token' })
+	}
+	await session.initSkinSiteSession()
+	return { pending, request: session.requestSkinSitePlayers() }
+}
+
+test('sign-out discards the old player list before loading any textures', async () => {
+	const { pending, request } = await startWithPendingPlayers()
+	session.signOutSkinSite()
+	const signedOut = session.requestSkinSitePlayers()
+	const rejected = assert.rejects(signedOut, /请先登录/)
+	pending.resolve(ok([player]))
+	await rejected
+	assert.deepEqual(await request, [])
+	assert.equal(session.skinSitePlayersStatus.value, 'idle')
+	assert.deepEqual(session.skinSitePlayers.value, [])
+	assert.ok(!calls.some((call) => call.path.includes('/player/skin/')))
+})
+
+test('an older list cannot clear a replacement request or publish its error', async () => {
+	const { pending, request } = await startWithPendingPlayers()
+	const newer = Promise.withResolvers<Response>()
+	respond = async (url) => (url.endsWith('/starlight/skin/player') ? newer.promise : ok({}))
+	const reload = session.reloadSkinSitePlayers()
+	pending.resolve(Response.json({ errorMessage: 'Old error' }, { status: 503 }))
+	assert.deepEqual(await request, [])
+	assert.equal(session.skinSitePlayersStatus.value, 'checking')
+	assert.equal(session.requestSkinSitePlayers(), reload)
+	newer.resolve(ok([player]))
+	await reload
+	assert.equal(session.skinSitePlayersStatus.value, 'ready')
+	assert.equal(session.skinSitePlayers.value[0].uuid, player.uuid)
+})
+
+test('a texture arriving after an account change cannot replace the new players', async () => {
+	const { pending, request } = await startWithPendingPlayers()
+	const texture = Promise.withResolvers<Response>()
+	const started = Promise.withResolvers<void>()
+	respond = async (url) => {
+		if (url.endsWith('/player/skin/player')) {
+			started.resolve()
+			return texture.promise
+		}
+		if (url.endsWith('/login')) return ok({ username: 'New', jwt: 'new-token' })
+		if (url.endsWith('/user')) return ok({ ...user, uuid: 'new-user', username: 'New' })
+		if (url.endsWith('/starlight/skin/player')) return ok([{ ...player, uuid: 'new-player' }])
+		return ok({})
+	}
+	pending.resolve(ok([player]))
+	await started.promise
+	await session.signInSkinSite({ username: 'New', password: 'test', clientId: 'test' })
+	await new Promise((resolve) => setImmediate(resolve))
+	texture.resolve(ok({}))
+	await request
+	assert.equal(session.skinSitePlayers.value[0]?.uuid, 'new-player')
+	assert.equal(session.skinSitePlayersStatus.value, 'ready')
+	assert.equal(session.skinSiteUser.value?.uuid, 'new-user')
+})
+
+test('sign-out while preparing a texture prevents an upload with a different session', async (t) => {
+	const { pending, request } = await startWithPendingPlayers()
+	pending.resolve(ok([player]))
+	await request
+	const png = Promise.withResolvers<Response>()
+	t.mock.method(globalThis, 'fetch', () => png.promise)
+	const upload = session.requestSkinSiteSkinUpdate(
+		player.uuid,
+		'data:image/png;base64,AA==',
+		'slim',
+	)
+	session.signOutSkinSite()
+	png.resolve(new Response(new Uint8Array([0])))
+	await assert.rejects(upload, /登录/)
+	assert.ok(!calls.some((call) => call.path.endsWith('/SKIN')))
+})
+
 test('player heads are cropped from one downloaded local texture rather than a cross-origin image', async (t) => {
 	const textureUrl = 'https://skin.starlight.cool/yggdrasil/textures/test'
 	const textureData = 'data:image/png;base64,iVBORw=='
