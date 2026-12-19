@@ -38,7 +38,6 @@ use daedalus::minecraft::{LoggingSide, RuleAction, VersionInfo};
 use daedalus::modded::{LoaderVersion, Manifest};
 use regex::Regex;
 use serde::Deserialize;
-use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Instant;
@@ -2408,18 +2407,7 @@ pub async fn launch_minecraft(
             for (key, value) in
                 mc_set_options.iter().chain(language_options.iter())
             {
-                let re =
-                    Regex::new(&format!(r"(?m)^{}:.*$", regex::escape(key)))?;
-                // check if the regex exists in the file
-                if !re.is_match(&options_string) {
-                    // The key was not found in the file, so append it
-                    write!(&mut options_string, "\n{key}:{value}").unwrap();
-                } else {
-                    let replaced_string = re
-                        .replace_all(&options_string, &format!("{key}:{value}"))
-                        .to_string();
-                    options_string = replaced_string;
-                }
+                update_game_option(&mut options_string, key, value)?;
             }
 
             update_offline_skin_resource_pack_option(
@@ -2532,6 +2520,32 @@ mod game_argument_encoding_tests {
     }
 }
 
+fn update_game_option(
+    options: &mut String,
+    key: &str,
+    value: &str,
+) -> crate::Result<()> {
+    let pattern = Regex::new(&format!(r"(?mR)^{}:.*$", regex::escape(key)))?;
+    let line = format!("{key}:{value}");
+    if pattern.is_match(options) {
+        // Pack filenames and option values may contain literal $1, $name or $$.
+        *options = pattern
+            .replace_all(options, regex::NoExpand(&line))
+            .into_owned();
+    } else {
+        if !options.is_empty() && !options.ends_with('\n') {
+            let newline = if options.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            options.push_str(newline);
+        }
+        options.push_str(&line);
+    }
+    Ok(())
+}
+
 fn update_offline_skin_resource_pack_option(
     options_string: &mut String,
     offline_skin_pack: crate::minecraft_skins::OfflineSkinPackOptions,
@@ -2540,11 +2554,10 @@ fn update_offline_skin_resource_pack_option(
         OFFLINE_SKIN_PACK_LEGACY_ID, OFFLINE_SKIN_PACK_MODERN_ID,
     };
 
-    let resource_packs = Regex::new(r"(?m)^resourcePacks:(.*)$")?;
-    let existing_value = resource_packs
-        .captures(options_string)
-        .and_then(|captures| captures.get(1))
-        .map_or("[]", |value| value.as_str().trim());
+    let existing_value = options_string
+        .lines()
+        .find_map(|line| line.strip_prefix("resourcePacks:"))
+        .map_or("[]", str::trim);
     if offline_skin_pack.enabled_pack_id.is_none()
         && !existing_value.contains(OFFLINE_SKIN_PACK_LEGACY_ID)
         && !existing_value.contains(OFFLINE_SKIN_PACK_MODERN_ID)
@@ -2575,17 +2588,7 @@ fn update_offline_skin_resource_pack_option(
     }
 
     let value = serde_json::to_string(&packs)?;
-    if resource_packs.is_match(options_string) {
-        *options_string = resource_packs
-            .replace_all(options_string, format!("resourcePacks:{value}"))
-            .to_string();
-    } else if options_string.is_empty() {
-        write!(options_string, "resourcePacks:{value}").unwrap();
-    } else {
-        write!(options_string, "\nresourcePacks:{value}").unwrap();
-    }
-
-    Ok(())
+    update_game_option(options_string, "resourcePacks", &value)
 }
 
 #[cfg(test)]
@@ -2915,6 +2918,36 @@ mod offline_skin_resource_pack_tests {
         assert_eq!(
             options,
             "resourcePacks:[\"vanilla\",\"file/user-pack.zip\",\"file/Axolotl Offline Skin.zip\"]"
+        );
+    }
+
+    #[test]
+    fn game_options_use_exact_keys_literal_values_and_existing_newlines() {
+        let mut options = String::from("mod.key:old\r\nmodXkey:keep\r\n");
+        update_game_option(&mut options, "mod.key", "$0:$name:$$").unwrap();
+        update_game_option(&mut options, "lang", "zh_cn").unwrap();
+        update_game_option(&mut options, "gamma", "1.0").unwrap();
+        assert_eq!(
+            options,
+            "mod.key:$0:$name:$$\r\nmodXkey:keep\r\nlang:zh_cn\r\ngamma:1.0"
+        );
+    }
+
+    #[test]
+    fn offline_skin_preserves_literal_dollars_and_windows_line_endings() {
+        let mut options = String::from(
+            "lang:zh_cn\r\nresourcePacks:[\"vanilla\",\"file/$1-$pack-$$.zip\",\"file/Axolotl Offline Skin.zip\"]\r\ngamma:1.0\r\n",
+        );
+        update_offline_skin_resource_pack_option(
+            &mut options,
+            crate::minecraft_skins::OfflineSkinPackOptions {
+                enabled_pack_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            options,
+            "lang:zh_cn\r\nresourcePacks:[\"vanilla\",\"file/$1-$pack-$$.zip\"]\r\ngamma:1.0\r\n"
         );
     }
 
