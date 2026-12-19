@@ -4,12 +4,10 @@ import {
 	clear_log_buffer,
 	get_live_log_snapshot,
 	get_logs,
+	get_output_by_filename,
 } from '@/helpers/logs'
 
-import {
-	createLiveLogReconciler,
-	type SequencedLogEvent,
-} from './live-log-reconciler'
+import { createLiveLogReconciler, type SequencedLogEvent } from './live-log-reconciler'
 
 type ConsoleState = ReturnType<typeof createConsoleState>
 
@@ -25,8 +23,9 @@ interface LogEntry {
 interface InstanceConsoleEntry {
 	liveConsole: ConsoleState
 	historicalConsole: ConsoleState
-	historicalCache: Map<string, string>
 	logList: LogEntry[] | null
+	listRevision: number
+	selectionRevision: number
 	liveLog: ReturnType<typeof createLiveLogReconciler<ProcessLogPayload>>
 }
 
@@ -51,9 +50,7 @@ function getOrCreate(instanceId: string): InstanceConsoleEntry {
 		() => get_live_log_snapshot(instanceId),
 		(snapshot) => {
 			liveConsole.clear()
-			void liveConsole.addLegacyLog(
-				snapshot.lines.map((line) => line.message).join('\n'),
-			)
+			void liveConsole.addLegacyLog(snapshot.lines.map((line) => line.message).join('\n'))
 		},
 		(payload) => {
 			if (payload.type === 'log4j') {
@@ -66,8 +63,9 @@ function getOrCreate(instanceId: string): InstanceConsoleEntry {
 	entry = {
 		liveConsole,
 		historicalConsole: createConsoleState(),
-		historicalCache: new Map(),
 		logList: null,
+		listRevision: 0,
+		selectionRevision: 0,
 		liveLog,
 	}
 	instances.set(instanceId, entry)
@@ -79,30 +77,47 @@ async function hydrate(instanceId: string): Promise<void> {
 	await entry.liveLog.sync()
 }
 
-async function getHistoricalLogs(instanceId: string): Promise<LogEntry[]> {
+async function getHistoricalLogs(instanceId: string): Promise<LogEntry[] | null> {
 	const entry = getOrCreate(instanceId)
 	if (entry.logList) return entry.logList
 
-	const logs: LogEntry[] = await get_logs(instanceId, true)
-	entry.logList = logs
-
-	for (const log of logs) {
-		if (log.output) {
-			entry.historicalCache.set(log.filename, log.output)
-		}
+	const revision = ++entry.listRevision
+	try {
+		const logs: LogEntry[] = await get_logs(instanceId, true)
+		if (revision !== entry.listRevision) return null
+		entry.logList = logs
+		return logs
+	} catch (error) {
+		if (revision !== entry.listRevision) return null
+		throw error
 	}
-
-	return logs
 }
 
-function getHistoricalContent(instanceId: string, filename: string): string | undefined {
-	return instances.get(instanceId)?.historicalCache.get(filename)
+async function selectHistoricalLog(
+	instanceId: string,
+	entry: InstanceConsoleEntry,
+	log?: LogEntry,
+) {
+	const revision = ++entry.selectionRevision
+	entry.historicalConsole.clear()
+	if (!log || log.live) return
+
+	try {
+		const output =
+			log.output ?? (await get_output_by_filename(instanceId, log.log_type, log.filename))
+		if (revision !== entry.selectionRevision || !output) return
+		await entry.historicalConsole.addLegacyLog(output)
+	} catch (error) {
+		if (revision === entry.selectionRevision) throw error
+	}
 }
 
 function invalidate(instanceId: string): void {
 	const entry = instances.get(instanceId)
 	if (!entry) return
-	entry.historicalCache.clear()
+	entry.listRevision++
+	entry.selectionRevision++
+	entry.historicalConsole.clear()
 	entry.logList = null
 }
 
@@ -113,6 +128,7 @@ async function clearLive(instanceId: string): Promise<void> {
 }
 
 function destroy(instanceId: string): void {
+	invalidate(instanceId)
 	instances.get(instanceId)?.liveLog.dispose()
 	instances.delete(instanceId)
 }
@@ -124,7 +140,7 @@ export function useInstanceConsole(instanceId: string) {
 		historicalConsole: entry.historicalConsole,
 		hydrate: () => hydrate(instanceId),
 		getHistoricalLogs: () => getHistoricalLogs(instanceId),
-		getHistoricalContent: (filename: string) => getHistoricalContent(instanceId, filename),
+		selectHistoricalLog: (log?: LogEntry) => selectHistoricalLog(instanceId, entry, log),
 		invalidate: () => invalidate(instanceId),
 		clearLive: () => clearLive(instanceId),
 		appendLive: (payload: ProcessLogPayload) => entry.liveLog.accept(payload),

@@ -18,11 +18,7 @@ import { useRoute } from 'vue-router'
 import { useCrashAnalysis } from '@/composables/useCrashAnalysis'
 import { useInstanceConsole } from '@/composables/useInstanceConsole'
 import { log_listener, process_listener } from '@/helpers/events.js'
-import {
-	delete_logs_by_filename,
-	export_crash_context,
-	get_output_by_filename,
-} from '@/helpers/logs.js'
+import { delete_logs_by_filename, export_crash_context } from '@/helpers/logs.js'
 
 const { handleError } = injectNotificationManager()
 const route = useRoute()
@@ -83,7 +79,7 @@ const {
 	historicalConsole,
 	hydrate,
 	getHistoricalLogs,
-	getHistoricalContent,
+	selectHistoricalLog,
 	invalidate,
 	clearLive,
 	appendLive,
@@ -118,11 +114,12 @@ function buildLogList(rawLogs) {
 
 const logs = ref(buildLogList([]))
 
-void getHistoricalLogs()
-	.then((allLogs) => {
-		logs.value = buildLogList(allLogs)
-	})
-	.catch(handleError)
+async function refreshHistoricalLogs() {
+	const allLogs = await getHistoricalLogs()
+	if (allLogs) logs.value = buildLogList(allLogs)
+}
+
+void refreshHistoricalLogs().catch(handleError)
 
 const selectedLogIndex = ref(0)
 const isLive = computed(() => selectedLogIndex.value === 0)
@@ -170,9 +167,8 @@ async function deleteSelectedLog() {
 	if (!log || log.live) return
 	await delete_logs_by_filename(props.instance.id, log.log_type, log.filename)
 	invalidate()
-	const freshLogs = await getHistoricalLogs()
-	logs.value = buildLogList(freshLogs)
 	selectedLogIndex.value = 0
+	await refreshHistoricalLogs()
 }
 
 provideConsoleManager({
@@ -195,28 +191,9 @@ provideConsoleManager({
 	onExportCrashContext: exportCrashContext,
 })
 
-watch(selectedLogIndex, async (newIndex) => {
-	if (newIndex === 0) return
-	const log = filteredLogs.value[newIndex]
-	if (!log) return
-
-	const cached = getHistoricalContent(log.filename)
-	if (cached) {
-		historicalConsole.clear()
-		await historicalConsole.addLegacyLog(cached)
-		return
-	}
-
-	const output = await get_output_by_filename(props.instance.id, log.log_type, log.filename).catch(
-		handleError,
-	)
-	if (output) {
-		historicalConsole.clear()
-		await historicalConsole.addLegacyLog(output)
-	}
+watch(selectedLog, (log) => {
+	void selectHistoricalLog(log).catch(handleError)
 })
-
-selectedLogIndex.value = 0
 
 if (!props.playing) {
 	void analyseForCrash()
@@ -233,13 +210,13 @@ const unlistenProcesses = await process_listener(async (e) => {
 	if (e.event === 'finished') {
 		await resyncLive().catch(console.warn)
 		invalidate()
-		const freshLogs = await getHistoricalLogs()
-		logs.value = buildLogList(freshLogs)
+		await refreshHistoricalLogs().catch(handleError)
 		void analyseForCrash()
 	}
 })
 
 onUnmounted(() => {
+	invalidate()
 	unlistenLog()
 	unlistenProcesses()
 })
