@@ -1,6 +1,7 @@
-import { Resource } from '@tauri-apps/api/core'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+
+import { Resource } from '@tauri-apps/api/core'
 
 import { deferred } from '../test/deferred.ts'
 import {
