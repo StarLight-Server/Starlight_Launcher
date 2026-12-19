@@ -68,3 +68,69 @@ test('resynchronizes when an event sequence reveals a missed batch', async () =>
 	assert.equal(loads, 1)
 	assert.deepEqual(displayed, [1, 2, 3, 4])
 })
+
+test('keeps an event delivered in the microtask immediately after snapshot replacement', async () => {
+	const displayed: number[] = []
+	const reconciler = createLiveLogReconciler(
+		async () => ({ lines: [], last_sequence: 10 }),
+		() => {
+			queueMicrotask(() => reconciler.accept({ first_sequence: 11, last_sequence: 11 }))
+		},
+		(event) => displayed.push(event.last_sequence),
+	)
+
+	await reconciler.sync()
+	assert.deepEqual(displayed, [11])
+})
+
+test('an explicit refresh queued behind a failed snapshot still runs', async () => {
+	let loads = 0
+	const displayed: number[] = []
+	const reconciler = createLiveLogReconciler(
+		async () => {
+			if (++loads === 1) throw new Error('unavailable')
+			return { lines: [], last_sequence: 5 }
+		},
+		(snapshot) => displayed.push(snapshot.last_sequence),
+		() => assert.fail('unexpected event'),
+	)
+	const first = reconciler.sync()
+	const refresh = reconciler.resync()
+	await assert.rejects(first, /unavailable/)
+	await refresh
+	assert.deepEqual(displayed, [5])
+})
+
+test('disposing during a snapshot cancels pending refreshes and ignores later sync calls', async () => {
+	let loads = 0
+	const reconciler = createLiveLogReconciler(
+		async () => {
+			loads++
+			return { lines: [], last_sequence: 0 }
+		},
+		() => assert.fail('disposed snapshot'),
+		() => assert.fail('disposed event'),
+	)
+	const first = reconciler.sync()
+	const refresh = reconciler.resync()
+	reconciler.dispose()
+	await Promise.all([first, refresh])
+	await reconciler.sync()
+	assert.equal(loads, 1)
+})
+
+test('recovers a queued event after a failed sync even if the missing batch arrives next', async () => {
+	let loads = 0
+	const displayed: number[] = []
+	const reconciler = createLiveLogReconciler(
+		async () => {
+			if (++loads === 1) throw new Error('unavailable')
+			return { lines: [{ sequence: 1, message: 'one' }], last_sequence: 1 }
+		},
+		(snapshot) => displayed.push(snapshot.last_sequence),
+		(event) => displayed.push(event.last_sequence),
+	)
+	await assert.rejects(reconciler.accept({ first_sequence: 2, last_sequence: 2 })!, /unavailable/)
+	await reconciler.accept({ first_sequence: 1, last_sequence: 1 })
+	assert.deepEqual(displayed, [1, 2])
+})
