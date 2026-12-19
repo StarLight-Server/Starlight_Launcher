@@ -1715,14 +1715,14 @@ mod tests {
         crate::util::io::write(&selected, first_bytes)
             .await
             .unwrap();
+        // Keep the repeated import futures out of this large debug test frame.
+        let import_selected = |id, item| {
+            Box::pin(import_missing_modpack_file(id, item, selected.clone()))
+        };
         assert!(
-            import_missing_modpack_file(
-                queued_job_id,
-                first.item_id.clone(),
-                selected.clone(),
-            )
-            .await
-            .is_err()
+            import_selected(queued_job_id, first.item_id.clone())
+                .await
+                .is_err()
         );
         let mut resolved_queued_state = job_state.clone();
         resolved_queued_state.record_event(
@@ -1741,31 +1741,19 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            import_missing_modpack_file(
-                resolved_queued_job_id,
-                first.item_id.clone(),
-                selected.clone(),
-            )
-            .await
-            .is_ok()
+            import_selected(resolved_queued_job_id, first.item_id.clone())
+                .await
+                .is_ok()
         );
         assert!(
-            import_missing_modpack_file(
-                job_id,
-                "mods/not-in-job.bin".to_string(),
-                selected.clone(),
-            )
-            .await
-            .is_err()
+            import_selected(job_id, "mods/not-in-job.bin".to_string())
+                .await
+                .is_err()
         );
         assert!(
-            import_missing_modpack_file(
-                job_id,
-                "../outside.bin".to_string(),
-                selected.clone(),
-            )
-            .await
-            .is_err()
+            import_selected(job_id, "../outside.bin".to_string())
+                .await
+                .is_err()
         );
 
         let target = instance_base.join(&first.target_path);
@@ -1850,6 +1838,26 @@ mod tests {
             .is_ok()
         );
 
+        Box::pin(check_remaining_download(
+            job_id,
+            &state,
+            &root,
+            &instance_base,
+            &second,
+            second_bytes,
+        ))
+        .await;
+    }
+
+    #[cfg(not(feature = "tauri"))]
+    async fn check_remaining_download(
+        job_id: Uuid,
+        state: &State,
+        root: &Path,
+        instance_base: &Path,
+        second: &MissingModpackFileState,
+        second_bytes: &[u8],
+    ) {
         let second_target = instance_base.join(&second.target_path);
         crate::util::io::write(&second_target, b"keep-this-bad-target")
             .await
@@ -1880,20 +1888,18 @@ mod tests {
         .await
         .unwrap();
         let first_seen = Instant::now();
-        let first_scan =
-            scan_missing_modpack_files_in_at(job_id, &downloads, first_seen)
-                .await
-                .unwrap();
+        let scan_at = |step: u32| {
+            Box::pin(scan_missing_modpack_files_in_at(
+                job_id,
+                &downloads,
+                first_seen + DOWNLOAD_STABILITY_WINDOW * step,
+            ))
+        };
+        let first_scan = scan_at(0).await.unwrap();
         assert!(first_scan.imported_item_ids.is_empty());
         assert_eq!(first_scan.pending_candidates, 1);
 
-        let wrong_size_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW,
-        )
-        .await
-        .unwrap();
+        let wrong_size_scan = scan_at(1).await.unwrap();
         assert!(wrong_size_scan.imported_item_ids.is_empty());
         assert_eq!(
             wrong_size_scan.mismatched_item_ids,
@@ -1924,33 +1930,15 @@ mod tests {
             .unwrap()
             .modified()
             .unwrap();
-        let hash_candidate_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 2,
-        )
-        .await
-        .unwrap();
+        let hash_candidate_scan = scan_at(2).await.unwrap();
         assert_eq!(hash_candidate_scan.pending_candidates, 1);
         assert_eq!(hash_candidate_scan.checked_candidates, 0);
 
-        let wrong_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 3,
-        )
-        .await
-        .unwrap();
+        let wrong_scan = scan_at(3).await.unwrap();
         assert_eq!(wrong_scan.checked_candidates, 1);
         assert_eq!(wrong_scan.rejected_item_ids, vec![second.item_id.clone()]);
 
-        let unchanged_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 4,
-        )
-        .await
-        .unwrap();
+        let unchanged_scan = scan_at(4).await.unwrap();
         assert_eq!(unchanged_scan.checked_candidates, 0);
         assert_eq!(
             unchanged_scan.rejected_item_ids,
@@ -1960,13 +1948,7 @@ mod tests {
         tokio::fs::remove_file(downloads.join("two.bin"))
             .await
             .unwrap();
-        let disappeared_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 5,
-        )
-        .await
-        .unwrap();
+        let disappeared_scan = scan_at(5).await.unwrap();
         assert!(disappeared_scan.rejected_item_ids.is_empty());
 
         crate::util::io::write(&downloads.join("two.bin"), second_bytes)
@@ -1978,24 +1960,12 @@ mod tests {
             .unwrap()
             .set_modified(rejected_modified)
             .unwrap();
-        let new_candidate_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 6,
-        )
-        .await
-        .unwrap();
+        let new_candidate_scan = scan_at(6).await.unwrap();
         assert!(new_candidate_scan.imported_item_ids.is_empty());
         assert_eq!(new_candidate_scan.pending_candidates, 1);
         assert_eq!(new_candidate_scan.checked_candidates, 0);
 
-        let completed_scan = scan_missing_modpack_files_in_at(
-            job_id,
-            &downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW * 7,
-        )
-        .await
-        .unwrap();
+        let completed_scan = scan_at(7).await.unwrap();
         assert_eq!(
             completed_scan.imported_item_ids,
             vec![second.item_id.clone()]
@@ -2010,7 +1980,7 @@ mod tests {
             crate::util::io::read(&second_target).await.unwrap(),
             second_bytes
         );
-        let resumed = store::get_required(job_id, &state).await.unwrap();
+        let resumed = store::get_required(job_id, state).await.unwrap();
         assert_eq!(
             resumed
                 .state
