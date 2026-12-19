@@ -42,7 +42,7 @@ fn manifest_commands(source: &str) -> BTreeSet<&str> {
 
 #[test]
 fn instance_runtime_handlers_are_registered_in_build_manifest() {
-    let runtime = runtime_commands(include_str!("../src/api/instance.rs"));
+    let runtime = runtime_commands(include_str!("../src/api/instance/mod.rs"));
     let manifest = manifest_commands(include_str!("../build.rs"));
     let missing = runtime.difference(&manifest).copied().collect::<Vec<_>>();
 
