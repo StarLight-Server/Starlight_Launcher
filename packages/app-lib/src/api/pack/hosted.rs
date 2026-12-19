@@ -1162,15 +1162,8 @@ async fn synchronize_with_progress(
             &cache,
             &format!("cf-{}-{}", external.project_id, external.file_id),
         )?;
-        if !staged.exists() {
-            local_mods
-                .stage(
-                    &staged,
-                    &Integrity::sha1(sha1.clone()).with_size(cf.file_length),
-                )
-                .await?;
-        }
-        if !staged.exists() {
+        let integrity = Integrity::sha1(sha1).with_size(cf.file_length);
+        if !local_mods.stage(&staged, &integrity).await? {
             let url = match cf.download_url {
                 Some(url) => url,
                 None => crate::api::curseforge::get_download_url(
@@ -1197,9 +1190,7 @@ async fn synchronize_with_progress(
             progress.download(0, cf.file_length, &label, true);
             download_to_path(
                 DownloadRequest::new(url, ResourceClass::CurseForge)
-                    .with_integrity(
-                        Integrity::sha1(sha1.clone()).with_size(cf.file_length),
-                    ),
+                    .with_integrity(integrity.clone()),
                 &staged,
                 &state.fetch_semaphore,
                 &state.pool,
@@ -1208,20 +1199,22 @@ async fn synchronize_with_progress(
             .await?;
             progress.download(cf.file_length, cf.file_length, &label, true);
             downloaded += cf.file_length;
-        } else if crate::util::fetch::sha1_file_async(&staged).await?
-            != (cf.file_length, sha1)
-        {
-            return Err(invalid("Cached CurseForge file failed verification"));
         }
         let sha256 = hash(&staged)
             .await?
             .ok_or_else(|| invalid("CurseForge download is missing"))?;
         let object = target(&cache, &sha256)?;
-        if !object.exists() {
-            tokio::fs::copy(&staged, object).await?;
-        }
+        local_mods::cache_external(
+            &staged,
+            &object,
+            &Integrity {
+                sha256: Some(sha256.clone()),
+                ..integrity
+            },
+        )
+        .await?;
         let resolved = PackFile {
-            mod_ids: tagged::mod_ids(target(&cache, &sha256)?).await?,
+            mod_ids: tagged::mod_ids(object).await?,
             external: Some(external.clone()),
             path,
             sha256,
@@ -1299,17 +1292,16 @@ async fn synchronize_with_progress(
             )));
         }
         let object = target(&cache, &f.sha256)?;
-        if hash(&object).await?.as_deref() != Some(&f.sha256)
-            && !local_mods
-                .stage(
-                    &object,
-                    &Integrity {
-                        size: Some(f.size),
-                        sha256: Some(f.sha256.clone()),
-                        ..Default::default()
-                    },
-                )
-                .await?
+        if !local_mods
+            .stage(
+                &object,
+                &Integrity {
+                    size: Some(f.size),
+                    sha256: Some(f.sha256.clone()),
+                    ..Default::default()
+                },
+            )
+            .await?
         {
             let url = sources
                 .get(&f.path)

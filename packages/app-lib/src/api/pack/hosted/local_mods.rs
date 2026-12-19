@@ -142,35 +142,61 @@ impl LocalMods {
         Ok(borrowed)
     }
 
-    /// Cache a verified local candidate when the intended path is occupied by
-    /// different bytes. Live files remain untouched until the normal journal
-    /// transaction applies the replacement.
+    /// Reuse a verified cache entry or stage a matching local candidate.
+    /// A stale entry must not prevent a fresh download.
     pub async fn stage(
         &mut self,
         destination: &Path,
         integrity: &Integrity,
     ) -> crate::Result<bool> {
+        if integrity.supports_resume()
+            && verify_file(destination, integrity).await.is_ok()
+        {
+            return Ok(true);
+        }
         let Some(relative) = self.find(integrity, &HashSet::new()).await?
         else {
             return Ok(false);
         };
         let source = target(&self.root, &relative)?;
-        let parent = destination
-            .parent()
-            .ok_or_else(|| invalid("Missing Mod cache directory"))?;
-        tokio::fs::create_dir_all(parent).await?;
-        let staged = tempfile::NamedTempFile::new_in(parent)?;
-        tokio::fs::copy(&source, staged.path()).await?;
-        // The file may have changed after discovery. Never publish unverified
-        // copied bytes as a content-addressed cache object.
-        if verify_file(staged.path(), integrity).await.is_err() {
-            return Ok(false);
-        }
-        staged.persist(destination).map_err(|error| {
-            crate::util::io::IOError::with_path(error.error, destination)
-        })?;
-        Ok(true)
+        copy_verified(&source, destination, integrity).await
     }
+}
+
+/// Publish CurseForge bytes under their content hash before inspecting mod IDs.
+pub(super) async fn cache_external(
+    source: &Path,
+    destination: &Path,
+    integrity: &Integrity,
+) -> crate::Result<()> {
+    if verify_file(destination, integrity).await.is_ok()
+        || copy_verified(source, destination, integrity).await?
+    {
+        return Ok(());
+    }
+    Err(invalid("CurseForge file changed while being cached"))
+}
+
+async fn copy_verified(
+    source: &Path,
+    destination: &Path,
+    integrity: &Integrity,
+) -> crate::Result<bool> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid("Missing Mod cache directory"))?;
+    tokio::fs::create_dir_all(parent).await?;
+    let staged = tempfile::NamedTempFile::new_in(parent)?;
+    tokio::fs::copy(source, staged.path()).await?;
+    // The file may have changed after discovery. Never publish unverified
+    // copied bytes as a content-addressed cache object.
+    if verify_file(staged.path(), integrity).await.is_err() {
+        return Ok(false);
+    }
+    staged.persist(destination).map_err(|error| {
+        crate::util::io::IOError::with_path(error.error, destination)
+    })?;
+    Ok(true)
 }
 
 /// Retaining an externally managed file must not install a second version of
@@ -381,6 +407,49 @@ mod tests {
             assert_eq!(tokio::fs::read(&cache).await.unwrap(), b"abc");
             assert_eq!(tokio::fs::read(&source).await.unwrap(), b"abc");
         }
+    }
+
+    #[tokio::test]
+    async fn cached_curseforge_files_are_reused_only_when_verified() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cf-1-2");
+        let integrity =
+            Integrity::sha1("A9993E364706816ABA3E25717850C26C9CD0D89D")
+                .with_size(3);
+        let mut inventory = LocalMods::new(root.path());
+        std::fs::write(&cache, b"abc").unwrap();
+        assert!(inventory.stage(&cache, &integrity).await.unwrap());
+        std::fs::write(&cache, b"bad").unwrap();
+        assert!(!inventory.stage(&cache, &integrity).await.unwrap());
+        assert_eq!(std::fs::read(&cache).unwrap(), b"bad");
+        write(root.path(), "valid.jar", b"abc").await;
+        assert!(
+            LocalMods::new(root.path())
+                .stage(&cache, &integrity)
+                .await
+                .unwrap()
+        );
+        assert_eq!(std::fs::read(&cache).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    async fn corrupted_external_object_is_repaired_only_from_verified_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("cf-1-2");
+        let object = root.path().join(ABC_SHA256);
+        let integrity = Integrity {
+            size: Some(3),
+            sha256: Some(ABC_SHA256.into()),
+            sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d".into()),
+            ..Default::default()
+        };
+        std::fs::write(&source, b"err").unwrap();
+        std::fs::write(&object, b"bad").unwrap();
+        assert!(cache_external(&source, &object, &integrity).await.is_err());
+        assert_eq!(std::fs::read(&object).unwrap(), b"bad");
+        std::fs::write(&source, b"abc").unwrap();
+        cache_external(&source, &object, &integrity).await.unwrap();
+        assert_eq!(std::fs::read(&object).unwrap(), b"abc");
     }
 
     #[tokio::test]
