@@ -26,3 +26,25 @@ export async function releaseUnusedUpdate(
 		console.warn('Failed to release the launcher update resource', error)
 	}
 }
+
+// Schedule only after the previous probe settles. A transient settings or
+// network error must not permanently stop automatic update checks.
+export function startAppUpdatePolling(check: () => Promise<boolean>) {
+	let stopped = false
+	let timer: ReturnType<typeof setTimeout> | undefined
+
+	async function poll() {
+		try {
+			if (!(await check())) return
+		} catch (error) {
+			console.warn('Failed to check for launcher updates', error)
+		}
+		if (!stopped) timer = setTimeout(poll, 5 * 60 * 1000)
+	}
+
+	void poll()
+	return () => {
+		stopped = true
+		clearTimeout(timer)
+	}
+}

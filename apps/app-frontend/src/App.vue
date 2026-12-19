@@ -106,7 +106,11 @@ import { setupKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { minecraftLaunchErrorKey } from '@/composables/useMinecraftLaunchError'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { AxolotlBrandConfig, config, getOfficialLabrinthBaseUrl } from '@/config'
-import { releaseUnusedUpdate, shouldDelayAppUpdate } from '@/helpers/app-update-policy'
+import {
+	releaseUnusedUpdate,
+	shouldDelayAppUpdate,
+	startAppUpdatePolling,
+} from '@/helpers/app-update-policy'
 import { check_reachable } from '@/helpers/auth.js'
 import { get_user, get_version } from '@/helpers/cache.js'
 import { configureCurseForgeManualDownloadWatcher } from '@/helpers/curseforge'
@@ -442,7 +446,8 @@ const appUpdateDownload = {
 	progress: appUpdateState.progress,
 	version: ref(),
 }
-let unlistenUpdateDownload
+let unlistenUpdateDownload: (() => void) | undefined
+let stopUpdatePolling: (() => void) | undefined
 
 const {
 	metered,
@@ -456,31 +461,17 @@ const {
 } = appUpdateState
 let delayedUpdatePopupTimeout = null
 
-async function checkUpdates() {
+async function checkUpdates(): Promise<boolean> {
 	if (!(await areUpdatesEnabled())) {
 		console.log('Skipping update check as updates are disabled in this build or environment')
 		updatesEnabled.value = false
-
-		return
+		return false
 	}
 
 	updatesEnabled.value = true
 	updatesPaused.value = (await getUpdatePreferences()).updatesPaused
-	if (updatesPaused.value) {
-		setTimeout(checkUpdates, 5 * 60 * 1000)
-		return
-	}
-	if (!offline.value) {
-		await performUpdateCheck().catch((error) => {
-			console.warn('Failed to check for launcher updates', error)
-		})
-	}
-	setTimeout(
-		() => {
-			checkUpdates()
-		},
-		5 /* min */ * 60 /* sec */ * 1000 /* ms */,
-	)
+	if (!updatesPaused.value && !offline.value) await performUpdateCheck()
+	return true
 }
 
 /**
@@ -524,7 +515,8 @@ onMounted(async () => {
 		return
 	}
 
-	checkUpdates()
+	if (updatesDisposed) return
+	stopUpdatePolling = startAppUpdatePolling(checkUpdates)
 	void warnIfRunningElevated()
 	startDirectLinkSync()
 	maybeShowStartupAnnouncement()
@@ -599,6 +591,9 @@ function startDirectLinkSync() {
 }
 
 onUnmounted(async () => {
+	updatesDisposed = true
+	stopUpdatePolling?.()
+	setAppUpdateActions({})
 	if (maximizedStateTimer) clearTimeout(maximizedStateTimer)
 	unlistenWindowResize?.()
 	window.removeEventListener('keydown', handleGlobalKeydown, true)
@@ -608,10 +603,9 @@ onUnmounted(async () => {
 	document.querySelector('body').removeEventListener('click', handleClick)
 	document.querySelector('body').removeEventListener('auxclick', handleAuxClick)
 	window.removeEventListener(DIRECT_LINKS_SYNCED_EVENT, handleDirectLinkSyncReport)
-	clearDelayedUpdatePopup()
 	stopDirectLinkSync?.()
-	await unlistenUpdateDownload?.()
 	downloadManager.dispose()
+	await clearAvailableUpdate(() => true)
 })
 
 const { formatMessage } = useVIntl()
@@ -2006,12 +2000,20 @@ function showDelayedUpdatePopup() {
 
 let lastUpdateChannel = 'release'
 let updateCheckRevision = 0
+let updatesDisposed = false
 
-async function clearAvailableUpdate(isCurrent) {
-	const unlisten = unlistenUpdateDownload
-	unlistenUpdateDownload = null
-	await unlisten?.()
+async function stopUpdateListener(unlisten?: () => void) {
+	try {
+		await unlisten?.()
+	} catch (error) {
+		console.warn('Failed to unsubscribe from launcher update progress', error)
+	}
+}
+
+async function clearAvailableUpdate(isCurrent: () => boolean) {
 	if (!isCurrent()) return
+	const unlisten = unlistenUpdateDownload
+	unlistenUpdateDownload = undefined
 	const previous = availableUpdate.value
 	availableUpdate.value = null
 	updateSize.value = null
@@ -2019,12 +2021,13 @@ async function clearAvailableUpdate(isCurrent) {
 	finishedDownloading.value = false
 	downloading.value = false
 	clearDelayedUpdatePopup()
-	await releaseUnusedUpdate(previous)
+	await Promise.all([stopUpdateListener(unlisten), releaseUnusedUpdate(previous)])
 }
 
 async function performUpdateCheck() {
+	if (updatesDisposed) return 'disabled'
 	const revision = ++updateCheckRevision
-	const isLatestCheck = () => revision === updateCheckRevision
+	const isLatestCheck = () => !updatesDisposed && revision === updateCheckRevision
 	const currentResult = () => (availableUpdate.value ? 'available' : 'up-to-date')
 	const channel = await getUpdateChannel()
 	const preferences = await getUpdatePreferences()
@@ -2141,11 +2144,14 @@ async function downloadUpdate(versionToDownload) {
 	console.log(`Downloading update ${versionToDownload.version} from Update Server`)
 	downloading.value = true
 	const isCurrent = () => availableUpdate.value?.rid === versionToDownload.rid
-	let unlisten
+	let unlisten: (() => void) | undefined
 
 	try {
 		unlisten = await subscribeToDownloadProgress(appUpdateDownload, versionToDownload.version)
-		if (!isCurrent()) return
+		if (!isCurrent()) {
+			await stopUpdateListener(unlisten)
+			return
+		}
 		unlistenUpdateDownload = unlisten
 		await enqueueUpdateForInstallation(versionToDownload.rid)
 		if (!isCurrent()) return
@@ -2159,8 +2165,10 @@ async function downloadUpdate(versionToDownload) {
 		appUpdateDownload.progress.value = 0
 		handleError(error)
 	} finally {
-		await unlisten?.()
-		if (unlistenUpdateDownload === unlisten) unlistenUpdateDownload = null
+		if (unlisten && unlistenUpdateDownload === unlisten) {
+			unlistenUpdateDownload = undefined
+			await stopUpdateListener(unlisten)
+		}
 	}
 }
 

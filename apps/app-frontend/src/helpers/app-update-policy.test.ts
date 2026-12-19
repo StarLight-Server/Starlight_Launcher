@@ -2,7 +2,12 @@ import { Resource } from '@tauri-apps/api/core'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { releaseUnusedUpdate, shouldDelayAppUpdate } from './app-update-policy.ts'
+import { deferred } from '../test/deferred.ts'
+import {
+	releaseUnusedUpdate,
+	shouldDelayAppUpdate,
+	startAppUpdatePolling,
+} from './app-update-policy.ts'
 
 const now = Date.parse('2026-10-21T08:00:00Z')
 const recent = { publishedAt: '2026-10-21T07:00:00Z' }
@@ -49,4 +54,57 @@ test('an unavailable webview during cleanup does not fail the update check', asy
 	const warn = t.mock.method(console, 'warn', () => {})
 	await releaseUnusedUpdate({ rid: 0 })
 	assert.equal(warn.mock.callCount(), 1)
+})
+
+test('polling retries a failed probe and stops when updates are disabled', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
+	const warn = t.mock.method(console, 'warn', () => {})
+	let probes = 0
+	const stop = startAppUpdatePolling(async () => {
+		if (++probes === 1) throw new Error('settings unavailable')
+		return false
+	})
+	await Promise.resolve()
+	assert.equal(warn.mock.callCount(), 1)
+	t.mock.timers.tick(299_999)
+	assert.equal(probes, 1)
+	t.mock.timers.tick(1)
+	assert.equal(probes, 2)
+	await Promise.resolve()
+	t.mock.timers.tick(300_000)
+	assert.equal(probes, 2)
+	stop()
+})
+
+test('polling never overlaps and a late result cannot restart a stopped timer', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
+	const pending = deferred<boolean>()
+	let probes = 0
+	const stop = startAppUpdatePolling(() => {
+		probes++
+		return pending.promise
+	})
+	t.mock.timers.tick(600_000)
+	assert.equal(probes, 1)
+	stop()
+	pending.resolve(true)
+	await Promise.resolve()
+	t.mock.timers.tick(300_000)
+	assert.equal(probes, 1)
+})
+
+test('stopping polling clears an already scheduled check', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] })
+	let probes = 0
+	const stop = startAppUpdatePolling(async () => {
+		probes++
+		return true
+	})
+	await Promise.resolve()
+	t.mock.timers.tick(300_000)
+	assert.equal(probes, 2)
+	await Promise.resolve()
+	stop()
+	t.mock.timers.tick(300_000)
+	assert.equal(probes, 2)
 })
