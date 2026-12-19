@@ -1504,7 +1504,7 @@ async fn create_snapshot_inner(
     validate_exclusion_ancestors(&root, &exclusions).await?;
     // Persist the same scope we actually scan, even if a shared game root
     // loses its libraries or assets before a later restore.
-    let exclusions = with_shared_root_exclusions(&root, exclusions)?;
+    let exclusions = scan_exclusions_for_root(&root, exclusions).await?.paths;
     let staging = repository.join(STAGING_DIR).join(operation_id.to_string());
     io::create_dir_all(&staging).await?;
     let mut created_objects = HashSet::new();
@@ -1701,6 +1701,146 @@ fn with_shared_root_exclusions(
         });
     }
     canonicalize_exclusions(exclusions)
+}
+
+struct ScanExclusions {
+    paths: Vec<BackupExclusion>,
+    renamed_parents: BTreeMap<String, String>,
+}
+
+impl ScanExclusions {
+    // A saved directory and its on-disk spelling must share one restore root.
+    // Preserve sibling names and only match complete directory components.
+    fn match_parent_spelling(&self, path: String) -> String {
+        if !self.renamed_parents.is_empty() {
+            for end in std::iter::once(path.len())
+                .chain(path.rmatch_indices('/').map(|(end, _)| end))
+            {
+                if let Some(parent) = self.renamed_parents.get(&path[..end]) {
+                    return format!("{parent}{}", &path[end..]);
+                }
+            }
+        }
+        path
+    }
+}
+
+async fn scan_exclusions_for_root(
+    root: &Path,
+    exclusions: Vec<BackupExclusion>,
+) -> crate::Result<ScanExclusions> {
+    let exclusions = with_shared_root_exclusions(root, exclusions)?;
+    #[cfg(windows)]
+    if !exclusions.is_empty() {
+        let root = root.to_path_buf();
+        return tokio::task::spawn_blocking(move || {
+            include_windows_exclusion_aliases(&root, exclusions)
+        })
+        .await?;
+    }
+    Ok(ScanExclusions {
+        paths: exclusions,
+        renamed_parents: BTreeMap::new(),
+    })
+}
+
+/// Windows can resolve a recorded name whose spelling differs from read_dir.
+/// Ask the filesystem for each existing component, without opening an excluded
+/// file or following a linked leaf. Keep the recorded form for older snapshots.
+#[cfg(windows)]
+fn include_windows_exclusion_aliases(
+    root: &Path,
+    mut exclusions: Vec<BackupExclusion>,
+) -> crate::Result<ScanExclusions> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        FindClose, FindFirstFileW, WIN32_FIND_DATAW,
+    };
+    use windows::core::PCWSTR;
+
+    let root = std::fs::canonicalize(root)?;
+    let mut aliases = Vec::new();
+    let mut renamed_parents = BTreeMap::new();
+    for exclusion in &exclusions {
+        if exclusion.path.contains(['*', '?', '\0', ':']) {
+            return Err(crate::ErrorKind::InputError(
+                "A backup exclusion must be a literal relative path"
+                    .to_string(),
+            )
+            .into());
+        }
+        let mut path = root.clone();
+        let mut parts = exclusion
+            .path
+            .split('/')
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        for part in &mut parts {
+            path.push(part.as_str());
+            let wide = path
+                .as_os_str()
+                .encode_wide()
+                .chain([0])
+                .collect::<Vec<_>>();
+            let mut info = WIN32_FIND_DATAW::default();
+            // SAFETY: the terminated path and output buffer live for the call.
+            let handle = match unsafe {
+                FindFirstFileW(PCWSTR(wide.as_ptr()), &mut info)
+            } {
+                Ok(handle) => handle,
+                Err(error)
+                    if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+                        || error.code()
+                            == ERROR_PATH_NOT_FOUND.to_hresult() =>
+                {
+                    break;
+                }
+                Err(error) => {
+                    return Err(crate::ErrorKind::WindowsError(error).into());
+                }
+            };
+            // SAFETY: FindFirstFileW returned a valid search handle owned here.
+            unsafe { FindClose(handle) }
+                .map_err(crate::ErrorKind::WindowsError)?;
+            let len = info
+                .cFileName
+                .iter()
+                .position(|&ch| ch == 0)
+                .unwrap_or(info.cFileName.len());
+            *part = String::from_utf16(&info.cFileName[..len])
+                .map_err(|_| crate::ErrorKind::UTFError(path.clone()))?;
+        }
+        let actual = parts.join("/");
+        if actual != exclusion.path {
+            for ((old, _), (new, _)) in exclusion
+                .path
+                .match_indices('/')
+                .zip(actual.match_indices('/'))
+            {
+                let recorded = &exclusion.path[..old];
+                let current = &actual[..new];
+                if recorded != current {
+                    renamed_parents
+                        .insert(recorded.to_string(), current.to_string());
+                }
+            }
+            aliases.push(BackupExclusion {
+                path: actual,
+                kind: exclusion.kind.clone(),
+            });
+        }
+    }
+    if !aliases.is_empty() {
+        exclusions.extend(aliases);
+        exclusions = canonicalize_exclusions(exclusions)?;
+    }
+    Ok(ScanExclusions {
+        paths: exclusions,
+        renamed_parents,
+    })
 }
 
 async fn scan_snapshot_attempt(
@@ -3055,6 +3195,7 @@ async fn build_restore_plan(
     }
     validate_exclusion_ancestors(root, &exclusions).await?;
 
+    let scope = scan_exclusions_for_root(root, exclusions).await?;
     let rows = sqlx::query(
         "SELECT path, kind, object_hash, size, unix_mode, link_target,
                 link_is_directory
@@ -3067,7 +3208,7 @@ async fn build_restore_plan(
     for row in rows {
         let path: String = row.get("path");
         if normalize_relative_directory(&path)? != path
-            || is_excluded(&path, &exclusions)
+            || is_excluded(&path, &raw_exclusions)
         {
             return Err(crate::ErrorKind::FSError(
                 "Invalid path in backup snapshot".to_string(),
@@ -3085,6 +3226,7 @@ async fn build_restore_plan(
                 .into());
             }
         };
+        let path = scope.match_parent_spelling(path);
         let entry = RestoreEntry {
             path: path.clone(),
             kind,
@@ -3103,7 +3245,7 @@ async fn build_restore_plan(
     }
     // A formerly isolated instance can now use a shared game root. Ignore
     // shared content on both sides, including entries from older snapshots.
-    let scan_exclusions = with_shared_root_exclusions(root, exclusions)?;
+    let scan_exclusions = scope.paths;
     target.retain(|path, _| !is_excluded(path, &scan_exclusions));
     let current = scan_restore_entries(
         root,
@@ -4376,6 +4518,153 @@ mod tests {
         assert!(!discard.exists());
         assert_eq!(std::fs::read(&keep).unwrap(), b"private");
         assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn restore_preserves_exclusions_after_a_case_only_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
+        sqlx::query(
+            "INSERT INTO snapshot_exclusions (snapshot_id, path, kind)
+             VALUES ('snapshot', 'config/local/private.txt', 'file')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (i, relative) in [
+            "config/local/Private.TXT",
+            "Config/Local/private.txt",
+            "Config/Local/PRIVATE.txt",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = temp.path().join(format!("instance-{i}"));
+            let protected = root.join(relative);
+            let parent = protected.parent().unwrap();
+            std::fs::create_dir_all(parent).unwrap();
+            std::fs::write(&protected, b"local").unwrap();
+            let other = parent.join("reset.txt");
+            std::fs::write(&other, b"reset").unwrap();
+            let alias = root.join("config/local/private.txt").exists();
+            if i == 2 {
+                sqlx::query(
+                    "INSERT INTO snapshot_entries (snapshot_id, path, kind)
+                     VALUES ('snapshot', 'config', 'directory'),
+                            ('snapshot', 'config/local', 'directory'),
+                            ('snapshot', 'config/local/nested', 'directory')",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+                std::fs::create_dir(parent.join("nested")).unwrap();
+            }
+            let plan =
+                build_restore_plan("snapshot", "instance", &root, &pool, None)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                plan.preview.deleted_files,
+                if alias { 1 } else { 2 },
+                "{relative}"
+            );
+            apply_restore_roots(
+                &root,
+                &temp.path().join(format!("op-{i}")),
+                &plan.roots,
+            )
+            .await
+            .unwrap();
+            if alias {
+                assert_eq!(std::fs::read(&protected).unwrap(), b"local");
+                if i == 2 {
+                    assert!(parent.join("nested").is_dir());
+                    sqlx::query(
+                        "INSERT INTO snapshot_entries (snapshot_id, path, kind)
+                         VALUES ('snapshot', 'Config', 'directory')",
+                    )
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                    assert!(
+                        build_restore_plan(
+                            "snapshot", "instance", &root, &pool, None
+                        )
+                        .await
+                        .is_err()
+                    );
+                }
+            }
+            assert!(!other.exists());
+        }
+        pool.close().await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn restore_keeps_shared_directories_with_different_case() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
+        std::fs::create_dir_all(root.join("libraries")).unwrap();
+        std::fs::create_dir_all(root.join("Logs")).unwrap();
+        std::fs::write(root.join("Logs/latest.log"), b"shared").unwrap();
+        let plan =
+            build_restore_plan("snapshot", "instance", &root, &pool, None)
+                .await
+                .unwrap();
+        assert_eq!(plan.roots.is_empty(), root.join("logs").exists());
+        pool.close().await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn snapshot_keeps_locked_case_aliases_out_of_measured_bytes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let folder = root.join("Config");
+        std::fs::create_dir_all(&folder).unwrap();
+        let secret = folder.join("本地.TXT");
+        std::fs::write(&secret, b"local").unwrap();
+        std::fs::write(folder.join("keep.txt"), b"123").unwrap();
+        let alias = root.join("config/本地.txt").exists();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&secret)
+            .unwrap();
+        let recorded = BackupExclusion {
+            path: "config/本地.txt".to_string(),
+            kind: BackupExclusionKind::File,
+        };
+        let exclusions = scan_exclusions_for_root(root, vec![recorded.clone()])
+            .await
+            .unwrap()
+            .paths;
+        assert!(exclusions.contains(&recorded));
+        assert_eq!(is_excluded("Config/本地.TXT", &exclusions), alias);
+        assert!(!is_excluded("Config/keep.txt", &exclusions));
+        if alias {
+            let bytes =
+                measure_snapshot(root, &exclusions, &CancellationToken::new())
+                    .await
+                    .unwrap();
+            assert_eq!(bytes, 3);
+        }
+        drop(lock);
+        assert!(
+            scan_exclusions_for_root(
+                root,
+                vec![BackupExclusion {
+                    path: "Config/*.txt".to_string(),
+                    kind: BackupExclusionKind::File,
+                }]
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[test]
