@@ -2387,6 +2387,26 @@ async fn restore_is_committed(operation_root: &Path) -> crate::Result<bool> {
     }
 }
 
+async fn cleanup_finished_restore(operation_root: &Path) -> crate::Result<()> {
+    // A recursive delete can stop halfway through. Keep the marker, journal
+    // and staged paths until the rollback directory can no longer be replayed.
+    io::remove_dir_all(operation_root.join("rollback")).await?;
+    io::remove_dir_all(operation_root.join("staged")).await?;
+    io::remove_dir_all(operation_root.join(RESTORE_JOURNAL)).await?;
+    io::remove_dir_all(operation_root).await?;
+    Ok(())
+}
+
+async fn cleanup_committed_restore(operation_root: &Path) {
+    if let Err(error) = cleanup_finished_restore(operation_root).await {
+        tracing::warn!(
+            path = %operation_root.display(),
+            %error,
+            "Restore committed, will retry cleanup during repository maintenance"
+        );
+    }
+}
+
 async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
     let instances = state.directories.instances_dir();
     let mut entries = match tokio::fs::read_dir(&instances).await {
@@ -2409,7 +2429,7 @@ async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
             continue;
         }
         if restore_is_committed(&operation_root).await? {
-            io::remove_dir_all(&operation_root).await?;
+            cleanup_committed_restore(&operation_root).await;
             continue;
         }
         let journal_bytes = match tokio::fs::read(
@@ -2490,8 +2510,7 @@ async fn recover_whole_root_restore(
         }
         rename_backup_path(&rollback_root, root).await?;
     }
-    io::remove_dir_all(operation_root).await?;
-    Ok(())
+    cleanup_finished_restore(operation_root).await
 }
 
 async fn recover_restore_operation(
@@ -2523,16 +2542,22 @@ async fn recover_restore_operation(
                 io::create_dir_all(parent).await?;
             }
             rename_backup_path(&old, &current).await?;
-        } else if !journal_root.had_current
-            && !restore_path_exists(&join_relative(&staged, &normalized))
-                .await?
-        {
-            // An addition still in staging was never moved into the live tree.
-            io::remove_dir_all(&current).await?;
+        } else if !journal_root.had_current {
+            let pending = join_relative(&staged, &normalized);
+            if !restore_path_exists(&pending).await?
+                && restore_path_exists(&current).await?
+            {
+                // Move an applied addition back into staging. If a later
+                // rollback step fails, a retry can recognize this path as
+                // already reverted and leave any new live file alone.
+                if let Some(parent) = pending.parent() {
+                    io::create_dir_all(parent).await?;
+                }
+                rename_backup_path(&current, &pending).await?;
+            }
         }
     }
-    io::remove_dir_all(operation_root).await?;
-    Ok(())
+    cleanup_finished_restore(operation_root).await
 }
 
 async fn restore_path_exists(path: &Path) -> crate::Result<bool> {
@@ -3647,7 +3672,7 @@ async fn restore_snapshot_inner(
         }
         return Err(error);
     }
-    io::remove_dir_all(&operation_root).await?;
+    cleanup_committed_restore(&operation_root).await;
     pool.close().await;
     Ok(())
 }
@@ -5322,6 +5347,74 @@ mod tests {
             .await
             .unwrap();
         assert!(!path.exists());
+        assert!(!operation.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn committed_restore_cleanup_waits_for_a_locked_rollback() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let state = crate::state::test_fixtures::global_state().await;
+        let operation = state
+            .directories
+            .instances_dir()
+            .join(format!("{RESTORE_PREFIX}{}", Uuid::new_v4()));
+        let rollback = operation.join("rollback");
+        std::fs::create_dir_all(&rollback).unwrap();
+        std::fs::write(operation.join(RESTORE_JOURNAL), b"finished").unwrap();
+        std::fs::write(rollback.join("save.dat"), b"original").unwrap();
+        mark_restore_committed(&operation).await.unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(rollback.join("save.dat"))
+            .unwrap();
+        let maintenance = recover_interrupted_restores(&state).await;
+        assert!(restore_is_committed(&operation).await.unwrap());
+        assert!(maintenance.is_ok());
+        drop(locked);
+        recover_interrupted_restores(&state).await.unwrap();
+        assert!(!operation.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn rollback_retry_preserves_new_live_files_at_reverted_paths() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let operation = temp.path().join("operation");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(operation.join("rollback")).unwrap();
+        let busy = root.join("a.txt");
+        let restored = root.join("b.txt");
+        std::fs::write(&busy, b"restore").unwrap();
+        std::fs::write(&restored, b"restore").unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&busy)
+            .unwrap();
+        let roots = ["a.txt", "b.txt"].map(|path| RestoreJournalRoot {
+            path: path.to_string(),
+            had_current: false,
+        });
+
+        assert!(
+            recover_restore_operation(&root, &operation, &roots)
+                .await
+                .is_err()
+        );
+        assert!(!restored.exists());
+        std::fs::write(&restored, b"new local save").unwrap();
+        drop(locked);
+        recover_restore_operation(&root, &operation, &roots)
+            .await
+            .unwrap();
+        assert!(!busy.exists());
+        assert_eq!(std::fs::read(&restored).unwrap(), b"new local save");
         assert!(!operation.exists());
     }
 
