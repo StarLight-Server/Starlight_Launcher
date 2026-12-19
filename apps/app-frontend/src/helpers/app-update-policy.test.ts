@@ -1,7 +1,8 @@
+import { Resource } from '@tauri-apps/api/core'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { shouldDelayAppUpdate } from './app-update-policy.ts'
+import { releaseUnusedUpdate, shouldDelayAppUpdate } from './app-update-policy.ts'
 
 const now = Date.parse('2026-10-21T08:00:00Z')
 const recent = { publishedAt: '2026-10-21T07:00:00Z' }
@@ -24,4 +25,28 @@ test('beta, forced updates and immediate fetching still bypass the delay', () =>
 	assert.equal(shouldDelayAppUpdate(recent, 'beta', false, now), false)
 	assert.equal(shouldDelayAppUpdate({ ...recent, forceUpdate: true }, 'release', false, now), false)
 	assert.equal(shouldDelayAppUpdate(recent, 'release', true, now), false)
+})
+
+test('repeated checks release ignored handles while the selected download stays usable', async (t) => {
+	const closed: number[] = []
+	t.mock.method(Resource.prototype, 'close', async function (this: Resource) {
+		closed.push(this.rid)
+	})
+	const active = { rid: 7 }
+	await releaseUnusedUpdate(null, active)
+	await releaseUnusedUpdate(active, active)
+	await releaseUnusedUpdate({ rid: 8 }, active)
+	await releaseUnusedUpdate({ rid: 9 }, active)
+	assert.deepEqual(closed, [8, 9])
+	await releaseUnusedUpdate(active)
+	assert.deepEqual(closed, [8, 9, 7])
+})
+
+test('an unavailable webview during cleanup does not fail the update check', async (t) => {
+	t.mock.method(Resource.prototype, 'close', async () => {
+		throw new Error('webview closed')
+	})
+	const warn = t.mock.method(console, 'warn', () => {})
+	await releaseUnusedUpdate({ rid: 0 })
+	assert.equal(warn.mock.callCount(), 1)
 })

@@ -106,7 +106,7 @@ import { setupKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { minecraftLaunchErrorKey } from '@/composables/useMinecraftLaunchError'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { AxolotlBrandConfig, config, getOfficialLabrinthBaseUrl } from '@/config'
-import { shouldDelayAppUpdate } from '@/helpers/app-update-policy'
+import { releaseUnusedUpdate, shouldDelayAppUpdate } from '@/helpers/app-update-policy'
 import { check_reachable } from '@/helpers/auth.js'
 import { get_user, get_version } from '@/helpers/cache.js'
 import { configureCurseForgeManualDownloadWatcher } from '@/helpers/curseforge'
@@ -2012,12 +2012,14 @@ async function clearAvailableUpdate(isCurrent) {
 	unlistenUpdateDownload = null
 	await unlisten?.()
 	if (!isCurrent()) return
+	const previous = availableUpdate.value
 	availableUpdate.value = null
 	updateSize.value = null
 	appUpdateDownload.progress.value = 0
 	finishedDownloading.value = false
 	downloading.value = false
 	clearDelayedUpdatePopup()
+	await releaseUnusedUpdate(previous)
 }
 
 async function performUpdateCheck() {
@@ -2042,62 +2044,66 @@ async function performUpdateCheck() {
 		if (!isLatestCheck()) return currentResult()
 		throw error
 	}
-	if (!isLatestCheck()) return currentResult()
-	if (!update || update.version !== availableUpdate.value?.version) {
-		await clearAvailableUpdate(isLatestCheck)
-	}
-	if (!isLatestCheck()) return currentResult()
-	if (!update) {
-		console.log('No update available')
-		return 'up-to-date'
-	}
+	try {
+		if (!isLatestCheck()) return currentResult()
+		if (!update || update.version !== availableUpdate.value?.version) {
+			await clearAvailableUpdate(isLatestCheck)
+		}
+		if (!isLatestCheck()) return currentResult()
+		if (!update) {
+			console.log('No update available')
+			return 'up-to-date'
+		}
 
-	const publishedAt = Date.parse(update.publishedAt ?? '')
-	if (shouldDelayAppUpdate(update, channel, preferences.immediateUpdateFetch)) {
-		console.warn(
-			Number.isFinite(publishedAt)
-				? `Update ${update.version} is waiting for the release delay.`
-				: `Update ${update.version} has no valid published_at timestamp.`,
-		)
-		return 'up-to-date'
-	}
+		const publishedAt = Date.parse(update.publishedAt ?? '')
+		if (shouldDelayAppUpdate(update, channel, preferences.immediateUpdateFetch)) {
+			console.warn(
+				Number.isFinite(publishedAt)
+					? `Update ${update.version} is waiting for the release delay.`
+					: `Update ${update.version} has no valid published_at timestamp.`,
+			)
+			return 'up-to-date'
+		}
 
-	const isExistingUpdate = update.version === availableUpdate.value?.version
+		const isExistingUpdate = update.version === availableUpdate.value?.version
 
-	if (isExistingUpdate) {
-		console.log('Update is already known')
-		scheduleDelayedUpdatePopup()
+		if (isExistingUpdate) {
+			console.log('Update is already known')
+			scheduleDelayedUpdatePopup()
+			return 'available'
+		}
+
+		const meteredNetwork = await isNetworkMetered()
+		if (!isLatestCheck()) return currentResult()
+
+		appUpdateDownload.progress.value = 0
+		finishedDownloading.value = false
+		downloading.value = false
+		updateSize.value = null
+		availableUpdate.value = update
+
+		console.log(`Update ${update.version} is available.`)
+
+		metered.value = meteredNetwork
+
+		if (!metered.value) {
+			console.log('Starting download of update')
+			downloadUpdate(update)
+		} else {
+			console.log(`Metered connection detected, not auto-downloading update.`)
+			markAppUpdateActionable(update.version)
+			scheduleDelayedUpdatePopup()
+		}
+
+		getUpdateSize(update.rid)
+			.then((size) => {
+				if (availableUpdate.value?.rid === update.rid) updateSize.value = size
+			})
+			.catch((error) => console.warn('Failed to fetch update size', error))
 		return 'available'
+	} finally {
+		await releaseUnusedUpdate(update, availableUpdate.value)
 	}
-
-	const meteredNetwork = await isNetworkMetered()
-	if (!isLatestCheck()) return currentResult()
-
-	appUpdateDownload.progress.value = 0
-	finishedDownloading.value = false
-	downloading.value = false
-	updateSize.value = null
-	availableUpdate.value = update
-
-	console.log(`Update ${update.version} is available.`)
-
-	metered.value = meteredNetwork
-
-	if (!metered.value) {
-		console.log('Starting download of update')
-		downloadUpdate(update)
-	} else {
-		console.log(`Metered connection detected, not auto-downloading update.`)
-		markAppUpdateActionable(update.version)
-		scheduleDelayedUpdatePopup()
-	}
-
-	getUpdateSize(update.rid)
-		.then((size) => {
-			if (availableUpdate.value?.rid === update.rid) updateSize.value = size
-		})
-		.catch((error) => console.warn('Failed to fetch update size', error))
-	return 'available'
 }
 
 async function manualUpdateCheck() {
