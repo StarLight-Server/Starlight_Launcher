@@ -1504,6 +1504,9 @@ async fn create_snapshot_inner(
         })
         .collect::<crate::Result<Vec<_>>>()?;
     validate_exclusion_ancestors(&root, &exclusions).await?;
+    // Persist the same scope we actually scan, even if a shared game root
+    // loses its libraries or assets before a later restore.
+    let exclusions = with_shared_root_exclusions(&root, exclusions)?;
     let staging = repository.join(STAGING_DIR).join(operation_id.to_string());
     io::create_dir_all(&staging).await?;
     let mut created_objects = HashSet::new();
@@ -1688,22 +1691,18 @@ fn is_shared_minecraft_root(path: &Path) -> bool {
 /// are left untouched so their own `logs` or `versions` stay backed up.
 fn with_shared_root_exclusions(
     root: &Path,
-    exclusions: &[BackupExclusion],
-) -> Vec<BackupExclusion> {
-    let mut merged = exclusions.to_vec();
+    mut exclusions: Vec<BackupExclusion>,
+) -> crate::Result<Vec<BackupExclusion>> {
     if !is_shared_minecraft_root(root) {
-        return merged;
+        return Ok(exclusions);
     }
     for name in SHARED_ROOT_EXCLUSIONS {
-        if merged.iter().any(|existing| existing.path == name) {
-            continue;
-        }
-        merged.push(BackupExclusion {
+        exclusions.push(BackupExclusion {
             path: name.to_string(),
             kind: BackupExclusionKind::Directory,
         });
     }
-    merged
+    canonicalize_exclusions(exclusions)
 }
 
 async fn scan_snapshot_attempt(
@@ -1728,8 +1727,6 @@ async fn scan_snapshot_attempt(
         None,
     )
     .await;
-    let exclusions = with_shared_root_exclusions(root, exclusions);
-    let exclusions = exclusions.as_slice();
     let total_bytes = measure_snapshot(root, exclusions, cancellation).await?;
     emit_backup_progress(
         operation_id,
@@ -3041,16 +3038,6 @@ async fn build_restore_plan(
                 .into());
             }
         };
-        if kind == EntryKind::Symlink
-            && exclusions.iter().any(|exclusion| {
-                exclusion.path.starts_with(&format!("{path}/"))
-            })
-        {
-            return Err(crate::ErrorKind::FSError(
-                "Backup snapshot links through an excluded path".to_string(),
-            )
-            .into());
-        }
         let entry = RestoreEntry {
             path: path.clone(),
             kind,
@@ -3067,11 +3054,10 @@ async fn build_restore_plan(
             .into());
         }
     }
-    // The snapshot never captured the shared game body (see
-    // `with_shared_root_exclusions`), so the current tree must be compared with
-    // the same exclusions or those directories would look like files the
-    // snapshot dropped and get deleted on restore.
-    let scan_exclusions = with_shared_root_exclusions(root, &exclusions);
+    // A formerly isolated instance can now use a shared game root. Ignore
+    // shared content on both sides, including entries from older snapshots.
+    let scan_exclusions = with_shared_root_exclusions(root, exclusions)?;
+    target.retain(|path, _| !is_excluded(path, &scan_exclusions));
     let current = scan_restore_entries(
         root,
         whole_root,
@@ -3080,6 +3066,23 @@ async fn build_restore_plan(
         progress,
     )
     .await?;
+    // An excluded file can appear after the snapshot, along with its parents.
+    // Keep those directories so only non-excluded siblings can be removed.
+    for exclusion in &scan_exclusions {
+        for (end, _) in exclusion.path.match_indices('/') {
+            let parent = &exclusion.path[..end];
+            if let Some(entry) = target.get(parent) {
+                if entry.kind != EntryKind::Directory {
+                    return Err(crate::ErrorKind::FSError(format!(
+                        "Backup would replace a parent of an excluded path: {parent}"
+                    ))
+                    .into());
+                }
+            } else if let Some(dir) = current.get(parent) {
+                target.insert(parent.to_string(), dir.clone());
+            }
+        }
+    }
     Ok(compare_restore_entries(snapshot_id, current, target))
 }
 
@@ -4212,6 +4215,117 @@ mod tests {
         assert_eq!(plan.roots.len(), 1);
         assert_eq!(plan.roots[0].path, "cache");
         assert!(plan.roots[0].had_current);
+    }
+
+    async fn empty_restore_snapshot(repository: &Path) -> SqlitePool {
+        let pool = open_repository_at(repository, true).await.unwrap().unwrap();
+        sqlx::query(
+            "INSERT INTO instance_backup_configs
+             (instance_id, instance_name, created_at, modified_at)
+             VALUES ('instance', 'Instance', 0, 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO backup_snapshots
+             (id, instance_id, instance_name, created_at, file_count,
+              symlink_count, logical_size, added_size, scope_mode)
+             VALUES ('snapshot', 'instance', 'Instance', 0, 0, 0, 0, 0, 'excluded_paths')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn restore_preserves_nested_exclusions_when_parent_was_absent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
+        sqlx::query(
+            "INSERT INTO snapshot_exclusions (snapshot_id, path, kind)
+             VALUES ('snapshot', 'config/local/private.txt', 'file'),
+                    ('snapshot', 'config/data', 'directory')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        std::fs::create_dir_all(root.join("config/local")).unwrap();
+        std::fs::create_dir_all(root.join("config/data")).unwrap();
+        let keep = root.join("config/local/private.txt");
+        let nested = root.join("config/data/keep.bin");
+        let discard = root.join("config/local/reset.txt");
+        std::fs::write(&keep, b"private").unwrap();
+        std::fs::write(&nested, b"nested").unwrap();
+        std::fs::write(&discard, b"reset").unwrap();
+
+        let plan =
+            build_restore_plan("snapshot", "instance", &root, &pool, None)
+                .await
+                .unwrap();
+        pool.close().await;
+        assert_eq!(plan.preview.deleted_files, 1);
+        apply_restore_roots(&root, &temp.path().join("operation"), &plan.roots)
+            .await
+            .unwrap();
+        assert!(!discard.exists());
+        assert_eq!(std::fs::read(&keep).unwrap(), b"private");
+        assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
+    }
+
+    #[test]
+    fn snapshot_scope_keeps_shared_directories_excluded_after_a_move() {
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        std::fs::create_dir_all(shared.join("assets")).unwrap();
+        let saved = with_shared_root_exclusions(
+            &shared,
+            vec![
+                BackupExclusion {
+                    path: "logs/latest.log".to_string(),
+                    kind: BackupExclusionKind::File,
+                },
+                BackupExclusion {
+                    path: "local".to_string(),
+                    kind: BackupExclusionKind::Directory,
+                },
+            ],
+        )
+        .unwrap();
+        ensure_canonical_exclusions(&saved).unwrap();
+        let moved = with_shared_root_exclusions(temp.path(), saved).unwrap();
+        for directory in SHARED_ROOT_EXCLUSIONS {
+            assert!(is_excluded(&format!("{directory}/keep"), &moved));
+        }
+        assert!(is_excluded("local/keep", &moved));
+        assert!(!is_excluded("logs-old/restore", &moved));
+    }
+
+    #[tokio::test]
+    async fn restore_preserves_game_directories_if_root_became_shared() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("instance");
+        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
+        sqlx::query(
+            "INSERT INTO snapshot_entries (snapshot_id, path, kind)
+             VALUES ('snapshot', 'logs', 'directory'),
+                    ('snapshot', 'logs/history', 'directory')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        std::fs::create_dir_all(root.join("libraries")).unwrap();
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        std::fs::write(root.join("logs/latest.log"), b"other instance")
+            .unwrap();
+        let plan =
+            build_restore_plan("snapshot", "instance", &root, &pool, None)
+                .await
+                .unwrap();
+        pool.close().await;
+        assert!(plan.roots.is_empty(), "{:?}", plan.roots);
     }
 
     #[tokio::test]
