@@ -31,7 +31,7 @@ function item(projectId: string, versionId: string, options: ItemOptions = {}): 
 		size: 1,
 		enabled: true,
 		project_type: 'mod',
-		project: { id: projectId, slug: projectId, title: options.title ?? projectId, icon_url: null },
+		project: { id: projectId, slug: projectId, title: options.title ?? projectId, icon_url: '' },
 		version: { id: versionId, version_number: versionId, file_name: `${projectId}.jar` },
 		update: null,
 		origin_provider: 'modrinth',
@@ -43,7 +43,7 @@ function item(projectId: string, versionId: string, options: ItemOptions = {}): 
 			requiredBy: options.requiredBy ?? [],
 			orphaned: false,
 		},
-	} as ContentItem
+	}
 }
 
 const ref = (projectId: string, releaseId = '1') => ({
@@ -99,7 +99,10 @@ test('shows cycles in both tree directions without promoting every member to a r
 	assert.deepEqual(graph.cycleIds, ids)
 	for (const direction of ['requires', 'requiredBy'] as const) {
 		const rows = getDependencyTreeRows(graph, ids, direction)
-		assert.deepEqual(rows.filter((row) => !row.depth).map((row) => row.nodeId), [nodeId('a')])
+		assert.deepEqual(
+			rows.filter((row) => !row.depth).map((row) => row.nodeId),
+			[nodeId('a')],
+		)
 		assert.deepEqual(new Set(rows.map((row) => row.nodeId)), ids)
 		assert.ok(rows.some((row) => row.kind === 'cycle'))
 	}
@@ -115,7 +118,10 @@ test('cycles with external dependencies have roots only at the ends of the chain
 	assert.deepEqual(graph.rootIds, [nodeId('parent')])
 	assert.deepEqual(graph.cycleIds, new Set(['a', 'b'].map(nodeId)))
 	const rows = getDependencyTreeRows(graph, new Set(), 'requiredBy')
-	assert.deepEqual(rows.map((row) => row.nodeId), [nodeId('library')])
+	assert.deepEqual(
+		rows.map((row) => row.nodeId),
+		[nodeId('library')],
+	)
 })
 
 test('marks self-dependencies as cycles and keeps shared reference row keys unique', () => {

@@ -137,16 +137,8 @@ const messages = defineMessages({
 })
 
 type ViewMode = 'tree' | 'graph'
-type Filter =
-	| 'all'
-	| 'pack'
-	| 'user'
-	| 'local'
-	| 'disabled'
-	| 'missing'
-	| 'orphaned'
-	| 'cycle'
-	| 'unresolved'
+type SourceFilter = 'all' | 'pack' | 'user' | 'local'
+type StatusFilter = 'all' | 'disabled' | 'missing' | 'orphaned' | 'cycle' | 'unresolved'
 type Point = { x: number; y: number }
 
 const minZoom = 0.32
@@ -157,9 +149,9 @@ const items = ref<ContentItem[]>([])
 const viewMode = ref<ViewMode>('tree')
 const direction = ref<DependencyDirection>('requiredBy')
 const searchQuery = ref('')
-const sourceFilter = ref<'all' | 'pack' | 'user' | 'local'>('all')
+const sourceFilter = ref<SourceFilter>('all')
 const typeFilter = ref('all')
-const statusFilter = ref<Filter>('all')
+const statusFilter = ref<StatusFilter>('all')
 const onlyRelated = ref(false)
 const showIsolated = ref(false)
 const expandedIds = ref(new Set<string>())
@@ -184,14 +176,21 @@ const typeOptions = computed(() => [
 	'all',
 	...new Set(graph.value.nodes.map((node) => node.projectType)),
 ])
-const sourceOptions = ['all', 'pack', 'user', 'local'] as const
-const statusOptions = ['all', 'disabled', 'missing', 'orphaned', 'cycle', 'unresolved'] as const
+const sourceOptions: SourceFilter[] = ['all', 'pack', 'user', 'local']
+const statusOptions: StatusFilter[] = [
+	'all',
+	'disabled',
+	'missing',
+	'orphaned',
+	'cycle',
+	'unresolved',
+]
 
 function typeFilterLabel(type: string) {
 	return type === 'all' ? formatMessage(messages.allTypes) : type
 }
 
-function sourceFilterLabel(source: (typeof sourceOptions)[number]) {
+function sourceFilterLabel(source: SourceFilter) {
 	if (source === 'all') return formatMessage(messages.allSources)
 	if (source === 'pack') return formatMessage(messages.packManaged)
 	if (source === 'user') return formatMessage(messages.userAdded)
@@ -207,7 +206,7 @@ const statusFilterMessages = {
 	unresolved: messages.unresolved,
 } as const
 
-function statusFilterLabel(status: (typeof statusOptions)[number]) {
+function statusFilterLabel(status: StatusFilter) {
 	return formatMessage(statusFilterMessages[status])
 }
 
