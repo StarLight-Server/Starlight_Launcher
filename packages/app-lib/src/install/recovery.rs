@@ -1222,30 +1222,36 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::api::instance::edit(
-            &instance_id,
-            EditInstance {
-                install_stage: Some(InstanceInstallStage::PackInstalling),
-                name: Some("New Partial Pack".to_string()),
-                link: Some(InstanceLink::ImportedModpack {
-                    project_id: None,
-                    version_id: None,
-                    name: Some("New Pack".to_string()),
-                    version_number: Some("2.0.0".to_string()),
-                    filename: Some("new.mrpack".to_string()),
-                }),
-                content_set_patch: Some(AppliedContentSetPatch {
-                    source_kind: Some(ContentSourceKind::ImportedModpack),
-                    game_version: Some("1.21.1".to_string()),
-                    protocol_version: Some(None),
-                    loader: Some(ModLoader::Vanilla),
-                    loader_version: Some(None),
-                }),
-                ..EditInstance::default()
-            },
-        )
-        .await
-        .unwrap();
+        let install_patch = EditInstance {
+            install_stage: Some(InstanceInstallStage::PackInstalling),
+            name: Some("New Partial Pack".to_string()),
+            link: Some(InstanceLink::ImportedModpack {
+                project_id: None,
+                version_id: None,
+                name: Some("New Pack".to_string()),
+                version_number: Some("2.0.0".to_string()),
+                filename: Some("new.mrpack".to_string()),
+            }),
+            content_set_patch: Some(AppliedContentSetPatch {
+                source_kind: Some(ContentSourceKind::ImportedModpack),
+                game_version: Some("1.21.1".to_string()),
+                protocol_version: Some(None),
+                loader: Some(ModLoader::Vanilla),
+                loader_version: Some(None),
+            }),
+            ..EditInstance::default()
+        };
+        let ordinary_edit =
+            crate::api::instance::edit(&instance_id, install_patch.clone())
+                .await;
+        assert!(
+            matches!(ordinary_edit, Err(error) if error.to_string().contains("confirmed version-change"))
+        );
+        let updated =
+            crate::api::instance::edit_for_install(&instance_id, install_patch)
+                .await
+                .unwrap();
+        assert_eq!(updated.applied_content_set.game_version, "1.21.1");
         let untracked_new_path = instance_base.join("config/new-pack.cfg");
         crate::util::io::create_dir_all(untracked_new_path.parent().unwrap())
             .await

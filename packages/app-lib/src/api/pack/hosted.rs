@@ -1504,9 +1504,16 @@ async fn synchronize_with_progress(
     let result = async {
         progress.update(0, 0, "正在安装游戏组件", true);
         // Stage all content before changing the game/runtime. The journal blocks launch until recovery.
-        crate::instance::edit(instance_id, EditInstance {
+        crate::api::instance::edit_for_install(instance_id, EditInstance {
             install_stage: Some(InstanceInstallStage::PackInstalling),
-            content_set_patch: Some(AppliedContentSetPatch { game_version: Some(manifest.runtime.game_version.clone()), loader: Some(loader), loader_version: Some(resolved_loader.clone()), ..Default::default() }),
+            content_set_patch: Some(AppliedContentSetPatch {
+                game_version: Some(manifest.runtime.game_version.clone()),
+                protocol_version: (journal.metadata.applied_content_set.game_version
+                    != manifest.runtime.game_version).then_some(None),
+                loader: Some(loader),
+                loader_version: Some(resolved_loader.clone()),
+                ..Default::default()
+            }),
             ..Default::default()
         }).await?;
         if runtime_changed || journal.metadata.instance.install_stage != InstanceInstallStage::Installed {

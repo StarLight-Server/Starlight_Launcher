@@ -169,7 +169,7 @@ pub async fn import_curseforge(
 			.into());
         }
 
-        crate::api::instance::edit(
+        crate::api::instance::edit_for_install(
             instance_id,
             EditInstance {
                 install_stage: Some(InstanceInstallStage::PackInstalling),
@@ -193,7 +193,7 @@ pub async fn import_curseforge(
         )
         .await?;
     } else {
-        crate::api::instance::edit(
+        crate::api::instance::edit_for_install(
             instance_id,
             EditInstance {
                 name: Some(

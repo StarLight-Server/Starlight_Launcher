@@ -3957,7 +3957,7 @@ pub async fn install_modpack_with_reporter(
         0
     };
     if should_commit && !request.allow_target_change {
-        crate::api::instance::edit(
+        crate::api::instance::edit_for_install(
             &request.instance_id,
             EditInstance {
                 name: (!request.allow_target_change)
@@ -4078,7 +4078,7 @@ pub async fn install_modpack_from_local_archive_with_reporter(
         None
     };
 
-    crate::api::instance::edit(
+    crate::api::instance::edit_for_install(
         &instance_id,
         EditInstance {
             install_stage: Some(
@@ -4733,7 +4733,7 @@ pub(crate) async fn update_managed_modpack_with_reporter(
         &state,
     )
     .await?;
-    crate::api::instance::edit(
+    crate::api::instance::edit_for_install(
         instance_id,
         EditInstance {
             link: Some(InstanceLink::CurseForgeModpack {

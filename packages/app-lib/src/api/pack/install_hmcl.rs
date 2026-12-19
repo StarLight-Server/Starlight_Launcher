@@ -270,7 +270,7 @@ pub(crate) async fn install_hmcl_pack_with_reporter(
         None
     };
 
-    crate::api::instance::edit(
+    crate::api::instance::edit_for_install(
         &instance_id,
         EditInstance {
             install_stage: Some(InstanceInstallStage::PackInstalling),

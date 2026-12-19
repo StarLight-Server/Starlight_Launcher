@@ -90,7 +90,7 @@ pub async fn import_gdlauncher(
         None
     };
 
-    crate::api::instance::edit(
+    crate::api::instance::edit_for_install(
         instance_id,
         EditInstance {
             install_stage: Some(InstanceInstallStage::PackInstalling),

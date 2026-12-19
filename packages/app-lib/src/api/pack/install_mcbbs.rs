@@ -319,7 +319,7 @@ pub(crate) async fn install_mcbbs_pack_with_reporter(
             })
         });
 
-    crate::api::instance::edit(
+    crate::api::instance::edit_for_install(
         &instance_id,
         EditInstance {
             install_stage: Some(InstanceInstallStage::PackInstalling),
