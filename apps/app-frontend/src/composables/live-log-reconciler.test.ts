@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import {
-	createLiveLogReconciler,
-	type LiveLogSnapshot,
-} from './live-log-reconciler.ts'
+import { createLiveLogReconciler, type LiveLogSnapshot } from './live-log-reconciler.ts'
 
 test('merges the authoritative snapshot with queued events without gaps or duplicates', async () => {
 	let resolveSnapshot!: (snapshot: LiveLogSnapshot) => void
@@ -15,11 +12,7 @@ test('merges the authoritative snapshot with queued events without gaps or dupli
 				resolveSnapshot = resolve
 			}),
 		(snapshot) => {
-			displayed.splice(
-				0,
-				displayed.length,
-				...snapshot.lines.map((line) => line.sequence),
-			)
+			displayed.splice(0, displayed.length, ...snapshot.lines.map((line) => line.sequence))
 		},
 		(event) => displayed.push(event.last_sequence),
 	)
@@ -55,11 +48,7 @@ test('resynchronizes when an event sequence reveals a missed batch', async () =>
 			}
 		},
 		(snapshot) => {
-			displayed.splice(
-				0,
-				displayed.length,
-				...snapshot.lines.map((line) => line.sequence),
-			)
+			displayed.splice(0, displayed.length, ...snapshot.lines.map((line) => line.sequence))
 		},
 		(event) => displayed.push(event.last_sequence),
 	)

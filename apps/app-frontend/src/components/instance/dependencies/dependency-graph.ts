@@ -447,10 +447,7 @@ export function getConnectedComponents(
 	}))
 }
 
-function partitionGraph(
-	graph: DependencyGraph,
-	visibleIds: ReadonlySet<string>,
-): GraphComponent[] {
+function partitionGraph(graph: DependencyGraph, visibleIds: ReadonlySet<string>): GraphComponent[] {
 	const components: GraphComponent[] = []
 	const byId = new Map<string, GraphComponent>()
 	for (const start of visibleIds) {

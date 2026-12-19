@@ -34,7 +34,10 @@ test('clearing a pending live batch never restores the cleared lines', async (t)
 	state.clear()
 	await state.addLegacyLog('new')
 	t.mock.timers.tick(300)
-	assert.deepEqual(state.output.value.map((line) => line.text), ['new'])
+	assert.deepEqual(
+		state.output.value.map((line) => line.text),
+		['new'],
+	)
 })
 
 test('the line limit keeps the newest entries across large and small batches', async () => {
@@ -60,5 +63,8 @@ test('eviction accounts for the text limit and resets after clearing', async () 
 	assert.equal(state.output.value[63]?.text, 'short')
 	state.clear()
 	await state.addLegacyLog('fresh')
-	assert.deepEqual(state.output.value.map((entry) => entry.text), ['fresh'])
+	assert.deepEqual(
+		state.output.value.map((entry) => entry.text),
+		['fresh'],
+	)
 })
