@@ -1,6 +1,6 @@
 import { type Ref, shallowRef, triggerRef } from 'vue'
 
-import { detectLogLevel } from '../layouts/shared/console/composables/log-level'
+import { detectLogLevel } from '../layouts/shared/console/composables/log-level.ts'
 import type { Log4jEvent, LogLevel, LogLine } from '../layouts/shared/console/types'
 
 const ARCHIVE_CAPACITY = 20_000
@@ -140,6 +140,7 @@ export function createConsoleState(): ConsoleState {
 	function flushBuffer() {
 		if (lineBuffer.length === 0) return
 
+		if (batchTimer !== null) clearTimeout(batchTimer)
 		const lines = groupContinuations(lineBuffer)
 		lineBuffer = []
 		batchTimer = null
@@ -151,16 +152,12 @@ export function createConsoleState(): ConsoleState {
 	function addLines(lines: LogLine[]) {
 		if (lines.length === 0) return
 
-		if (output.value.length === 0 && lines.length >= INITIAL_BATCH_SIZE) {
-			lineBuffer = lines
-			flushBuffer()
-			return
-		}
-
 		for (const line of lines) {
 			lineBuffer.push(line)
 		}
-		if (!batchTimer) {
+		if (output.value.length === 0 && lineBuffer.length >= INITIAL_BATCH_SIZE) {
+			flushBuffer()
+		} else if (batchTimer === null) {
 			batchTimer = setTimeout(flushBuffer, BATCH_TIMEOUT_MS)
 		}
 	}
@@ -186,6 +183,7 @@ export function createConsoleState(): ConsoleState {
 			}
 		}
 
+		flushBuffer()
 		appendLines(lines)
 		triggerRef(output)
 		return Promise.resolve()
@@ -195,7 +193,7 @@ export function createConsoleState(): ConsoleState {
 		output.value = []
 		outputTextLength = 0
 		lineBuffer = []
-		if (batchTimer) {
+		if (batchTimer !== null) {
 			clearTimeout(batchTimer)
 			batchTimer = null
 		}
