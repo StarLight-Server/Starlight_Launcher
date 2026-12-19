@@ -152,7 +152,7 @@ import {
 	setRestartAfterPendingUpdate,
 } from '@/helpers/utils.js'
 import { start_join_server, start_join_singleplayer_world } from '@/helpers/worlds.ts'
-import i18n, { resolveInitialLocale } from '@/i18n.config'
+import i18n, { resolveInitialLocale, setLocale } from '@/i18n.config'
 import {
 	appUpdateState,
 	downloadAvailableAppUpdate,
@@ -1109,11 +1109,14 @@ async function setupApp() {
 	} = initialSettings
 
 	// Initialize locale from saved settings
-	if (locale) {
-		i18n.global.locale.value = locale
-	} else {
-		const resolvedLocale = resolveInitialLocale(navigator.languages)
-		i18n.global.locale.value = resolvedLocale
+	const resolvedLocale = locale || resolveInitialLocale(navigator.languages)
+	try {
+		await setLocale(resolvedLocale)
+	} catch (err) {
+		// Keep the bundled fallback usable without overwriting the user's preference.
+		console.warn('Failed to load launcher locale', err)
+	}
+	if (!locale && i18n.global.locale.value === resolvedLocale) {
 		initialSettings.locale = resolvedLocale
 		await setSettings(initialSettings)
 	}

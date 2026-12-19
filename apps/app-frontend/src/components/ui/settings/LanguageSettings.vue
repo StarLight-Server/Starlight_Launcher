@@ -12,7 +12,7 @@ import {
 import { computed, ref } from 'vue'
 
 import { get, set } from '@/helpers/settings.ts'
-import i18n from '@/i18n.config'
+import i18n, { setLocale } from '@/i18n.config'
 
 import SettingsSaveStatus from './SettingsSaveStatus.vue'
 
@@ -20,26 +20,23 @@ const { formatMessage } = useVIntl()
 
 const platform = computed(() => formatMessage(languageSelectorMessages.platformApp))
 
-const settings = ref(await get())
+const locale = i18n.global.locale
 const $isChanging = ref(false)
 const saveStatus = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 const retryLocale = ref<string | null>(null)
 
 async function onLocaleChange(newLocale: string) {
-	if (settings.value.locale === newLocale) return
+	if ($isChanging.value || locale.value === newLocale) return
 
-	const previousLocale = settings.value.locale
 	$isChanging.value = true
 	saveStatus.value = 'saving'
 	retryLocale.value = null
 	try {
-		i18n.global.locale.value = newLocale
-		settings.value.locale = newLocale
-		await set(settings.value)
+		await setLocale(newLocale, async () => {
+			await set({ ...(await get()), locale: newLocale })
+		})
 		saveStatus.value = 'saved'
 	} catch {
-		i18n.global.locale.value = previousLocale
-		settings.value.locale = previousLocale
 		retryLocale.value = newLocale
 		saveStatus.value = 'error'
 	} finally {
@@ -55,7 +52,11 @@ function retrySave() {
 <template>
 	<div class="flex flex-col gap-3">
 		<header class="settings-page-header">
-			<h2 id="settings-target-language" tabindex="-1" class="m-0 text-lg font-semibold text-contrast">
+			<h2
+				id="settings-target-language"
+				tabindex="-1"
+				class="m-0 text-lg font-semibold text-contrast"
+			>
 				{{ formatMessage(commonSettingsMessages.language) }}
 			</h2>
 			<SettingsSaveStatus :status="saveStatus" :retry="retrySave" />
@@ -77,7 +78,7 @@ function retrySave() {
 				</IntlFormatted>
 			</p>
 			<LanguageSelector
-				:current-locale="settings.locale"
+				:current-locale="locale"
 				:locales="LOCALES"
 				:on-locale-change="onLocaleChange"
 				:is-changing="$isChanging"
