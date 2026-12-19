@@ -540,7 +540,7 @@ function parseLogAgentInsight(value: string): {
 	insight: LogAgentInsight | null
 } {
 	const matches = [...value.matchAll(/```json\s*([\s\S]*?)```/gi)]
-	const rawBlock = matches.at(-1)?.[1]?.trim()
+	const rawBlock = matches[matches.length - 1]?.[1]?.trim()
 	if (!rawBlock) return { markdown: value, insight: null }
 
 	const jsonText =

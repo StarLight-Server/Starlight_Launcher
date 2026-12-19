@@ -258,7 +258,7 @@ test('a temporary profile error is retryable without displaying a signed-in plac
 	respond = async (url) =>
 		url.endsWith('/refresh') ? ok({ jwt: 'renewed' }) : url.endsWith('/user') ? ok(user) : ok([])
 	await session.initSkinSiteSession()
-	assert.equal(session.skinSiteUser.value?.uuid, user.uuid)
+	assert.deepEqual(session.skinSiteUser.value, user)
 })
 
 test('registration verifies the returned token without submitting the captcha twice', async () => {

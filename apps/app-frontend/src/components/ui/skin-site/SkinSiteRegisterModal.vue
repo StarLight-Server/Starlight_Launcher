@@ -217,7 +217,7 @@ defineExpose({ show })
 			<label class="flex flex-col gap-1">
 				<span class="font-semibold text-contrast">{{ formatMessage(messages.code) }}</span>
 				<div class="flex gap-2">
-					<StyledInput v-model="code" type="text" class="flex-1" maxlength="6" />
+					<StyledInput v-model="code" type="text" class="flex-1" :maxlength="6" />
 					<button
 						type="button"
 						class="shrink-0 rounded-full bg-button-bg px-4 text-sm font-semibold text-contrast disabled:opacity-50"
