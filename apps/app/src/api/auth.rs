@@ -33,6 +33,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             get_users,
             get_instance_player,
             set_instance_player,
+            skin_site_player_for_relogin,
             login_skin_site_player,
         ])
         .build()
@@ -334,6 +335,12 @@ pub async fn set_instance_player(
     player: minecraft_auth::InstancePlayer,
 ) -> Result<()> {
     Ok(minecraft_auth::set_instance_player(&instance_id, player).await?)
+}
+
+#[tauri::command]
+pub async fn skin_site_player_for_relogin()
+-> Result<Option<minecraft_auth::InstancePlayer>> {
+    Ok(minecraft_auth::skin_site_player_for_relogin().await?)
 }
 
 #[tauri::command]

@@ -111,6 +111,7 @@ fn main() {
                         "poll_device_login",
                         "begin_yggdrasil_login",
                         "finish_yggdrasil_login",
+                        "skin_site_player_for_relogin",
                         "login_skin_site_player",
                         "get_instance_player",
                         "set_instance_player",

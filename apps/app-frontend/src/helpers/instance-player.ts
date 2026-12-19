@@ -7,7 +7,6 @@ import {
 	waitForSkinSiteSession,
 } from '../composables/skin-site-session.ts'
 import { isOfflineMode } from '../composables/useNetworkStatus.ts'
-import { users } from './auth.js'
 export { waitForSkinSiteSession } from '../composables/skin-site-session.ts'
 
 export type InstancePlayer = {
@@ -31,7 +30,7 @@ export class PlayerSelectionNavigatedAwayError extends Error {
 }
 type Picker = (instanceId: string, locked: InstancePlayer | null) => Promise<InstancePlayer>
 let picker: Picker | undefined
-const preparing = new Map<string, Promise<void>>()
+let preparing: Promise<void> | undefined
 const listeners = new Set<(instanceId: string, player: InstancePlayer) => void>()
 
 export function onInstancePlayerChanged(
@@ -83,6 +82,21 @@ export async function chooseInstancePlayer(
 }
 
 export function prepareInstancePlayer(_instanceId: string): Promise<void> {
-	// 已修改：按照侧边栏（全局）的账号选择为准，不再在实例启动前拦截校验实例特定的玩家。
-	return Promise.resolve()
+	if (isOfflineMode()) return Promise.resolve()
+	// All instances launch with the sidebar account. Concurrent launches must
+	// share its renewal so they don't issue competing game tokens.
+	preparing ??= renewSelectedPlayer().finally(() => {
+		preparing = undefined
+	})
+	return preparing
+}
+
+async function renewSelectedPlayer() {
+	const player = await invoke<InstancePlayer | null>('plugin:auth|skin_site_player_for_relogin')
+	if (!player?.skin_site_user) return
+	if (skinSiteStatus.value !== 'signed-in') await waitForSkinSiteSession()
+	// Without a matching site session, leave normal Yggdrasil refresh to the launcher.
+	if (skinSiteStatus.value === 'signed-in' && skinSiteUser.value?.uuid === player.skin_site_user) {
+		await authenticateInstancePlayer(player)
+	}
 }

@@ -18,6 +18,7 @@ use url::Url;
 use uuid::Uuid;
 
 const PENDING_LOGIN_LIFETIME: StdDuration = StdDuration::from_secs(600);
+const STARLIGHT_API_ROOT: &str = "https://skin.starlight.cool/yggdrasil";
 
 static PENDING_LOGINS: LazyLock<Mutex<HashMap<Uuid, PendingYggdrasilLogin>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -302,15 +303,48 @@ pub async fn finish_yggdrasil_login(
     Ok(credentials)
 }
 
-pub async fn refresh_yggdrasil_credentials(
+/// Only offer the selected StarLight profile for site login when the game
+/// service has explicitly rejected its token. Other providers use normal launch auth.
+pub(crate) async fn skin_site_player_for_relogin(
+    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+) -> crate::Result<Option<crate::state::InstancePlayer>> {
+    let Some(mut credentials) =
+        Credentials::get_active_without_refresh(exec).await?
+    else {
+        return Ok(None);
+    };
+    let Some(account) = credentials.yggdrasil.as_ref() else {
+        return Ok(None);
+    };
+    if account.api_root != STARLIGHT_API_ROOT || account.login.is_empty() {
+        return Ok(None);
+    }
+    match validate_yggdrasil_credentials(&mut credentials, exec).await {
+        Ok(None) => Ok(None),
+        Ok(Some(rejected)) => Ok(Some(crate::state::InstancePlayer {
+            id: credentials.offline_profile.id,
+            name: credentials.offline_profile.name,
+            account_type: credentials.account_type,
+            skin_site_user: Some(rejected.login),
+        })),
+        // Preserve the launcher's existing fallback when the network is down.
+        Err(err) if matches!(&*err.raw, ErrorKind::FetchError(e) if e.is_connect() || e.is_timeout()) => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Return the provider only when the cached credential needs replacing.
+async fn validate_yggdrasil_credentials(
     credentials: &mut Credentials,
     exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
-) -> crate::Result<()> {
+) -> crate::Result<Option<YggdrasilAccount>> {
     if credentials.expires > Utc::now() {
-        return Ok(());
+        return Ok(None);
     }
 
-    let account = credentials.yggdrasil.clone().ok_or_else(|| {
+    let account = credentials.yggdrasil.as_ref().ok_or_else(|| {
         ErrorKind::OtherError(
             "Yggdrasil credentials are missing provider information"
                 .to_string(),
@@ -327,24 +361,48 @@ pub async fn refresh_yggdrasil_credentials(
         .send()
         .await?;
 
-    if response.status().is_success() {
-        credentials.expires = Utc::now() + Duration::minutes(5);
-        credentials.upsert(exec).await?;
-        return Ok(());
-    }
-    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        tracing::warn!(
-            "Yggdrasil token validation for {} was rate limited",
-            account.server_name
-        );
-        credentials.expires = Utc::now() + Duration::minutes(1);
-        credentials.upsert(exec).await?;
-        return Ok(());
-    }
-    if response.status().as_u16() != 403 && response.status().as_u16() != 401 {
-        return Err(response_error(response).await);
-    }
+    let Some(lifetime) = validation_lifetime(response).await? else {
+        return Ok(Some(account.clone()));
+    };
+    // A sidebar refresh may finish after a new login. Never write back
+    // its old token or selection when extending the validation cache.
+    credentials.expires = Utc::now() + lifetime;
+    sqlx::query(
+        "UPDATE minecraft_users SET expires = $1 WHERE uuid = $2 AND access_token = $3",
+    )
+    .bind(credentials.expires.timestamp())
+    .bind(credentials.offline_profile.id.to_string())
+    .bind(&credentials.access_token)
+    .execute(exec)
+    .await?;
+    Ok(None)
+}
 
+async fn validation_lifetime(
+    response: reqwest::Response,
+) -> crate::Result<Option<Duration>> {
+    match response.status() {
+        status if status.is_success() => Ok(Some(Duration::minutes(5))),
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            tracing::warn!("Yggdrasil token validation was rate limited");
+            Ok(Some(Duration::minutes(1)))
+        }
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => {
+            Ok(None)
+        }
+        _ => Err(response_error(response).await),
+    }
+}
+
+pub async fn refresh_yggdrasil_credentials(
+    credentials: &mut Credentials,
+    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+) -> crate::Result<()> {
+    let Some(account) =
+        validate_yggdrasil_credentials(credentials, exec).await?
+    else {
+        return Ok(());
+    };
     let refreshed = refresh_selected_profile(
         &account.api_root,
         &credentials.access_token,
@@ -369,7 +427,7 @@ pub async fn refresh_yggdrasil_credentials(
         account.client_token = refreshed.client_token;
     }
     credentials.expires = Utc::now() + Duration::minutes(5);
-    credentials.upsert(exec).await?;
+    credentials.upsert_preserving_selection(exec).await?;
     Ok(())
 }
 
@@ -688,7 +746,7 @@ fn skin_site_credentials(
         login.access_token,
         login.client_token,
         YggdrasilMetadata {
-            api_root: "https://skin.starlight.cool/yggdrasil".into(),
+            api_root: STARLIGHT_API_ROOT.into(),
             server_name: "StarLight".into(),
             raw: String::new(),
         },
@@ -701,6 +759,67 @@ fn skin_site_credentials(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_rejected_game_tokens_require_relogin() {
+        let response = |status: u16| {
+            reqwest::Response::from(
+                http::Response::builder()
+                    .status(status)
+                    .body(r#"{"errorMessage":"Invalid token."}"#)
+                    .unwrap(),
+            )
+        };
+        for status in [401, 403] {
+            assert_eq!(
+                validation_lifetime(response(status)).await.unwrap(),
+                None
+            );
+        }
+        for (status, minutes) in [(204, 5), (429, 1)] {
+            assert_eq!(
+                validation_lifetime(response(status)).await.unwrap(),
+                Some(Duration::minutes(minutes))
+            );
+        }
+        assert!(validation_lifetime(response(503)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn relogin_skips_inactive_foreign_and_fresh_accounts() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        for (active, root, expires) in [
+            (false, STARLIGHT_API_ROOT, 0),
+            (true, "https://example.org/yggdrasil", 0),
+            (true, STARLIGHT_API_ROOT, Utc::now().timestamp() + 300),
+        ] {
+            sqlx::query(
+                "INSERT INTO minecraft_users
+                 (uuid, active, username, account_type, access_token, refresh_token,
+                  expires, yggdrasil_api_root, yggdrasil_login)
+                 VALUES ($1, $2, 'Player', 'yggdrasil', 'game', '', $3, $4, 'owner')",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(active)
+            .bind(expires)
+            .bind(root)
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(
+                skin_site_player_for_relogin(&pool).await.unwrap().is_none()
+            );
+            sqlx::query("UPDATE minecraft_users SET active = FALSE")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
 
     #[test]
     fn skin_site_login_validates_identity_and_keeps_global_selection() {

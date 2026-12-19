@@ -229,6 +229,12 @@ pub async fn set_instance_player(
     Ok(())
 }
 
+pub async fn skin_site_player_for_relogin()
+-> crate::Result<Option<InstancePlayer>> {
+    let state = State::get().await?;
+    crate::state::skin_site_player_for_relogin(&state.pool).await
+}
+
 pub async fn login_skin_site_player(
     token: &str,
     player_id: uuid::Uuid,

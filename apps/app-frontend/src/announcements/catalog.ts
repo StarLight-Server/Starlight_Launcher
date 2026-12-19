@@ -33,6 +33,25 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.5-beta5',
+		version: '1.0.5-beta5',
+		publishedAt: '2026-12-20',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.5-beta5',
+			'zh-CN': 'Starlight Launcher 1.0.5-beta5',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'Fixed an intermittent “Invalid token” error when launching Minecraft. If you are signed in to the StarLight account that owns the selected character, the launcher now renews the game token automatically.',
+					'zh-CN':
+						'修复已登录皮肤站但启动游戏时偶尔提示“Invalid token”的问题。只要当前登录的是所选角色所属的皮肤站账号，启动器就会自动更新游戏令牌，无需重新点击角色。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.5-beta4',
 		version: '1.0.5-beta4',
 		publishedAt: '2026-12-05',
