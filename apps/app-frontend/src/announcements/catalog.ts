@@ -33,6 +33,69 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.5-beta6',
+		version: '1.0.5-beta6',
+		publishedAt: '2026-12-20',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.5-beta6',
+			'zh-CN': 'Starlight Launcher 1.0.5-beta6',
+		},
+		changes: {
+			changed: [
+				{
+					'en-US':
+						'The launcher now loads additional languages on demand, reducing the amount of code it reads at startup.',
+					'zh-CN': '按需加载其他语言包，减少启动时需要读取的脚本。',
+				},
+				{
+					'en-US':
+						'Improved processing times for large dependency graphs, bursts of console output, log redaction, modpack download progress and restore plans with many changes.',
+					'zh-CN':
+						'加快大型依赖图布局、批量日志显示和脱敏、整合包下载进度统计，以及大量文件变更时的恢复计划计算。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Restoring a backup now preserves excluded files and shared game folders, even after a change in filename capitalization on Windows. Interrupted restores also protect new local files when retried.',
+					'zh-CN':
+						'修复恢复备份时可能误删排除文件或覆盖共享游戏目录的问题，包括 Windows 下只改动文件名大小写的情况。恢复中断后重试也会保护新建的本地文件。',
+				},
+				{
+					'en-US':
+						'Fixed stale backup confirmations after switching instances and incorrect success messages after cancelling a backup or restore.',
+					'zh-CN': '修复切换实例后仍可确认旧备份操作，以及取消备份或恢复后仍提示成功的问题。',
+				},
+				{
+					'en-US':
+						'Fixed downloads that could get stuck, modpack imports that could fail and CurseForge updates that could select the wrong loader version. Recovery now preserves local edits.',
+					'zh-CN':
+						'修复下载卡住、部分整合包导入失败和 CurseForge 更新后加载器版本不符的问题。中断恢复时会保留本地修改。',
+				},
+				{
+					'en-US':
+						'Fixed missing or out-of-order log lines, unrelated files being removed during log cleanup and crash reports from a previous game session appearing after a restart.',
+					'zh-CN':
+						'修复日志丢行、乱序、清理时误删无关文件，以及重启游戏后仍显示上次崩溃分析的问题。',
+				},
+				{
+					'en-US':
+						'Fixed repeated verification code submissions during registration and stale character or skin data after switching accounts.',
+					'zh-CN': '修复皮肤站注册时重复提交验证码，以及切换账号后仍显示旧角色或皮肤的问题。',
+				},
+				{
+					'en-US': 'Fixed missing circular dependencies in the dependency tree.',
+					'zh-CN': '修复依赖树未显示循环依赖的问题。',
+				},
+				{
+					'en-US':
+						'Automatic update checks now recover from temporary errors and release unused resources.',
+					'zh-CN': '自动更新检查遇到临时错误后会重试，并及时释放闲置资源。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.5-beta5',
 		version: '1.0.5-beta5',
 		publishedAt: '2026-12-20',
