@@ -14,9 +14,10 @@ pub use self::commands::{
     InstanceLaunchOverridesPatch, InstanceMetadata,
 };
 pub(crate) use self::commands::{
-    create_direct_link_instance, create_instance, edit_instance, get_instance,
-    get_instances_metadata, list_instances, refresh_all_instances,
-    remove_instance, restore_instance_metadata, sync_direct_link_instances,
+    create_direct_link_instance, create_instance, create_instance_with_mode,
+    edit_instance, get_instance, get_instances_metadata, list_instances,
+    refresh_all_instances, remove_instance, restore_instance_metadata,
+    sync_direct_link_instances,
 };
 pub(crate) use self::commands::{
     dependencies_to_content_items, finalize_project_materialization,

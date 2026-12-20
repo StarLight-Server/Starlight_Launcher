@@ -501,6 +501,21 @@ pub async fn create(game_dir_root: Option<String>) -> crate::Result<String> {
     let state = State::get().await?;
     require_game_account(&state).await?;
     let publication = default_publication().await?;
+    let instance_id =
+        create_from_publication(&state, &publication, game_dir_root).await?;
+    crate::event::emit::emit_instance(
+        &instance_id,
+        crate::event::InstancePayloadType::Created,
+    )
+    .await?;
+    Ok(instance_id)
+}
+
+async fn create_from_publication(
+    state: &State,
+    publication: &Publication,
+    game_dir_root: Option<String>,
+) -> crate::Result<String> {
     let runtime = &publication.manifest.runtime;
     // The pack's game files live in their own folder under the chosen root,
     // e.g. `<root>/<pack name>`. Avoid a `versions/<name>` layout: that shape
@@ -523,7 +538,7 @@ pub async fn create(game_dir_root: Option<String>) -> crate::Result<String> {
         }
         None => None,
     };
-    let instance = crate::state::create_instance(
+    let instance = crate::state::create_instance_with_mode(
         crate::state::CreateInstance {
             name: publication.manifest.name.clone(),
             path: None,
@@ -535,23 +550,8 @@ pub async fn create(game_dir_root: Option<String>) -> crate::Result<String> {
             symlink_target: None,
             game_dir_override,
         },
-        &state,
-    )
-    .await?;
-    crate::instance::edit(
-        &instance.id,
-        EditInstance {
-            launch_overrides: Some(InstanceLaunchOverridesPatch {
-                instance_mode: Some(InstanceMode::StarLight),
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
-    )
-    .await?;
-    crate::event::emit::emit_instance(
-        &instance.id,
-        crate::event::InstancePayloadType::Created,
+        state,
+        InstanceMode::StarLight,
     )
     .await?;
     Ok(instance.id)
@@ -1609,6 +1609,30 @@ async fn synchronize_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn hosted_creation_is_recognizable_before_the_first_sync() {
+        let state = crate::state::test_fixtures::global_state().await;
+        let publication = serde_json::from_value(serde_json::json!({
+            "packId":"pack", "releaseId":1, "manifest":{
+                "schemaVersion":1, "name":format!("StarLight {}", uuid::Uuid::new_v4()),
+                "version":"1", "format":"multimc",
+                "runtime":{"gameVersion":"1.21.1", "loader":"vanilla"}, "files":[]
+            }
+        })).unwrap();
+        let id = create_from_publication(&state, &publication, None)
+            .await
+            .unwrap();
+        assert!(binding(&id).await.unwrap().is_none());
+        assert_eq!(instance_mode(&id).await.unwrap(), InstanceMode::StarLight);
+        let local =
+            crate::state::test_fixtures::unmanaged_instance(&state, "Local")
+                .await;
+        assert_eq!(
+            local.launch_overrides.instance_mode,
+            Some(InstanceMode::Local)
+        );
+    }
 
     #[test]
     fn hosted_operations_accept_only_microsoft_or_starlight_accounts() {

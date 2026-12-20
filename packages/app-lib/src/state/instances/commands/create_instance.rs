@@ -8,8 +8,8 @@ use crate::state::instances::{
     config_sync,
 };
 use crate::state::{
-    InstanceInstallStage, LauncherFeatureVersion, ModLoader, ReleaseChannel,
-    State,
+    InstanceInstallStage, InstanceMode, LauncherFeatureVersion, ModLoader,
+    ReleaseChannel, State,
 };
 use crate::util::fetch::{self, write_cached_icon};
 use crate::util::io;
@@ -37,6 +37,16 @@ pub struct CreateInstance {
 pub(crate) async fn create_instance(
     input: CreateInstance,
     state: &State,
+) -> crate::Result<Instance> {
+    create_instance_with_mode(input, state, InstanceMode::Local).await
+}
+
+/// Commit the initial mode together with the instance so readers never
+/// observe a newly created StarLight instance as a local one.
+pub(crate) async fn create_instance_with_mode(
+    input: CreateInstance,
+    state: &State,
+    mode: InstanceMode,
 ) -> crate::Result<Instance> {
     trace!("Creating new instance. {}", input.name);
 
@@ -127,8 +137,7 @@ pub(crate) async fn create_instance(
         };
         let mut launch_overrides =
             InstanceLaunchOverrides::empty(instance_id.clone());
-        launch_overrides.instance_mode =
-            Some(crate::state::InstanceMode::Local);
+        launch_overrides.instance_mode = Some(mode);
         let loader_components = LoaderComponent::from_legacy_projection(
             instance_id.clone(),
             input.loader,

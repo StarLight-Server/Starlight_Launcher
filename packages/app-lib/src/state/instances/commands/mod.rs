@@ -1,6 +1,8 @@
 mod create_instance;
 pub use self::create_instance::CreateInstance;
-pub(crate) use self::create_instance::create_instance;
+pub(crate) use self::create_instance::{
+    create_instance, create_instance_with_mode,
+};
 
 mod create_direct_link_instance;
 pub use self::create_direct_link_instance::CreateDirectLinkInstance;
