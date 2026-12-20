@@ -1,6 +1,224 @@
 {
-  "updated_at": "2026-11-16T12:54:21.578Z",
+  "updated_at": "2026-12-20T09:11:18.801Z",
   "announcements": [
+    {
+      "id": "launcher-1.0.5",
+      "version": "1.0.5",
+      "publishedAt": "2026-12-20",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5",
+        "zh-CN": "Starlight Launcher 1.0.5"
+      },
+      "changes": {
+        "fixed": [
+          {
+            "en-US": "Fixed an issue where joining the StarLight server from the home page could download a second copy of the modpack. The launcher now checks for an existing instance again before downloading, even after repeated clicks.",
+            "zh-CN": "修复点击「一键加入 StarLight 服务器」时偶尔重复下载整合包的问题。下载前会再次检查已有实例，连续点击也不会重复创建。"
+          },
+          {
+            "en-US": "When several StarLight instances exist, quick join now prefers a working installation you played recently and skips missing folders when another copy is available.",
+            "zh-CN": "有多个 StarLight 实例时，一键加入会优先打开最近玩过且安装完整的实例，避免误选游戏目录已失效的记录。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta7",
+      "version": "1.0.5-beta7",
+      "publishedAt": "2026-12-20",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta7",
+        "zh-CN": "Starlight Launcher 1.0.5-beta7"
+      },
+      "changes": {
+        "fixed": [
+          {
+            "en-US": "Fixed an issue where joining the StarLight server from the home page could download a second copy of the modpack. The launcher now checks for an existing instance again before downloading, even after repeated clicks.",
+            "zh-CN": "修复点击「一键加入 StarLight 服务器」时偶尔重复下载整合包的问题。下载前会再次检查已有实例，连续点击也不会重复创建。"
+          },
+          {
+            "en-US": "When several StarLight instances exist, quick join now prefers a working installation you played recently and skips missing folders when another copy is available.",
+            "zh-CN": "有多个 StarLight 实例时，一键加入会优先打开最近玩过且安装完整的实例，避免误选游戏目录已失效的记录。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta6",
+      "version": "1.0.5-beta6",
+      "publishedAt": "2026-12-20",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta6",
+        "zh-CN": "Starlight Launcher 1.0.5-beta6"
+      },
+      "changes": {
+        "changed": [
+          {
+            "en-US": "The launcher now loads additional languages on demand, reducing the amount of code it reads at startup.",
+            "zh-CN": "按需加载其他语言包，减少启动时需要读取的脚本。"
+          },
+          {
+            "en-US": "Improved processing times for large dependency graphs, bursts of console output, log redaction, modpack download progress and restore plans with many changes.",
+            "zh-CN": "加快大型依赖图布局、批量日志显示和脱敏、整合包下载进度统计，以及大量文件变更时的恢复计划计算。"
+          }
+        ],
+        "fixed": [
+          {
+            "en-US": "Restoring a backup now preserves excluded files and shared game folders, even after a change in filename capitalization on Windows. Interrupted restores also protect new local files when retried.",
+            "zh-CN": "修复恢复备份时可能误删排除文件或覆盖共享游戏目录的问题，包括 Windows 下只改动文件名大小写的情况。恢复中断后重试也会保护新建的本地文件。"
+          },
+          {
+            "en-US": "Fixed stale backup confirmations after switching instances and incorrect success messages after cancelling a backup or restore.",
+            "zh-CN": "修复切换实例后仍可确认旧备份操作，以及取消备份或恢复后仍提示成功的问题。"
+          },
+          {
+            "en-US": "Fixed downloads that could get stuck, modpack imports that could fail and CurseForge updates that could select the wrong loader version. Recovery now preserves local edits.",
+            "zh-CN": "修复下载卡住、部分整合包导入失败和 CurseForge 更新后加载器版本不符的问题。中断恢复时会保留本地修改。"
+          },
+          {
+            "en-US": "Fixed missing or out-of-order log lines, unrelated files being removed during log cleanup and crash reports from a previous game session appearing after a restart.",
+            "zh-CN": "修复日志丢行、乱序、清理时误删无关文件，以及重启游戏后仍显示上次崩溃分析的问题。"
+          },
+          {
+            "en-US": "Fixed repeated verification code submissions during registration and stale character or skin data after switching accounts.",
+            "zh-CN": "修复皮肤站注册时重复提交验证码，以及切换账号后仍显示旧角色或皮肤的问题。"
+          },
+          {
+            "en-US": "Fixed missing circular dependencies in the dependency tree.",
+            "zh-CN": "修复依赖树未显示循环依赖的问题。"
+          },
+          {
+            "en-US": "Automatic update checks now recover from temporary errors and release unused resources.",
+            "zh-CN": "自动更新检查遇到临时错误后会重试，并及时释放闲置资源。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta5",
+      "version": "1.0.5-beta5",
+      "publishedAt": "2026-12-20",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta5",
+        "zh-CN": "Starlight Launcher 1.0.5-beta5"
+      },
+      "changes": {
+        "fixed": [
+          {
+            "en-US": "Fixed an intermittent “Invalid token” error when launching Minecraft. If you are signed in to the StarLight account that owns the selected character, the launcher now renews the game token automatically.",
+            "zh-CN": "修复已登录皮肤站但启动游戏时偶尔提示“Invalid token”的问题。只要当前登录的是所选角色所属的皮肤站账号，启动器就会自动更新游戏令牌，无需重新点击角色。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta4",
+      "version": "1.0.5-beta4",
+      "publishedAt": "2026-12-05",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta4",
+        "zh-CN": "Starlight Launcher 1.0.5-beta4"
+      },
+      "changes": {
+        "fixed": [
+          {
+            "en-US": "Fixed missing SHA-512 hashes for CurseForge files in exported modpacks.",
+            "zh-CN": "修复导出整合包时 CurseForge 文件缺少 SHA-512 校验值的问题。"
+          },
+          {
+            "en-US": "Fixed hosted modpack synchronization errors not appearing in a dialog.",
+            "zh-CN": "修复托管整合包同步失败时未显示错误弹窗的问题。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta3",
+      "version": "1.0.5-beta3",
+      "publishedAt": "2026-11-27",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta3",
+        "zh-CN": "Starlight Launcher 1.0.5-beta3"
+      },
+      "changes": {
+        "fixed": [
+          {
+            "en-US": "Fixed an error when signing in again from Minecraft authentication error dialogs.",
+            "zh-CN": "修复从 Minecraft 登录错误弹窗重新登录时出现的参数错误。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta2",
+      "version": "1.0.5-beta2",
+      "publishedAt": "2026-11-22",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta2",
+        "zh-CN": "Starlight Launcher 1.0.5-beta2"
+      },
+      "changes": {
+        "added": [
+          {
+            "en-US": "StarLight download and installation failures now open a dialog with recovery advice, error details, copy, sign-in and retry actions, even after navigating to another page.",
+            "zh-CN": "StarLight 下载或安装失败时显示错误弹窗，提供处理建议、错误详情、复制、登录及重试入口，切换页面后也能收到提醒。"
+          }
+        ],
+        "changed": [
+          {
+            "en-US": "Replaced the one-click StarLight server button icon with a four-point star.",
+            "zh-CN": "将一键加入 StarLight 服务器按钮的图标改为四芒星。"
+          },
+          {
+            "en-US": "Retrying from an error dialog opens Downloads and reuses the original instance or installation folder. Completing a retry does not automatically launch the game.",
+            "zh-CN": "在错误弹窗中重试会打开下载页，并复用原实例或安装目录；重试完成后不会自动启动游戏。"
+          }
+        ],
+        "fixed": [
+          {
+            "en-US": "Avoid duplicate dialogs for the same failure and suppress error dialogs for user cancellation and ongoing automatic retries.",
+            "zh-CN": "避免同一次失败重复弹窗，主动取消和自动重试过程中不弹出错误窗口。"
+          },
+          {
+            "en-US": "Distinguish expired sign-ins, access denial, storage failures and incomplete recovery, with retry support for failures before an instance has been created.",
+            "zh-CN": "区分登录失效、访问被拒绝、文件存储错误及恢复未完成等原因，实例尚未创建时出错也可重试。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "launcher-1.0.5-beta1",
+      "version": "1.0.5-beta1",
+      "publishedAt": "2026-11-18",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.5-beta1",
+        "zh-CN": "Starlight Launcher 1.0.5-beta1"
+      },
+      "changes": {
+        "added": [
+          {
+            "en-US": "Added a one-click option to install or launch the StarLight client from the home page.",
+            "zh-CN": "在主页新增一键加入 StarLight 服务器，可下载安装或启动 StarLight 客户端。"
+          }
+        ],
+        "changed": [
+          {
+            "en-US": "Moved the home layout switch to the top bar.",
+            "zh-CN": "将主页布局切换按钮移至顶部栏。"
+          }
+        ],
+        "fixed": [
+          {
+            "en-US": "Restored the circular captcha image and improved the rotation slider.",
+            "zh-CN": "恢复验证码图片的圆形遮罩，并改进旋转滑块。"
+          },
+          {
+            "en-US": "Fixed NeoForge installation failing when older metadata references unavailable installer patches.",
+            "zh-CN": "修复旧版元数据引用失效补丁时 NeoForge 安装失败的问题。"
+          }
+        ]
+      }
+    },
     {
       "id": "launcher-1.0.4",
       "version": "1.0.4",
