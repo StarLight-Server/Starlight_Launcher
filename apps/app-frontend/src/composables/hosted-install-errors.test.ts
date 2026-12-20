@@ -9,8 +9,13 @@ const platform = globalThis as unknown as {
 const hooks = registerHooks({
 	resolve(specifier, context, nextResolve) {
 		if (specifier.endsWith('/helpers/hosted-packs.ts')) {
+			const source = `
+				export const hostedCreate = (root) => globalThis.hostedTestCreate(root)
+				export const hostedCreateForQuickJoin = () => { throw new Error('unexpected quick join') }
+				export const hostedSync = (id) => globalThis.hostedTestSync(id)
+			`
 			return {
-				url: 'data:text/javascript,export const hostedCreate=(root)=>globalThis.hostedTestCreate(root);export const hostedSync=(id)=>globalThis.hostedTestSync(id)',
+				url: 'data:text/javascript,' + encodeURIComponent(source),
 				shortCircuit: true,
 			}
 		}

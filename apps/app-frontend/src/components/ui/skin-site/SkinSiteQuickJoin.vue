@@ -7,22 +7,15 @@ import {
 	NewModal,
 	useVIntl,
 } from '@modrinth/ui'
-import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 
-import { reportHostedInstallFailure } from '@/composables/hosted-install-errors'
-import { useHostedCreation } from '@/composables/useHostedCreation'
-import { getInstanceMode } from '@/helpers/hosted-packs'
-import { list } from '@/helpers/instance'
+import { useStarLightQuickJoin } from '@/composables/useStarLightQuickJoin'
 
 const { formatMessage } = useVIntl()
 const { handleError } = injectNotificationManager()
-const router = useRouter()
-const { install, installing, acknowledge } = useHostedCreation()
+const { checking, join } = useStarLightQuickJoin(useRouter())
 const modal = ref<InstanceType<typeof NewModal>>()
-const instanceId = ref<string>()
-const checking = ref(false)
 const messages = defineMessages({
 	join: { id: 'app.skin-site.quick-join.button', defaultMessage: 'Join the StarLight server' },
 	install: {
@@ -37,51 +30,16 @@ const messages = defineMessages({
 })
 
 async function openJoin() {
-	if (checking.value) return
-	if (installing.value) {
-		await router.push('/downloads')
-		return
-	}
-	checking.value = true
 	try {
-		const instances = await list()
-		const modes = await Promise.all(instances.map((instance) => getInstanceMode(instance.id)))
-		instanceId.value = instances.find((_, index) => modes[index] === 'starlight')?.id
-		if (instanceId.value) {
-			await router.push({
-				path: `/instance/${encodeURIComponent(instanceId.value)}/`,
-				query: { quickConfirm: '1' },
-			})
-		} else {
-			modal.value?.show()
-		}
+		if ((await join('check')) === 'confirm-install') modal.value?.show()
 	} catch (error) {
 		handleError(error)
-	} finally {
-		checking.value = false
 	}
-}
-
-async function openInstance(id: string, launch: boolean) {
-	return router.push({
-		path: `/instance/${encodeURIComponent(id)}/`,
-		query: launch ? { quickLaunch: '1' } : {},
-	})
 }
 
 async function proceed(launch: boolean) {
 	modal.value?.hide()
-	try {
-		const root = await invoke<string>('get_launcher_root_dir')
-		const pending = install(root || undefined)
-		await router.push('/downloads')
-		const id = await pending
-		if (!id) return
-		const failure = await openInstance(id, launch)
-		if (!failure) acknowledge(id)
-	} catch (error) {
-		reportHostedInstallFailure(error, { retry: () => proceed(false) })
-	}
+	await join(launch ? 'launch' : 'download')
 }
 </script>
 

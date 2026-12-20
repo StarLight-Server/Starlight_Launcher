@@ -146,6 +146,14 @@ export const hostedCreate = async (gameDirRoot?: string | null) => {
 		gameDirRoot: gameDirRoot ?? null,
 	})
 }
+export const findQuickJoinInstance = () =>
+	invokeHosted<string | null>('plugin:install|hosted_quick_join_instance')
+export async function hostedCreateForQuickJoin() {
+	await requireHostedGameAccount()
+	return invokeWithSession<{ instanceId: string; created: boolean }>(
+		'plugin:install|hosted_create_for_quick_join',
+	)
+}
 export const hostedBinding = (instanceId: string) =>
 	invokeHosted<HostedBinding | null>('plugin:install|hosted_binding', { instanceId })
 export async function controlHostedDownload(action: HostedDownloadControl, instanceId: string) {

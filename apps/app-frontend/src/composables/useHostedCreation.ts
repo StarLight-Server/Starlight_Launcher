@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { ref } from 'vue'
 
-import { hostedCreate } from '../helpers/hosted-packs.ts'
+import { hostedCreate, hostedCreateForQuickJoin } from '../helpers/hosted-packs.ts'
 import { reportHostedInstallFailure } from './hosted-install-errors.ts'
 import { forgetHostedSync, runHostedSync } from './useHostedSync.ts'
 
@@ -43,13 +43,32 @@ export function useHostedCreation() {
 			completed.value = false
 		}
 	}
-	async function install(gameDirRoot?: string | null) {
+	async function beginQuickJoin() {
 		if (installing.value) return
 		installing.value = true
+		let download: Promise<string | undefined> | undefined
+		try {
+			const { instanceId, created } = await hostedCreateForQuickJoin()
+			if (created) download = runInstall(undefined, instanceId)
+			return { instanceId, download }
+		} finally {
+			if (!download) installing.value = false
+		}
+	}
+	async function install(gameDirRoot?: string | null, newInstanceId?: string) {
+		if (installing.value) return
+		installing.value = true
+		return runInstall(gameDirRoot, newInstanceId)
+	}
+	async function runInstall(gameDirRoot?: string | null, newInstanceId?: string) {
 		installError.value = ''
 		const attempt = generation
+		const retry = () => install(gameDirRoot, newInstanceId)
 		try {
-			if (createdInstance.value) {
+			if (newInstanceId) {
+				createdInstance.value = newInstanceId
+				completed.value = false
+			} else if (createdInstance.value) {
 				const instance = await invoke<unknown | null>('plugin:instance|instance_get', {
 					instanceId: createdInstance.value,
 				})
@@ -62,7 +81,7 @@ export function useHostedCreation() {
 			if (completed.value) return createdInstance.value
 			createdInstance.value ??= await hostedCreate(gameDirRoot)
 			const instanceId = createdInstance.value
-			await runHostedSync(instanceId, () => install(gameDirRoot))
+			await runHostedSync(instanceId, retry)
 			if (attempt !== generation) return
 			markHostedCreationCompleted(instanceId)
 			return instanceId
@@ -70,7 +89,7 @@ export function useHostedCreation() {
 			if (attempt === generation) {
 				const error = reportHostedInstallFailure(cause, {
 					instanceId: createdInstance.value,
-					retry: () => install(gameDirRoot),
+					retry,
 				})
 				if (createdInstance.value) markHostedCreationFailed(createdInstance.value, error)
 				else installError.value = error.message
@@ -79,5 +98,13 @@ export function useHostedCreation() {
 			installing.value = false
 		}
 	}
-	return { installing, installError, createdInstance, completed, acknowledge, install }
+	return {
+		installing,
+		installError,
+		createdInstance,
+		completed,
+		acknowledge,
+		install,
+		beginQuickJoin,
+	}
 }
