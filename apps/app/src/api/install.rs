@@ -18,6 +18,8 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             hosted_set_session,
             hosted_has_game_account,
             hosted_create,
+            hosted_quick_join_instance,
+            hosted_create_for_quick_join,
             hosted_binding,
             hosted_sync,
             hosted_pause,
@@ -77,6 +79,18 @@ pub async fn hosted_has_game_account() -> Result<bool> {
 #[tauri::command]
 pub async fn hosted_create(game_dir_root: Option<String>) -> Result<String> {
     Ok(theseus::pack::hosted::create(game_dir_root).await?)
+}
+
+#[tauri::command]
+pub async fn hosted_quick_join_instance() -> Result<Option<String>> {
+    Ok(theseus::pack::hosted::quick_join_instance().await?)
+}
+
+#[tauri::command]
+pub async fn hosted_create_for_quick_join()
+-> Result<theseus::pack::hosted::QuickJoinTarget> {
+    let root = crate::get_launcher_root_dir()?;
+    Ok(theseus::pack::hosted::create_for_quick_join(root).await?)
 }
 
 #[tauri::command]

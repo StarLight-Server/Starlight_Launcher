@@ -379,6 +379,8 @@ fn main() {
                         "hosted_set_session",
                         "hosted_has_game_account",
                         "hosted_create",
+                        "hosted_quick_join_instance",
+                        "hosted_create_for_quick_join",
                         "hosted_binding",
                         "hosted_sync",
                         "hosted_pause",

@@ -2,7 +2,9 @@
 mod control;
 mod local_mods;
 mod progress;
+mod quick_join;
 pub use control::{HostedTaskState, cancel, pause, resume};
+pub use quick_join::{QuickJoinTarget, quick_join_instance};
 mod tagged;
 mod transport;
 use crate::{
@@ -501,8 +503,30 @@ pub async fn create(game_dir_root: Option<String>) -> crate::Result<String> {
     let state = State::get().await?;
     require_game_account(&state).await?;
     let publication = default_publication().await?;
+    let _guard = quick_join::CREATION.lock().await;
+    create_and_notify(&state, &publication, game_dir_root).await
+}
+
+pub async fn create_for_quick_join(
+    game_dir_root: String,
+) -> crate::Result<QuickJoinTarget> {
+    let state = State::get().await?;
+    require_game_account(&state).await?;
+    let publication = default_publication().await?;
+    quick_join::get_or_create(
+        quick_join_instance(),
+        create_and_notify(&state, &publication, Some(game_dir_root)),
+    )
+    .await
+}
+
+async fn create_and_notify(
+    state: &State,
+    publication: &Publication,
+    game_dir_root: Option<String>,
+) -> crate::Result<String> {
     let instance_id =
-        create_from_publication(&state, &publication, game_dir_root).await?;
+        create_from_publication(state, publication, game_dir_root).await?;
     crate::event::emit::emit_instance(
         &instance_id,
         crate::event::InstancePayloadType::Created,
@@ -1610,17 +1634,20 @@ async fn synchronize_with_progress(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn hosted_creation_is_recognizable_before_the_first_sync() {
-        let state = crate::state::test_fixtures::global_state().await;
-        let publication = serde_json::from_value(serde_json::json!({
+    pub(super) fn test_publication() -> Publication {
+        serde_json::from_value(serde_json::json!({
             "packId":"pack", "releaseId":1, "manifest":{
                 "schemaVersion":1, "name":format!("StarLight {}", uuid::Uuid::new_v4()),
                 "version":"1", "format":"multimc",
                 "runtime":{"gameVersion":"1.21.1", "loader":"vanilla"}, "files":[]
             }
-        })).unwrap();
-        let id = create_from_publication(&state, &publication, None)
+        })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn hosted_creation_is_recognizable_before_the_first_sync() {
+        let state = crate::state::test_fixtures::global_state().await;
+        let id = create_from_publication(&state, &test_publication(), None)
             .await
             .unwrap();
         assert!(binding(&id).await.unwrap().is_none());
