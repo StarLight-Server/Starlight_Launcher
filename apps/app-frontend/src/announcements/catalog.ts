@@ -33,6 +33,31 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.5',
+		version: '1.0.5',
+		publishedAt: '2026-12-20',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.5',
+			'zh-CN': 'Starlight Launcher 1.0.5',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'Fixed an issue where joining the StarLight server from the home page could download a second copy of the modpack. The launcher now checks for an existing instance again before downloading, even after repeated clicks.',
+					'zh-CN':
+						'修复点击「一键加入 StarLight 服务器」时偶尔重复下载整合包的问题。下载前会再次检查已有实例，连续点击也不会重复创建。',
+				},
+				{
+					'en-US':
+						'When several StarLight instances exist, quick join now prefers a working installation you played recently and skips missing folders when another copy is available.',
+					'zh-CN':
+						'有多个 StarLight 实例时，一键加入会优先打开最近玩过且安装完整的实例，避免误选游戏目录已失效的记录。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.5-beta7',
 		version: '1.0.5-beta7',
 		publishedAt: '2026-12-20',
