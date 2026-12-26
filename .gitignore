@@ -78,6 +78,7 @@ access-jwt*.txt
 
 # Codex local verification artifacts
 /.codex-*
+/.tmp/
 
 # Local agent artifacts and caches; keep maintained instructions and Skills tracked.
 # `.agents/plans/` is the single home for agent intermediate and archived

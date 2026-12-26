@@ -33,6 +33,56 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta1',
+		version: '1.1.0-beta1',
+		publishedAt: '2026-12-27',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta1',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta1',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'Design banners, generate commands and locate strongholds with the new Lab tools.',
+					'zh-CN': '实验室新增旗帜设计师、命令生成器和要塞定位器。',
+				},
+			],
+			changed: [
+				{
+					'en-US':
+						'This beta brings in Axolotl Launcher 1.11.6 improvements to the seed map and download manager while keeping StarLight sign-in, skins and hosted modpack updates.',
+					'zh-CN':
+						'同步美西螈启动器 1.11.6 对种子地图和下载管理的改进，保留星光账号登录、皮肤站和托管整合包更新。',
+				},
+				{
+					'en-US':
+						'After migration, Beta and Release share one instance library. Switching update channels no longer copies one database over the other.',
+					'zh-CN': '迁移完成后，测试版和正式版共用实例库。切换更新通道时不再复制或覆盖另一份数据库。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'If the selected library is empty during the first import, the launcher shows the instance count in any other populated library. You can import its instances, accounts and settings, skip it or cancel and choose later.',
+					'zh-CN':
+						'修复更新后误选空库导致实例列表变空的问题。首次导入遇到空库时，会显示其他旧库的实例数量。可选择一并导入实例、账号和设置，也可跳过或取消后再选。',
+				},
+				{
+					'en-US':
+						'You can retry a failed library query. Reinstalling on Windows also detects existing Beta and Release data.',
+					'zh-CN': '实例列表读取失败时可直接重试。Windows 重装时也能识别已有的测试版和正式版数据。',
+				},
+			],
+		},
+		notes: {
+			'en-US':
+				'Back up your launcher data and any custom game folders before upgrading or rolling back. If an older Beta has a pending update, save a copy before exiting. If instances are already missing, check earlier backups before copying or replacing any database.',
+			'zh-CN':
+				'升级或回退前，请备份启动器数据和自定义游戏目录。旧版 Beta 若有待安装的更新，退出前先另存一份。若实例已丢失，请先检查更早的备份，切勿用空库覆盖旧库。',
+		},
+	},
+	{
 		id: 'launcher-1.0.6',
 		version: '1.0.6',
 		publishedAt: '2026-12-26',
