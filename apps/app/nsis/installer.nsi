@@ -1138,7 +1138,13 @@ Function .onInit
   ${If} $0 != ""
     StrCpy $FreshInstall 0
   ${EndIf}
+  ; A reinstall can retain launcher data after the uninstall entry is gone.
+  ; Do not offer to move an existing library as part of a fresh install.
   ${If} ${FileExists} "$APPDATA\${BUNDLEID}\app.db"
+  ${OrIf} ${FileExists} "$APPDATA\${BUNDLEID}\release\app.db"
+  ${OrIf} ${FileExists} "$APPDATA\${BUNDLEID}\beta\app.db"
+  ${OrIf} ${FileExists} "$APPDATA\${BUNDLEID}\data\system.db"
+  ${OrIf} ${FileExists} "$APPDATA\${BUNDLEID}\data\instances.db"
     StrCpy $FreshInstall 0
   ${EndIf}
   ${If} $UpdateMode = 1

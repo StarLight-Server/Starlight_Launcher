@@ -33,6 +33,7 @@ mod error;
 #[path = "../../installer-ui/src/executable_install.rs"]
 mod executable_install;
 mod exit_barrier;
+mod legacy_instances;
 mod lightweight_mode;
 mod mod_translation;
 mod portable;
@@ -362,7 +363,14 @@ async fn initialize_state(
     startup_phase("event_state_initialized");
 
     tracing::info!("Initializing app state...");
-    State::init(app.config().identifier.clone()).await?;
+    let dialog_app = app.clone();
+    let picker =
+        move |conflict| legacy_instances::choose(&dialog_app, conflict);
+    State::init_with_legacy_picker(
+        app.config().identifier.clone(),
+        Some(&picker),
+    )
+    .await?;
     startup_phase("launcher_state_initialized");
     api::resources::initialize_content_refresh_events(&app).await?;
     api::mcp::initialize(&app).await;

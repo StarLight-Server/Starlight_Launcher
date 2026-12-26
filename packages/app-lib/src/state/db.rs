@@ -17,6 +17,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod files;
+mod legacy_source;
+pub use legacy_source::{
+    LegacyInstanceChoice, LegacyInstanceConflict, LegacyInstancePicker,
+    stored_instance_count,
+};
 
 static MIGRATOR: Migrator = sqlx::migrate!();
 
@@ -114,6 +119,13 @@ pub(crate) async fn connect(
 }
 
 async fn connect_at(settings_dir: &Path) -> crate::Result<Pool<Sqlite>> {
+    connect_at_with_picker(settings_dir, None).await
+}
+
+pub(super) async fn connect_at_with_picker(
+    settings_dir: &Path,
+    picker: Option<&LegacyInstancePicker>,
+) -> crate::Result<Pool<Sqlite>> {
     crate::util::io::create_dir_all(settings_dir).await?;
     let existed = super::store::databases::exists(settings_dir);
     let progress = if !existed && has_legacy_storage(settings_dir) {
@@ -125,7 +137,7 @@ async fn connect_at(settings_dir: &Path) -> crate::Result<Pool<Sqlite>> {
     // A failed takeover must remain visible and retryable at the next start.
     let persistence = super::persistence::Persistence::new(settings_dir);
     let pool = super::store::databases::open(persistence.root()).await?;
-    complete_startup_import(&pool, settings_dir, existed, progress)
+    complete_startup_import(&pool, settings_dir, existed, progress, picker)
         .await
         .map_err(|error| crate::ErrorKind::InputError(format!(
             "Launcher data migration did not complete; original data is retained. {error}"
@@ -134,33 +146,9 @@ async fn connect_at(settings_dir: &Path) -> crate::Result<Pool<Sqlite>> {
 }
 
 fn has_legacy_storage(settings_dir: &Path) -> bool {
-    ["app.db", "release/app.db", "beta/app.db"]
+    legacy_source::PATHS
         .iter()
         .any(|path| settings_dir.join(path).is_file())
-}
-
-async fn legacy_source(root: &Path) -> crate::Result<Option<PathBuf>> {
-    let release = root.join("release/app.db");
-    let beta = root.join("beta/app.db");
-    match (
-        tokio::fs::try_exists(&release).await?,
-        tokio::fs::try_exists(&beta).await?,
-    ) {
-        (true, true) => {
-            let channel = resolve_update_channel(root).await?;
-            tracing::warn!(
-                channel,
-                "Importing the selected legacy channel; alternate legacy database preserved"
-            );
-            Ok(Some(if channel == "beta" { beta } else { release }))
-        }
-        (true, false) => Ok(Some(release)),
-        (false, true) => Ok(Some(beta)),
-        (false, false) => {
-            let original = root.join(LEGACY_APP_DB_FILE);
-            Ok(tokio::fs::try_exists(&original).await?.then_some(original))
-        }
-    }
 }
 
 async fn complete_startup_import(
@@ -168,6 +156,7 @@ async fn complete_startup_import(
     settings_dir: &Path,
     existed: bool,
     mut progress: Option<crate::event::migration::MigrationProgress>,
+    picker: Option<&LegacyInstancePicker>,
 ) -> crate::Result<()> {
     use crate::event::migration::MigrationProgress;
     let imported: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM main.database_imports WHERE source = 'app.db' AND completed = 1)")
@@ -187,9 +176,9 @@ async fn complete_startup_import(
     if !imported {
         let retained = settings_dir.join(super::layout::IMPORT_SNAPSHOT);
         let source_path = if tokio::fs::try_exists(&retained).await? {
-            Some(retained)
+            Some(legacy_source::Source::existing(retained))
         } else {
-            legacy_source(settings_dir).await?
+            legacy_source::choose(settings_dir, picker).await?
         };
         new_install = source_path.is_none() && !existed;
         let temporary = tempfile::tempdir()?;
@@ -198,15 +187,16 @@ async fn complete_startup_import(
         )
         .await?
         .into_owned();
-        if let Some(db_path) = source_path {
+        if let Some(selected) = source_path {
             let mut source =
-                super::db_backup::open_read_only_db(&db_path).await?;
+                super::db_backup::open_read_only_db(&selected.path).await?;
             super::db_backup::create_verified_sqlite_snapshot(
                 &mut source,
                 &snapshot,
             )
             .await?;
             source.close().await?;
+            selected.verify(&snapshot).await?;
         }
         if let Some(progress) = &mut progress {
             progress.update("core", 0, 0, 0.1);
@@ -285,10 +275,19 @@ pub async fn backup_current_app_db_for_update(
             "Current database files are unavailable; restore the complete storage snapshot".into(),
         ).into());
     }
-    let db_path = legacy_source(&settings_dir).await?.ok_or_else(|| {
-        crate::ErrorKind::FSError("No legacy database is available".into())
-    })?;
-    super::db_backup::backup_app_db_for_update(&db_path, target_version).await
+    let db_path =
+        legacy_source::preferred(&settings_dir)
+            .await?
+            .ok_or_else(|| {
+                crate::ErrorKind::FSError(
+                    "No legacy database is available".into(),
+                )
+            })?;
+    super::db_backup::backup_app_db_for_update(
+        &settings_dir.join(db_path),
+        target_version,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -310,7 +309,7 @@ async fn resolve_update_channel(
 /// Serialized to `update-channel.json` inside the settings directory (see
 /// [`update_channel_state_file_path`]). A missing file, or a file without an
 /// `active_channel` value, means the initial channel has not been persisted
-/// yet. Startup pins it so a new build cannot silently select another database.
+/// yet. Once imported, all channels share the same database domains.
 #[derive(Default, Deserialize, Serialize)]
 pub struct UpdateChannelState {
     pub active_channel: Option<String>,
@@ -352,7 +351,7 @@ pub async fn read_update_channel_state(
 ///
 /// Returns `None` when the user has not made a choice yet: either the
 /// `update-channel.json` file is missing, or it carries no `active_channel`
-/// value. Startup persists the initial choice before opening the database.
+/// value. Only the first import needs to select a legacy channel database.
 /// Unreadable or malformed state must not silently select another database.
 async fn read_explicit_update_channel(
     settings_dir: &Path,

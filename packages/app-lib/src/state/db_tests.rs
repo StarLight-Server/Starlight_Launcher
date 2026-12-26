@@ -39,12 +39,7 @@ async fn database_pool_retains_exclusive_file_ownership_until_dropped() {
     assert!(files::Ownership::acquire(&database).await.is_ok());
 }
 
-#[tokio::test]
-async fn starlight_106_import_preserves_profiles_instance_settings_and_source()
-{
-    use crate::state::instances::adapters::sqlite::instance_rows;
-    use crate::state::{InstanceMode, Settings, store::Handle};
-
+async fn seed_starlight_106(database: &Path, with_instance: bool) {
     // 1.0.6 shipped 116 migrations. Upstream additions start after this prefix.
     let previous = Migrator {
         migrations: std::borrow::Cow::Owned(
@@ -57,8 +52,6 @@ async fn starlight_106_import_preserves_profiles_instance_settings_and_source()
         ..Migrator::DEFAULT
     };
     assert_eq!(previous.iter().count(), 116);
-    let root = tempfile::tempdir().unwrap();
-    let database = root.path().join("release/app.db");
     tokio::fs::create_dir_all(database.parent().unwrap())
         .await
         .unwrap();
@@ -66,12 +59,16 @@ async fn starlight_106_import_preserves_profiles_instance_settings_and_source()
         .max_connections(1)
         .connect_with(
             SqliteConnectOptions::new()
-                .filename(&database)
+                .filename(database)
                 .create_if_missing(true),
         )
         .await
         .unwrap();
     previous.run(&pool).await.unwrap();
+    if !with_instance {
+        pool.close().await;
+        return;
+    }
     sqlx::raw_sql(
         r#"INSERT INTO instances (id, path, install_stage, launcher_feature_version, name, created, modified)
             VALUES ('saved', 'saved', 'installed', 'none', 'StarLight', 1, 1);
@@ -92,6 +89,167 @@ async fn starlight_106_import_preserves_profiles_instance_settings_and_source()
     ).execute(&pool).await.unwrap();
     pool.close().await;
     drop(pool);
+}
+
+#[tokio::test]
+async fn starlight_106_does_not_finalize_an_empty_channel_over_saved_instances()
+{
+    use crate::state::{Settings, store::Handle};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    // Simulate the default channel changing between a beta and a release.
+    // Both versions stored the instance directory outside of their databases.
+    let (empty, populated) = if default_update_channel() == "release" {
+        ("release/app.db", "beta/app.db")
+    } else {
+        ("beta/app.db", "release/app.db")
+    };
+    let saved = root.join("profiles/saved/saves/test");
+    tokio::fs::create_dir_all(&saved).await.unwrap();
+    let world = saved.join("level.dat");
+    tokio::fs::write(&world, b"untouched").await.unwrap();
+    seed_starlight_106(&root.join(populated), true).await;
+    seed_starlight_106(&root.join(empty), false).await;
+    let original = tokio::fs::read(root.join(populated)).await.unwrap();
+    let blank = tokio::fs::read(root.join(empty)).await.unwrap();
+
+    // Headless or interrupted startup cannot commit a choice on the user's behalf.
+    let error = connect_at(root).await.unwrap_err();
+    assert!(error.to_string().contains("legacy instance source"));
+    assert!(!root.join(crate::state::layout::IMPORT_SNAPSHOT).exists());
+    assert!(!root.join(crate::state::layout::ACCOUNTS).exists());
+    assert!(!root.join(UPDATE_CHANNEL_STATE_FILE).exists());
+
+    let picker = move |conflict: LegacyInstanceConflict| -> futures::future::BoxFuture<'static, _> {
+        assert_eq!(conflict, LegacyInstanceConflict {
+            empty, alternative: populated, instances: 1,
+        });
+        Box::pin(async { LegacyInstanceChoice::ImportAlternative })
+    };
+    let pool = connect_at_with_picker(root, Some(&picker)).await.unwrap();
+    let instances = crate::state::list_instances(&pool).await.unwrap();
+    assert_eq!(instances.len(), 1);
+    assert_eq!(instances[0].instance.id, "saved");
+    let settings = Settings::get(&Handle::new(pool.clone())).await.unwrap();
+    assert_eq!(settings.ui_scale, 125.0);
+    pool.close().await;
+    drop(pool);
+
+    // The completed receipt takes precedence over both old files on restart.
+    let pool = connect_at(root).await.unwrap();
+    assert_eq!(crate::state::list_instances(&pool).await.unwrap().len(), 1);
+    pool.close().await;
+    assert_eq!(
+        tokio::fs::read(root.join(populated)).await.unwrap(),
+        original
+    );
+    assert_eq!(tokio::fs::read(root.join(empty)).await.unwrap(), blank);
+    assert_eq!(tokio::fs::read(world).await.unwrap(), b"untouched");
+    assert!(!root.join(UPDATE_CHANNEL_STATE_FILE).exists());
+}
+
+#[tokio::test]
+async fn starlight_106_retries_if_an_index_changes_while_choosing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let other = root.join("beta/app.db");
+    seed_starlight_106(&root.join("release/app.db"), false).await;
+    seed_starlight_106(&other, true).await;
+    tokio::fs::write(
+        root.join(UPDATE_CHANNEL_STATE_FILE),
+        br#"{"active_channel":"release"}"#,
+    )
+    .await
+    .unwrap();
+    let change_during_dialog = move |conflict: LegacyInstanceConflict| -> futures::future::BoxFuture<
+        'static,
+        _,
+    > {
+        assert_eq!(conflict.instances, 1);
+        let path = other.clone();
+        Box::pin(async move {
+            let mut legacy = sqlx::SqliteConnection::connect_with(
+                &SqliteConnectOptions::new().filename(path),
+            )
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO instances(id,path,install_stage,launcher_feature_version,name,created,modified) VALUES('another','another','installed','none','Second',2,2)")
+                .execute(&mut legacy).await.unwrap();
+            legacy.close().await.unwrap();
+            LegacyInstanceChoice::ImportAlternative
+        })
+    };
+    let error = connect_at_with_picker(root, Some(&change_during_dialog))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("count changed"), "{error}");
+    assert!(!root.join(crate::state::layout::IMPORT_SNAPSHOT).exists());
+    assert!(!root.join(crate::state::layout::ACCOUNTS).exists());
+
+    let retry = |conflict: LegacyInstanceConflict| -> futures::future::BoxFuture<'static, _> {
+        assert_eq!(conflict.instances, 2);
+        Box::pin(async { LegacyInstanceChoice::SkipAlternative })
+    };
+    let pool = connect_at_with_picker(root, Some(&retry)).await.unwrap();
+    assert!(
+        crate::state::list_instances(&pool)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn starlight_106_can_explicitly_keep_an_empty_library() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let channel = br#"{"active_channel":"beta","updates_paused":true}"#;
+    tokio::fs::write(root.join(UPDATE_CHANNEL_STATE_FILE), channel)
+        .await
+        .unwrap();
+    seed_starlight_106(&root.join("release/app.db"), true).await;
+    seed_starlight_106(&root.join("beta/app.db"), false).await;
+    let picker = |conflict: LegacyInstanceConflict| -> futures::future::BoxFuture<'static, _> {
+        assert_eq!(conflict.empty, "beta/app.db");
+        assert_eq!(conflict.alternative, "release/app.db");
+        Box::pin(async { LegacyInstanceChoice::SkipAlternative })
+    };
+    let pool = connect_at_with_picker(root, Some(&picker)).await.unwrap();
+    assert!(
+        crate::state::list_instances(&pool)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    pool.close().await;
+    drop(pool);
+    let pool = connect_at(root).await.unwrap();
+    assert!(
+        crate::state::list_instances(&pool)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    pool.close().await;
+    assert_eq!(
+        tokio::fs::read(root.join(UPDATE_CHANNEL_STATE_FILE))
+            .await
+            .unwrap(),
+        channel
+    );
+}
+
+#[tokio::test]
+async fn starlight_106_import_preserves_profiles_instance_settings_and_source()
+{
+    use crate::state::instances::adapters::sqlite::instance_rows;
+    use crate::state::{InstanceMode, Settings, store::Handle};
+
+    let root = tempfile::tempdir().unwrap();
+    let database = root.path().join("release/app.db");
+    seed_starlight_106(&database, true).await;
     let original = tokio::fs::read(&database).await.unwrap();
     for _ in 0..2 {
         let core = connect_at(root.path()).await.unwrap();

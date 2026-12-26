@@ -858,10 +858,20 @@ impl State {
     }
 
     pub async fn init(app_identifier: String) -> crate::Result<()> {
+        Self::init_with_legacy_picker(app_identifier, None).await
+    }
+
+    /// Ask before importing an empty channel over an existing instance library.
+    pub async fn init_with_legacy_picker(
+        app_identifier: String,
+        picker: Option<&db::LegacyInstancePicker>,
+    ) -> crate::Result<()> {
         let initialization = INITIALIZATION.begin();
         let started = Instant::now();
         let state = LAUNCHER_STATE
-            .get_or_try_init(move || Self::initialize_state(app_identifier))
+            .get_or_try_init(move || {
+                Self::initialize_state(app_identifier, picker)
+            })
             .await?;
         drop(initialization);
         tracing::info!(
@@ -1003,7 +1013,9 @@ impl State {
     ) -> crate::Result<Arc<Self>> {
         let _initialization = INITIALIZATION.begin();
         LAUNCHER_STATE
-            .get_or_try_init(move || Self::initialize_state(app_identifier))
+            .get_or_try_init(move || {
+                Self::initialize_state(app_identifier, None)
+            })
             .await
             .cloned()
     }
@@ -1495,6 +1507,7 @@ impl State {
     #[tracing::instrument(skip_all, level = "info")]
     async fn initialize_state(
         app_identifier: String,
+        picker: Option<&db::LegacyInstancePicker>,
     ) -> crate::Result<Arc<Self>> {
         // The directory the rows live in names the entries that hold their
         // secrets, so it is settled before the first secret is read or written.
@@ -1514,7 +1527,8 @@ impl State {
         documents::settings::identify(&settings_dir);
 
         tracing::info!("Connecting to app database");
-        let pool = match db::connect(&app_identifier).await {
+        let pool = match db::connect_at_with_picker(&settings_dir, picker).await
+        {
             Ok(pool) => pool,
             Err(error) if store::recovery_mode::can_recover(&error) => {
                 tracing::error!(%error,"Core database unavailable; attempting read-only instance recovery");
