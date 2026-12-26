@@ -205,42 +205,44 @@ pub(super) async fn resolve(
         .effective_max_concurrent_downloads()
         .clamp(1, MAX_HOSTED_CONCURRENT_FILES);
     let bytes = std::sync::Mutex::new(progress::DownloadBytes::new(jobs.len()));
-    let mut resolved: Vec<_> = stream::iter(jobs.into_iter().enumerate().map(
-        |(index, (file, source, missing))| {
-            let bytes = &bytes;
-            async move {
-                if missing {
-                    let mut on_progress = |received: u64, _total: u64| {
-                        let current = bytes
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .update(index, received, file.size);
-                        progress.download(current, total, &file.path, false);
-                        futures::future::ready(Ok(())).boxed()
-                    };
-                    download_to_path(
-                        file.request(None),
-                        &source,
-                        &state.fetch_semaphore,
-                        &state.pool,
-                        Some(&mut on_progress),
-                    )
-                    .await
-                    .map_err(|error| {
-                        error.with_context(format!(
-                            "下载 Modrinth 文件失败：{}",
-                            file.path
-                        ))
-                    })?;
-                }
-                let resolved = file.resolve_cached(&source, cache).await?;
-                Ok::<_, crate::Error>((index, resolved))
+    // Construct concrete futures before buffering. A lazy iterator over
+    // borrowed manifest entries can make the enclosing Tauri command !Send.
+    let mut transfers = Vec::with_capacity(jobs.len());
+    for (index, (file, source, missing)) in jobs.into_iter().enumerate() {
+        let bytes = &bytes;
+        transfers.push(async move {
+            if missing {
+                let mut on_progress = |received: u64, _total: u64| {
+                    let current = bytes
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .update(index, received, file.size);
+                    progress.download(current, total, &file.path, false);
+                    futures::future::ready(Ok(())).boxed()
+                };
+                download_to_path(
+                    file.request(None),
+                    &source,
+                    &state.fetch_semaphore,
+                    &state.pool,
+                    Some(&mut on_progress),
+                )
+                .await
+                .map_err(|error| {
+                    error.with_context(format!(
+                        "下载 Modrinth 文件失败：{}",
+                        file.path
+                    ))
+                })?;
             }
-        },
-    ))
-    .buffer_unordered(concurrency)
-    .try_collect()
-    .await?;
+            let resolved = file.resolve_cached(&source, cache).await?;
+            Ok::<_, crate::Error>((index, resolved))
+        });
+    }
+    let mut resolved: Vec<_> = stream::iter(transfers)
+        .buffer_unordered(concurrency)
+        .try_collect()
+        .await?;
     resolved.sort_unstable_by_key(|(index, _)| *index);
     Ok((resolved.into_iter().map(|(_, file)| file).collect(), total))
 }
@@ -258,6 +260,12 @@ pub(super) async fn clear_staging(refs: &[ModrinthFile], cache: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_sync_can_run_on_the_desktop_executor() {
+        fn assert_send(_: impl Send) {}
+        assert_send(synchronize("test"));
+    }
 
     fn manifest() -> Manifest {
         serde_json::from_value(serde_json::json!({

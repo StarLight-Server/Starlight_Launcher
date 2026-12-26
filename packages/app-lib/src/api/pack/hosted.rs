@@ -1169,7 +1169,7 @@ async fn synchronize_with_progress(
     let mut sources = BTreeMap::new();
     for f in &files {
         if let Some(remote) = references.get(f.path.as_str()) {
-            by_hash.insert(f.sha256.clone(), *remote);
+            by_hash.insert(f.sha256.clone(), (*remote).clone());
             sources.insert(f.path.clone(), remote.downloads[0].clone());
         } else {
             sources.insert(
@@ -1430,8 +1430,8 @@ async fn synchronize_with_progress(
                 let completed = &completed;
                 let state = &state;
                 let auth = &auth;
-                let remote = by_hash.get(&file.sha256).copied()
-                    .filter(|reference| reference.downloads[0] == url);
+                let remote = by_hash.get(&file.sha256)
+                    .filter(|reference| reference.downloads[0] == url).cloned();
                 async move {
                     ensure_session(auth).await?;
                     let url = if let Some(external) = &file.external {
@@ -1476,7 +1476,7 @@ async fn synchronize_with_progress(
                         );
                         futures::future::ready(Ok(())).boxed()
                     };
-                    let request = if let Some(remote) = remote {
+                    let request = if let Some(remote) = &remote {
                         remote.request(Some(file.sha256))
                     } else {
                         let mut request = DownloadRequest::new(&url, ResourceClass::Modpack)
