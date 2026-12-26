@@ -70,7 +70,13 @@ function fixture(label, { source = helper, metadata = '', pause = false, crc = '
 }
 
 function launch(installer, target) {
-    return spawn(installer, ['/S', `/D=${target}`], { windowsHide: true })
+    // NSIS reads /D= to the end of the command line, including spaces.
+    // Quote only the executable so the target is not treated as a literal switch.
+    return spawn(installer, ['/S', `/D=${target}`], {
+        argv0: `"${installer}"`,
+        windowsVerbatimArguments: true,
+        windowsHide: true,
+    })
 }
 
 async function completion(child) {
@@ -80,7 +86,7 @@ async function completion(child) {
 }
 
 function installDirectory(label) {
-    const destination = path.join(directory, label)
+    const destination = path.join(directory, `${label} 中文`)
     fs.mkdirSync(destination)
     fs.writeFileSync(path.join(destination, 'launcher.exe'), `previous healthy ${label}`)
     return destination

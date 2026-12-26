@@ -11,6 +11,7 @@ const { once } = require('node:events')
 const { after, test } = require('node:test')
 const { setTimeout: delay } = require('node:timers/promises')
 
+const { mainBinaryName } = require('../../app/tauri.conf.json')
 const root = path.resolve(__dirname, '../../..')
 const windows = process.platform === 'win32'
 const helper =
@@ -86,7 +87,7 @@ function setup(label) {
     fs.copyFileSync(helper, executable)
     const original = fs.readFileSync(executable)
     const files = [
-        ['Axolotl Launcher.exe', fs.readFileSync(next)],
+        [`${mainBinaryName}.exe`, fs.readFileSync(next)],
         ['axolotl-updater.exe', fs.readFileSync(helper)],
         ['resources/blockbench-skin/index.html', Buffer.from('new resources')],
         ['resources/seed-map/axolotl-cubiomes.dll', Buffer.from('fixture native resource')],

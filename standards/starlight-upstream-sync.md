@@ -2,11 +2,11 @@
 
 ## 本次基线
 
-| 用途 | 提交 | 说明 |
-| --- | --- | --- |
-| 第一父提交 | `8ac04e9a6` | 星光主线，含 1.0.6 下载元数据与托管整合包修复 |
+| 用途       | 提交        | 说明                                                                                                                |
+| ---------- | ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| 第一父提交 | `8ac04e9a6` | 星光主线，含 1.0.6 下载元数据与托管整合包修复                                                                       |
 | 第二父提交 | `fe618c5da` | [Axolotl main](https://github.com/Axolotl-Launcher/Axolotl/commit/fe618c5da0f0dd1114adbe5ab8d7f4327fbe6093)，1.11.6 |
-| 首次对照点 | `bb9385c0e` | Axolotl 1.9.6-beta.3，与星光初始快照 `6a295f9` 仅相差 17 个路径 |
+| 首次对照点 | `bb9385c0e` | Axolotl 1.9.6-beta.3，与星光初始快照 `6a295f9` 仅相差 17 个路径                                                     |
 
 两个仓库此前没有共同祖先。首次同步用对照点识别双方各自修改过的文件，合并提交保留两边历史。后续同步可让 Git 直接计算共同祖先。在星光分支上检查下一批上游变化可运行以下命令。
 
@@ -50,6 +50,12 @@ cargo fmt --all --check
 cargo nextest run --locked -p theseus
 cargo nextest run --locked -p theseus_gui --features updater
 cargo nextest run --locked -p axolotl-installer-ui
+```
+
+Windows 上构建安装器辅助程序并准备好 Tauri NSIS 后，可用临时目录验证含中文、空格的安装路径和便携更新。下列测试使用模拟程序，包含启动器更名、保留本地数据、替换失败回退和退出后重启的场景。
+
+```sh
+node --test apps/installer-ui/tests/executable-install.test.cjs apps/installer-ui/tests/portable-update.test.cjs apps/installer-ui/tests/installer-ui.test.cjs
 ```
 
 保留完整的桌面端测试范围，确保同时检查 Tauri 命令注册、主窗口权限和调用参数的日志保护。执行 `node scripts/axolotl/check-migrations.mjs --base 8ac04e9a6 --current HEAD` 可核对本次同步前后的星光迁移记录。对发布历史的检查由 CI 单独执行。
