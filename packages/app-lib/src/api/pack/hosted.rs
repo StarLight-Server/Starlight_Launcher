@@ -1,6 +1,8 @@
 //! Administrator-approved skin-site packs. Only content-addressed changed files cross the network.
 mod control;
 mod local_mods;
+mod modrinth;
+pub use modrinth::ModrinthFile;
 mod progress;
 mod quick_join;
 pub use control::{HostedTaskState, cancel, pause, resume};
@@ -126,6 +128,8 @@ pub struct Manifest {
     #[serde(default)]
     pub external: Vec<External>,
     #[serde(default)]
+    pub modrinth: Vec<ModrinthFile>,
+    #[serde(default)]
     pub java_arguments: Vec<String>,
     #[serde(default)]
     pub game_arguments: Vec<String>,
@@ -208,30 +212,37 @@ fn safe_path(path: &str) -> crate::Result<()> {
     Ok(())
 }
 fn validate(files: &[PackFile]) -> crate::Result<()> {
-    if files.iter().map(|f| u128::from(f.size)).sum::<u128>()
-        > 16 * 1024 * 1024 * 1024
-        || files.len() > 100_000
-    {
-        return Err(invalid("Modpack has too many files"));
-    }
-    let mut paths = HashSet::new();
     for f in files {
-        safe_path(&f.path)?;
         if f.sha256.len() != 64
             || !f
                 .sha256
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            || f.size > 2 * 1024 * 1024 * 1024
-            || !paths.insert(f.path.to_lowercase())
         {
-            return Err(invalid(
-                "Invalid hash, size or duplicate modpack path",
-            ));
+            return Err(invalid("Invalid modpack hash"));
         }
     }
-    for f in files {
-        let mut p = Path::new(&f.path).parent();
+    validate_layout(files.iter().map(|f| (f.path.as_str(), f.size)))
+}
+
+fn validate_layout<'a>(
+    files: impl Iterator<Item = (&'a str, u64)> + Clone,
+) -> crate::Result<()> {
+    let mut paths = HashSet::new();
+    let mut total = 0_u128;
+    for (path, size) in files.clone() {
+        safe_path(path)?;
+        total += u128::from(size);
+        if size > 2 * 1024 * 1024 * 1024
+            || total > 16 * 1024 * 1024 * 1024
+            || paths.len() >= 100_000
+            || !paths.insert(path.to_lowercase())
+        {
+            return Err(invalid("Invalid size or duplicate modpack path"));
+        }
+    }
+    for (path, _) in files {
+        let mut p = Path::new(path).parent();
         while let Some(parent) = p {
             if paths.contains(
                 &parent.to_string_lossy().replace('\\', "/").to_lowercase(),
@@ -540,6 +551,7 @@ async fn create_from_publication(
     publication: &Publication,
     game_dir_root: Option<String>,
 ) -> crate::Result<String> {
+    modrinth::validate_manifest(&publication.manifest)?;
     let runtime = &publication.manifest.runtime;
     // The pack's game files live in their own folder under the chosen root,
     // e.g. `<root>/<pack name>`. Avoid a `versions/<name>` layout: that shape
@@ -1096,9 +1108,7 @@ async fn synchronize_with_progress(
         format!("{}:{}", publication.pack_id, publication.release_id);
     uuid::Uuid::parse_str(&publication.pack_id)
         .map_err(|_| invalid("Invalid modpack ID"))?;
-    if publication.manifest.schema_version != 1 {
-        return Err(invalid("Invalid modpack publication"));
-    }
+    modrinth::validate_manifest(&publication.manifest)?;
     if previous.as_ref().is_some_and(|b| {
         b.publication.pack_id == publication.pack_id
             && b.publication.release_id > publication.release_id
@@ -1130,20 +1140,43 @@ async fn synchronize_with_progress(
     )
     .await?;
     tagged_manifest.validate()?;
-    let mut resolved_external = Vec::new();
-    if pack_unchanged {
-        resolved_external =
-            previous.as_ref().unwrap().resolved_external.clone();
-        files.extend(resolved_external.iter().cloned());
-    }
+    let (mut resolved_external, mut downloaded) = if pack_unchanged {
+        (previous.as_ref().unwrap().resolved_external.clone(), 0)
+    } else if !manifest.modrinth.is_empty() {
+        modrinth::resolve(
+            &manifest.modrinth,
+            previous.as_ref(),
+            &root,
+            &cache,
+            &mut local_mods,
+            progress,
+            &state,
+        )
+        .await?
+    } else {
+        (Vec::new(), 0)
+    };
+    files.extend(resolved_external.iter().cloned());
     validate(&files)?;
-    let mut downloaded = 0;
+    // An unchanged publication can still need an external file again when
+    // a tagged replacement is withdrawn and the cache has been cleared.
+    let references: BTreeMap<_, _> = manifest
+        .modrinth
+        .iter()
+        .map(|file| (file.path.as_str(), file))
+        .collect();
+    let mut by_hash = BTreeMap::new();
     let mut sources = BTreeMap::new();
     for f in &files {
-        sources.insert(
-            f.path.clone(),
-            format!("{API}/files/{}/{}", publication.release_id, f.sha256),
-        );
+        if let Some(remote) = references.get(f.path.as_str()) {
+            by_hash.insert(f.sha256.clone(), *remote);
+            sources.insert(f.path.clone(), remote.downloads[0].clone());
+        } else {
+            sources.insert(
+                f.path.clone(),
+                format!("{API}/files/{}/{}", publication.release_id, f.sha256),
+            );
+        }
     }
     // Resolve CurseForge references using the launcher's existing API and integrity checks.
     for (external_index, external) in manifest.external.iter().enumerate() {
@@ -1360,7 +1393,11 @@ async fn synchronize_with_progress(
     }
     let mut tagged_downloads = Vec::new();
     pending_downloads.retain(|_, (file, url, object)| {
-        if tagged_manifest.includes_content(file) {
+        // The tagged downloader attaches site credentials. Matching a tag by
+        // hash alone must never send an external URL through it.
+        if tagged_manifest.includes_content(file)
+            && url.starts_with(&format!("{API}/"))
+        {
             tagged_downloads.push((file.clone(), url.clone(), object.clone()));
             false
         } else {
@@ -1393,6 +1430,8 @@ async fn synchronize_with_progress(
                 let completed = &completed;
                 let state = &state;
                 let auth = &auth;
+                let remote = by_hash.get(&file.sha256).copied()
+                    .filter(|reference| reference.downloads[0] == url);
                 async move {
                     ensure_session(auth).await?;
                     let url = if let Some(external) = &file.external {
@@ -1437,29 +1476,32 @@ async fn synchronize_with_progress(
                         );
                         futures::future::ready(Ok(())).boxed()
                     };
-                    let mut request =
-                        DownloadRequest::new(&url, ResourceClass::Modpack)
-                            // The batch already downloads several files in
-                            // parallel. Do not let an HTTP/1 fallback multiply
-                            // every large file into another four connections.
+                    let request = if let Some(remote) = remote {
+                        remote.request(Some(file.sha256))
+                    } else {
+                        let mut request = DownloadRequest::new(&url, ResourceClass::Modpack)
                             .with_http1_segmented_download(false)
                             .with_integrity(Integrity {
                                 size: Some(file_size),
                                 sha256: Some(file.sha256),
                                 ..Default::default()
                             });
-                    if url.starts_with(&format!("{API}/files/")) {
-                        request = request
-                            .with_header("Authorization", auth.clone());
-                    }
-                    download_to_path(
-                        request.clone(),
+                        if url.starts_with(&format!("{API}/files/")) {
+                            request = request.with_header("Authorization", auth.clone());
+                        }
+                        request
+                    };
+                    let result = download_to_path(
+                        request,
                         &object,
                         &state.fetch_semaphore,
                         &state.pool,
                         Some(&mut on_progress),
                     )
                     .await.map_err(|error| error.with_context(format!("下载整合包文件失败：{file_path}")))?;
+                    if let Some(remote) = remote {
+                        remote.check_size(result.size)?;
+                    }
                     let completed_files =
                         completed.fetch_add(1, Ordering::Relaxed) + 1;
                     let completed_bytes = {
@@ -1621,6 +1663,7 @@ async fn synchronize_with_progress(
         restore(&root, &journal).await.map_err(|recovery| invalid(format!("Sync failed: {error}; recovery failed: {recovery}. Retry before launching.")))?;
         return Err(error);
     }
+    modrinth::clear_staging(&manifest.modrinth, &cache).await;
     Ok(SyncResult {
         instance_id: instance_id.to_string(),
         version: publication.manifest.version,

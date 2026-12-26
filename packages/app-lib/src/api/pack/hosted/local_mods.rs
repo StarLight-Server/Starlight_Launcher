@@ -163,7 +163,7 @@ impl LocalMods {
     }
 }
 
-/// Publish CurseForge bytes under their content hash before inspecting mod IDs.
+/// Publish external bytes under their content hash before inspecting mod IDs.
 pub(super) async fn cache_external(
     source: &Path,
     destination: &Path,
@@ -174,7 +174,7 @@ pub(super) async fn cache_external(
     {
         return Ok(());
     }
-    Err(invalid("CurseForge file changed while being cached"))
+    Err(invalid("External modpack file changed while being cached"))
 }
 
 async fn copy_verified(
