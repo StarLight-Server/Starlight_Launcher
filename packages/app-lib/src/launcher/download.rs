@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Downloader for Minecraft data
 
 use crate::data::ModLoader;
@@ -7,12 +11,26 @@ use crate::install::{
 };
 use crate::instance::QuickPlayType;
 use crate::launcher::parse_rules;
+use crate::launcher::version_json::parse_version_json;
+use crate::util::download::constants::DERIVED_VERSION_CACHE_FORMAT;
+use crate::util::download::constants::FABRIC_MAVEN;
+use crate::util::download::constants::FORGE_MAVEN;
+use crate::util::download::constants::LAUNCHER_META_MAVEN;
+pub(crate) use crate::util::download::constants::LIBRARIES_MAVEN;
+use crate::util::download::constants::MAVEN_CENTRAL;
+use crate::util::download::constants::MINECRAFT_DOWNLOAD_PROGRESS_MIN_BYTES;
+use crate::util::download::constants::NEOFORGE_MAVEN;
+use crate::util::download::constants::QUILT_MAVEN;
+use crate::util::download::constants::SPONGE_MAVEN;
 use crate::{
     event::{
         LoadingBarId,
         emit::{emit_loading, loading_try_for_each_concurrent},
     },
     state::State,
+    util::download::constants::{
+        BULK_SEGMENTED_DOWNLOAD_THRESHOLD, MIN_EXPERIMENTAL_BATCH_FILES,
+    },
     util::download::h2_download::{
         ASSET_BATCH_CONCURRENCY, H2BatchAsset, download_asset_batch_via_h2,
     },
@@ -40,8 +58,6 @@ use std::{
     },
 };
 use url::Url;
-
-const MINECRAFT_DOWNLOAD_PROGRESS_MIN_BYTES: u64 = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalRuntimeSource {
@@ -205,7 +221,7 @@ impl MinecraftDownloadProgress {
         Ok(progress)
     }
 
-    async fn add_total(&self, total: u64) -> crate::Result<()> {
+    pub(crate) async fn add_total(&self, total: u64) -> crate::Result<()> {
         if total == 0 {
             return Ok(());
         }
@@ -215,7 +231,7 @@ impl MinecraftDownloadProgress {
             .await
     }
 
-    async fn add_bytes(&self, bytes: u64) -> crate::Result<()> {
+    pub(crate) async fn add_bytes(&self, bytes: u64) -> crate::Result<()> {
         if bytes == 0 {
             return Ok(());
         }
@@ -320,7 +336,7 @@ impl MinecraftDownloadProgress {
             .fetch_add(result.fallback_count as u64, Ordering::Relaxed);
     }
 
-    async fn finish(&self) -> crate::Result<()> {
+    pub(crate) async fn finish(&self) -> crate::Result<()> {
         // The initial missing-byte estimate can be stale when another install,
         // a local runtime source, or a cache satisfies the file before this
         // task reaches it. A successful Minecraft install is terminal for this
@@ -351,6 +367,37 @@ async fn download_minecraft_file(
     progress: Option<MinecraftDownloadProgress>,
     context: InstallErrorContext,
 ) -> crate::Result<DownloadResult> {
+    download_minecraft_file_with_semaphore(
+        st,
+        url,
+        sha1,
+        expected_size,
+        destination,
+        resource,
+        content_validation,
+        force,
+        progress,
+        context,
+        &st.download_semaphore,
+        0,
+    )
+    .await
+}
+
+async fn download_minecraft_file_with_semaphore(
+    st: &State,
+    url: &str,
+    sha1: Option<&str>,
+    expected_size: Option<u64>,
+    destination: &std::path::Path,
+    resource: ResourceClass,
+    content_validation: ContentValidation,
+    force: bool,
+    progress: Option<MinecraftDownloadProgress>,
+    context: InstallErrorContext,
+    semaphore: &FetchSemaphore,
+    remaining_batch_files: usize,
+) -> crate::Result<DownloadResult> {
     let urls = minecraft_library_mirrors(url);
     download_minecraft_file_with_candidates(
         st,
@@ -363,12 +410,14 @@ async fn download_minecraft_file(
         force,
         progress,
         context,
+        semaphore,
+        remaining_batch_files,
     )
     .await
 }
 
 async fn download_minecraft_file_with_candidates(
-    st: &State,
+    _st: &State,
     urls: &[String],
     sha1: Option<&str>,
     expected_size: Option<u64>,
@@ -378,6 +427,8 @@ async fn download_minecraft_file_with_candidates(
     force: bool,
     progress: Option<MinecraftDownloadProgress>,
     context: InstallErrorContext,
+    semaphore: &FetchSemaphore,
+    remaining_batch_files: usize,
 ) -> crate::Result<DownloadResult> {
     let Some(url) = urls.first() else {
         return Err(crate::ErrorKind::LauncherError(
@@ -404,7 +455,8 @@ async fn download_minecraft_file_with_candidates(
     };
     let mut request = DownloadRequest::new(url, resource)
         .with_candidate_urls(urls.iter().skip(1).cloned())
-        .with_integrity(integrity);
+        .with_integrity(integrity)
+        .with_experimental_batch(remaining_batch_files);
     if let Some(progress) = &progress {
         request = request.with_install_tracking(
             progress.reporter.clone(),
@@ -416,14 +468,7 @@ async fn download_minecraft_file_with_candidates(
         );
     }
     let Some(progress) = progress else {
-        return download_to_path(
-            request,
-            destination,
-            &st.download_semaphore,
-            &st.pool,
-            None,
-        )
-        .await;
+        return download_to_path(request, destination, semaphore, None).await;
     };
 
     let last_downloaded = Arc::new(AtomicU64::new(0));
@@ -451,8 +496,7 @@ async fn download_minecraft_file_with_candidates(
     let result = match download_to_path(
         request,
         destination,
-        &st.download_semaphore,
-        &st.pool,
+        semaphore,
         Some(&mut progress_fn as &mut FetchProgressFn<'_>),
     )
     .await
@@ -476,8 +520,9 @@ async fn download_minecraft_file_with_candidates(
 }
 
 pub(crate) fn minecraft_library_mirrors(url: &str) -> Vec<String> {
-    const MACHINA_LWJGL_RELEASE: &str = "https://github.com/MinecraftMachina/lwjgl/releases/download/2.9.4-20150209-mmachina.2/";
-    const MOJANG_LWJGL_PATH: &str = "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/";
+    use crate::util::download::constants::MACHINA_LWJGL_RELEASE;
+
+    use crate::util::download::constants::MOJANG_LWJGL_PATH;
 
     let mut mirrors = vec![url.to_string()];
     if let Some(file_name) = url.strip_prefix(MACHINA_LWJGL_RELEASE) {
@@ -485,15 +530,6 @@ pub(crate) fn minecraft_library_mirrors(url: &str) -> Vec<String> {
     }
     mirrors
 }
-
-const LAUNCHER_META_MAVEN: &str = "https://launcher-meta.modrinth.com/maven";
-pub(crate) const LIBRARIES_MAVEN: &str = "https://libraries.minecraft.net";
-const FABRIC_MAVEN: &str = "https://maven.fabricmc.net";
-const FORGE_MAVEN: &str = "https://maven.minecraftforge.net";
-const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases";
-const QUILT_MAVEN: &str = "https://maven.quiltmc.org/repository/release";
-const SPONGE_MAVEN: &str = "https://repo.spongepowered.org/maven";
-const MAVEN_CENTRAL: &str = "https://repo.maven.apache.org/maven2";
 
 pub(crate) fn legacy_library_download_urls(
     repository: Option<&str>,
@@ -510,13 +546,24 @@ pub(crate) fn legacy_library_download_urls(
 
     let repository = repository.unwrap_or(LIBRARIES_MAVEN);
     let mut repository_url = Url::parse(repository).ok()?;
-    if repository_url.scheme() != "https"
-        || repository_url.host_str().is_none()
+    if repository_url.host_str().is_none()
         || !repository_url.username().is_empty()
         || repository_url.password().is_some()
         || repository_url.query().is_some()
         || repository_url.fragment().is_some()
     {
+        return None;
+    }
+    // Old Forge manifests use the retired HTTP Maven root. Upgrade only that
+    // exact public repository, after rejecting credentials and URL suffixes.
+    if matches!(repository_url.scheme(), "http" | "https")
+        && repository_url.host_str() == Some("files.minecraftforge.net")
+        && repository_url.port().is_none()
+        && matches!(repository_url.path(), "/maven" | "/maven/")
+    {
+        repository_url = Url::parse(FORGE_MAVEN).ok()?;
+    }
+    if repository_url.scheme() != "https" {
         return None;
     }
     let normalized_path =
@@ -642,17 +689,13 @@ pub(crate) fn is_native_library(library: &Library) -> bool {
             .is_some_and(|classifier| classifier.starts_with("natives-"))
 }
 
-/// Whether this library carries a non-native primary artifact that must be
-/// downloaded. This is normally a Java JAR, but loader processors can also
-/// declare archives and mapping files. A library can have both a primary
+/// Whether this library carries a Java artifact (regular JAR) that must be
+/// downloaded. Processor dependencies are represented by libraries with
+/// `include_in_classpath` set to false, so that flag cannot be used to decide
+/// whether the artifact is needed. A library can also have both a Java
 /// artifact and native classifiers after manifest merging (LWJGL is the
 /// canonical example); the two are independent and must not be treated as
 /// mutually exclusive.
-///
-/// `include_in_classpath` only controls the final Minecraft runtime classpath.
-/// Forge and NeoForge deliberately exclude installer processor dependencies
-/// from that classpath, but those artifacts are still required while the
-/// loader processors run.
 pub(crate) fn needs_java_artifact(library: &Library) -> bool {
     // Four-part native coordinates (group:artifact:version:natives-*) store
     // their native archive metadata in downloads.artifact, which is not a
@@ -677,7 +720,16 @@ pub(crate) fn needs_java_artifact(library: &Library) -> bool {
     {
         return false;
     }
-    true
+    library
+        .downloads
+        .as_ref()
+        .and_then(|downloads| downloads.artifact.as_ref())
+        .is_some_and(|artifact| !artifact.url.trim().is_empty())
+        || library
+            .url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty())
+        || library.include_in_classpath
 }
 
 fn java_artifact_applies(
@@ -880,6 +932,28 @@ fn asset_file_is_usable(path: &Path, expected_size: u64) -> bool {
     })
 }
 
+async fn verified_asset_is_usable(
+    path: &Path,
+    sha1: &str,
+    size: u64,
+) -> crate::Result<bool> {
+    match tokio::fs::metadata(path).await {
+        Ok(metadata) if !metadata.is_file() || metadata.len() != size => {
+            return Ok(false);
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    match verify_file(path, &Integrity::sha1(sha1).with_size(size)).await {
+        Ok(_) => Ok(true),
+        Err(error) if is_integrity_error(&error) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn missing_log_config_bytes(
     st: &State,
     version: &GameVersionInfo,
@@ -921,9 +995,9 @@ fn missing_asset_bytes(
             );
             let should_fetch_object =
                 force || !asset_file_is_usable(&object_path, asset.size as u64);
-            let should_fetch_legacy = (with_legacy
-                && !asset_file_is_usable(&legacy_path, asset.size as u64))
-                || force;
+            let should_fetch_legacy = with_legacy
+                && (force
+                    || !asset_file_is_usable(&legacy_path, asset.size as u64));
 
             (should_fetch_object || should_fetch_legacy)
                 .then_some(asset.size as u64)
@@ -957,17 +1031,16 @@ fn missing_library_bytes(
         }
 
         // Native library size for this platform, if any.
-        if is_native_library(library) {
-            if let Some(classifier) =
+        if is_native_library(library)
+            && let Some(classifier) =
                 library_native_classifier(library, java_arch)
-                && let Some(native) = library
-                    .downloads
-                    .as_ref()
-                    .and_then(|downloads| downloads.classifiers.as_ref())
-                    .and_then(|classifiers| classifiers.get(&classifier))
-            {
-                total += native.size as u64;
-            }
+            && let Some(native) = library
+                .downloads
+                .as_ref()
+                .and_then(|downloads| downloads.classifiers.as_ref())
+                .and_then(|classifiers| classifiers.get(&classifier))
+        {
+            total += native.size as u64;
         }
 
         // Java artifact size. Mixed libraries carry both.
@@ -975,15 +1048,14 @@ fn missing_library_bytes(
             let artifact_path = d::get_path_from_artifact(&library.name)?;
             let path = st.directories.libraries_dir().join(&artifact_path);
 
-            if !path.exists() || force {
-                if let Some(artifact) = library
+            if (!path.exists() || force)
+                && let Some(artifact) = library
                     .downloads
                     .as_ref()
                     .and_then(|downloads| downloads.artifact.as_ref())
-                    && !artifact.url.is_empty()
-                {
-                    total += artifact.size as u64;
-                }
+                && !artifact.url.is_empty()
+            {
+                total += artifact.size as u64;
             }
         }
     }
@@ -1010,7 +1082,7 @@ fn missing_initial_minecraft_bytes(
         )?)
 }
 
-#[tracing::instrument(skip_all, fields(version = version.id.as_str()))]
+#[tracing::instrument(skip_all, level = "info", fields(version = version.id.as_str()))]
 #[allow(clippy::too_many_arguments)]
 pub async fn download_minecraft(
     st: &State,
@@ -1023,7 +1095,7 @@ pub async fn download_minecraft(
     minecraft_updated: bool,
     reporter: Option<InstallProgressReporter>,
     phase_details: InstallPhaseDetails,
-) -> crate::Result<()> {
+) -> crate::Result<Option<MinecraftDownloadProgress>> {
     tracing::info!("Downloading Minecraft version {}", version.id);
     let progress = if let Some(reporter) = reporter {
         Some(
@@ -1092,15 +1164,11 @@ pub async fn download_minecraft(
             Ok::<_, crate::Error>(())
         }
     }?;
-    if let Some(progress) = &progress {
-        progress.finish().await?;
-    }
-
     tracing::info!("Done downloading Minecraft!");
-    Ok(())
+    Ok(progress)
 }
 
-#[tracing::instrument(skip_all, fields(version = version.id.as_str(), loader = ?loader))]
+#[tracing::instrument(skip_all, level = "info", fields(version = version.id.as_str(), loader = ?loader))]
 
 pub async fn download_version_info(
     st: &State,
@@ -1119,27 +1187,19 @@ pub async fn download_version_info(
         .version_dir(&version_id)
         .join(format!("{version_id}.json"));
 
-    let mut cache_is_current =
+    let cache_is_current =
         loader.is_none() || derived_version_cache_is_current(&path).await;
-    if cache_is_current && mod_loader == ModLoader::NeoForge && path.is_file() {
-        let bytes = io::read(&path).err_into::<crate::Error>().await?;
-        let cached: GameVersionInfo = serde_json::from_slice(&bytes)?;
-        if has_legacy_neoforge_extracts(&cached.libraries) {
-            tracing::info!(version = %version_id, "Refreshing a cached NeoForge profile with obsolete launcher-meta extracts");
-            cache_is_current = false;
-        }
-    }
     let res = if path.exists() && !force.unwrap_or(false) && cache_is_current {
-        let mut info: GameVersionInfo = io::read(&path)
-            .err_into::<crate::Error>()
-            .await
-            .and_then(|ref it| Ok(serde_json::from_slice(it)?))?;
+        let bytes = io::read(&path).err_into::<crate::Error>().await?;
+        let mut info = parse_client_version_json(&path, &bytes)?;
+        let normalized_timestamps =
+            normalize_version_timestamps(version, &mut info);
         let normalized =
             normalize_version_info(mod_loader, &version.id, &mut info, "cache");
         let restored_legacy_arguments =
             restore_legacy_minecraft_arguments(st, version, loader, &mut info)
                 .await?;
-        if normalized || restored_legacy_arguments {
+        if normalized_timestamps || normalized || restored_legacy_arguments {
             write_version_info(&path, serde_json::to_vec(&info)?).await?;
         }
         info
@@ -1169,7 +1229,6 @@ pub async fn download_version_info(
             None,
             None,
             &st.api_semaphore,
-            &st.pool,
         )
         .await
         {
@@ -1188,7 +1247,6 @@ pub async fn download_version_info(
                     None,
                     None,
                     &st.api_semaphore,
-                    &st.pool,
                 )
                 .await
                 {
@@ -1235,7 +1293,6 @@ pub async fn download_version_info(
                     None,
                     None,
                     &st.api_semaphore,
-                    &st.pool,
                 )
                 .await?
             }
@@ -1255,30 +1312,27 @@ pub async fn download_version_info(
                     )
                     .await?;
             }
-            let partial: d::modded::PartialVersionInfo = if mod_loader
-                == ModLoader::OptiFine
-            {
-                crate::launcher::optifine::build_partial_version_info(
-                    st,
-                    &info,
-                    &version.id,
-                    &loader.id,
-                )
-                .await?
-            } else {
-                let preferred = (mod_loader == ModLoader::NeoForge)
-                        .then(|| crate::api::loader_metadata::prefer_official_neoforge_installer(&version.id, loader))
-                        .flatten();
-                crate::api::loader_metadata::resolve_loader_profile(
-                    st,
-                    &version.id,
-                    preferred.as_ref().unwrap_or(loader),
-                )
-                .await?
-            };
+            let partial: d::modded::PartialVersionInfo =
+                if mod_loader == ModLoader::OptiFine {
+                    crate::launcher::optifine::build_partial_version_info(
+                        st,
+                        &info,
+                        &version.id,
+                        &loader.id,
+                    )
+                    .await?
+                } else {
+                    crate::api::loader_metadata::resolve_loader_profile(
+                        st,
+                        &version.id,
+                        loader,
+                    )
+                    .await?
+                };
             info = d::modded::merge_partial_version(partial, info);
         }
 
+        normalize_version_timestamps(version, &mut info);
         normalize_version_info(mod_loader, &version.id, &mut info, "network");
 
         info.id.clone_from(&version_id);
@@ -1300,15 +1354,11 @@ pub async fn download_version_info(
     Ok(res)
 }
 
-fn has_legacy_neoforge_extracts(libraries: &[Library]) -> bool {
-    libraries.iter().any(|library| {
-        library
-            .name
-            .starts_with("com.modrinth.daedalus:neo-installer-extracts:")
-            || library.name.starts_with(
-                "com.modrinth.daedalus:neoforge-installer-extracts:",
-            )
-    })
+fn parse_client_version_json(
+    path: &Path,
+    bytes: &[u8],
+) -> crate::Result<GameVersionInfo> {
+    parse_version_json(path, bytes, false)
 }
 
 pub async fn load_local_version_info(
@@ -1333,16 +1383,86 @@ pub async fn load_local_version_info(
     }
 
     let bytes = io::read(&path).err_into::<crate::Error>().await?;
-    let mut info: GameVersionInfo = serde_json::from_slice(&bytes)?;
+    let mut info = parse_client_version_json(&path, &bytes)?;
+    let normalized_timestamps =
+        normalize_version_timestamps(version, &mut info);
     let normalized =
         normalize_version_info(mod_loader, &version.id, &mut info, "cache");
     let restored_legacy_arguments =
         restore_legacy_minecraft_arguments(st, version, loader, &mut info)
             .await?;
-    if normalized || restored_legacy_arguments {
+    if normalized_timestamps || normalized || restored_legacy_arguments {
         write_version_info(&path, serde_json::to_vec(&info)?).await?;
     }
     Ok(info)
+}
+
+/// Only reusable, fully merged profiles may bypass loader catalog resolution.
+pub(super) async fn try_load_launch_version_info(
+    st: &State,
+    version: &GameVersion,
+    mod_loader: ModLoader,
+    loader: Option<&LoaderVersion>,
+) -> Option<GameVersionInfo> {
+    let version_id = loader.map_or_else(
+        || version.id.clone(),
+        |it| format!("{}-{}", version.id, it.id),
+    );
+    let path = st
+        .directories
+        .version_dir(&version_id)
+        .join(format!("{version_id}.json"));
+    let info =
+        read_launch_profile(&path, &version_id, loader.is_some()).await?;
+    if mod_loader == ModLoader::Forge
+        && let Some(loader) = loader
+    {
+        let coordinate = format!("{}-{}", version.id, loader.id);
+        let legacy_coordinate = format!("{coordinate}-{}", version.id);
+        if !info.libraries.iter().any(|library| {
+            let mut parts = library.name.split(':');
+            parts.next() == Some("net.minecraftforge")
+                && matches!(parts.next(), Some("forge" | "fmlloader"))
+                && parts.next().is_some_and(|value| {
+                    value == coordinate || value == legacy_coordinate
+                })
+        }) {
+            tracing::warn!(%version_id, "Local Forge profile does not match the requested loader");
+            return None;
+        }
+    }
+    match load_local_version_info(st, version, mod_loader, loader).await {
+        Ok(info) => Some(info),
+        Err(error) => {
+            tracing::warn!(%version_id, %error, "Local launch profile could not be loaded; resolving metadata online");
+            None
+        }
+    }
+}
+
+async fn read_launch_profile(
+    path: &Path,
+    version_id: &str,
+    derived: bool,
+) -> Option<GameVersionInfo> {
+    if derived && !derived_version_cache_is_current(path).await {
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    let info = match parse_client_version_json(path, &bytes) {
+        Ok(info) => info,
+        Err(error) => {
+            tracing::warn!(%version_id, %error, "Local launch profile could not be parsed; resolving metadata online");
+            return None;
+        }
+    };
+    if info.id != version_id
+        || info.main_class.trim().is_empty()
+        || info.asset_index.id.is_empty()
+    {
+        return None;
+    }
+    Some(info)
 }
 
 async fn write_version_info(path: &Path, data: Vec<u8>) -> crate::Result<()> {
@@ -1353,10 +1473,18 @@ async fn write_version_info(path: &Path, data: Vec<u8>) -> crate::Result<()> {
     Ok(())
 }
 
-// Bumped when profile merge semantics change. This forces existing loader
-// caches to be regenerated so duplicate Forge/vanilla libraries regain native
-// classifier metadata.
-const DERIVED_VERSION_CACHE_FORMAT: &str = "2";
+/// Bumped when derived loader metadata must be rebuilt from the base profile.
+
+fn normalize_version_timestamps(
+    version: &GameVersion,
+    info: &mut GameVersionInfo,
+) -> bool {
+    let changed =
+        info.release_time != version.release_time || info.time != version.time;
+    info.release_time = version.release_time;
+    info.time = version.time;
+    changed
+}
 
 fn derived_version_cache_marker_path(path: &Path) -> PathBuf {
     path.with_extension("json.axolotl-format")
@@ -1407,7 +1535,7 @@ async fn restore_legacy_minecraft_arguments(
             return Ok(false);
         }
     };
-    let vanilla: GameVersionInfo = match serde_json::from_slice(&bytes) {
+    let vanilla = match parse_client_version_json(&vanilla_path, &bytes) {
         Ok(version_info) => version_info,
         Err(error) => {
             tracing::warn!(
@@ -1454,6 +1582,27 @@ fn normalize_version_info(
     }
 
     let mut changed = !removed.is_empty();
+    // Cleanroom's Foundation bootstrap needs Java 21+. New installers declare
+    // this themselves; older alphas ship no javaVersion at all and would
+    // otherwise inherit vanilla 1.12.2's Java 8 and fail to launch.
+    if loader == ModLoader::Cleanroom
+        && version_info
+            .java_version
+            .as_ref()
+            .is_none_or(|java| java.major_version < 21)
+    {
+        version_info.java_version = Some(d::minecraft::JavaVersion {
+            component: "java-runtime-delta".to_string(),
+            major_version: 21,
+        });
+        tracing::info!(
+            loader = loader.as_meta_str(),
+            game_version,
+            version_info_source,
+            "Raised Cleanroom version profile to Java 21"
+        );
+        changed = true;
+    }
     if version_info
         .libraries
         .iter()
@@ -1511,7 +1660,62 @@ pub fn ensure_local_log_config(
     Ok(())
 }
 
-#[tracing::instrument(skip_all)]
+/// Reports whether an existing client JAR may be reused. `Ok(None)` means the
+/// version metadata carries no hash, so only its presence could be confirmed.
+async fn client_jar_is_intact(
+    path: &Path,
+    expected_sha1: Option<&str>,
+) -> crate::Result<Option<bool>> {
+    let Some(expected_sha1) = expected_sha1 else {
+        return Ok(None);
+    };
+    if expected_sha1.is_empty() {
+        return Ok(None);
+    }
+    let (_, actual_sha1) = sha1_file_async(path).await?;
+    Ok(Some(actual_sha1.eq_ignore_ascii_case(expected_sha1)))
+}
+
+/// Moves a client JAR that failed verification next to itself instead of
+/// deleting it, so the broken file stays available for diagnosis. The moved
+/// file cannot block the replacement download because the downloader commits
+/// atomically.
+async fn move_corrupt_client(path: &Path) -> Option<PathBuf> {
+    static CORRUPT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let file_name = path.file_name()?.to_string_lossy().to_string();
+    let directory = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".corrupt");
+    if let Err(error) = io::create_dir_all(&directory).await {
+        tracing::warn!(
+            directory = %directory.display(),
+            error = %error,
+            "Could not create the corrupt-client directory"
+        );
+        return None;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    let sequence = CORRUPT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let quarantine =
+        directory.join(format!("{file_name}.{stamp:x}-{sequence}.corrupt"));
+    match tokio::fs::rename(path, &quarantine).await {
+        Ok(()) => Some(quarantine),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %error,
+                "Could not move the corrupt client JAR aside"
+            );
+            None
+        }
+    }
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 
 pub async fn download_client(
     st: &State,
@@ -1537,6 +1741,52 @@ pub async fn download_client(
         .directories
         .version_dir(version)
         .join(format!("{version}.jar"));
+
+    // A client JAR that exists is not proof that it is complete: an
+    // interrupted transfer can leave a file of the right length with the wrong
+    // contents, and the client is what the game starts from. Verify the
+    // metadata hash before reusing it.
+    if !force && path.exists() {
+        let reusable = match client_jar_is_intact(
+            &path,
+            Some(&client_download.sha1),
+        )
+        .await
+        {
+            Ok(Some(true)) => true,
+            Ok(Some(false)) => {
+                let quarantine = move_corrupt_client(&path).await;
+                tracing::warn!(
+                    path = %path.display(),
+                    quarantined_to = ?quarantine,
+                    "Cached client JAR failed its SHA-1 check; downloading a replacement"
+                );
+                false
+            }
+            Ok(None) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    "Client JAR has no checksum metadata; reusing the cached file without strong validation"
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %error,
+                    "Could not verify the cached client JAR; downloading a replacement"
+                );
+                false
+            }
+        };
+        if reusable {
+            tracing::debug!("Reusing verified client for version {version}");
+            if let Some(loading_bar) = loading_bar {
+                emit_loading(loading_bar, 9.0, None)?;
+            }
+            return Ok(());
+        }
+    }
 
     if !path.exists() || force {
         let context = InstallErrorContext::new("download Minecraft client")
@@ -1584,7 +1834,7 @@ pub async fn download_client(
     Ok(())
 }
 
-#[tracing::instrument(skip_all)]
+#[tracing::instrument(skip_all, level = "info")]
 
 pub async fn download_assets_index(
     st: &State,
@@ -1681,6 +1931,26 @@ struct FallbackAsset {
     resource_path: PathBuf,
     legacy_resource_paths: Vec<PathBuf>,
     logical_items: u32,
+    needs_network: bool,
+}
+
+fn fallback_batch_asset(item: H2BatchAsset) -> FallbackAsset {
+    FallbackAsset {
+        name: item.sha1.clone(),
+        // Resolve the policy from the declared official URL again. A selected
+        // batch mirror must not become the authority of a fallback request.
+        url: format!(
+            "https://resources.download.minecraft.net/{}/{}",
+            &item.sha1[..2],
+            item.sha1
+        ),
+        hash: item.sha1,
+        size: item.size,
+        resource_path: item.destination,
+        legacy_resource_paths: item.legacy_destinations,
+        logical_items: item.logical_items,
+        needs_network: true,
+    }
 }
 
 fn build_fallback_asset(
@@ -1705,19 +1975,35 @@ fn build_fallback_asset(
             ),
         ],
         logical_items: 1,
+        needs_network: false,
     }
 }
 
-fn build_fallback_asset_from_batch(item: H2BatchAsset) -> FallbackAsset {
-    FallbackAsset {
-        name: item.sha1.clone(),
-        hash: item.sha1,
-        size: item.size,
-        url: item.original_url,
-        resource_path: item.destination,
-        legacy_resource_paths: item.legacy_destinations,
-        logical_items: item.logical_items,
+/// Coalesce every fallback that writes the same physical object. This is
+/// especially important for legacy indexes, where several logical names can
+/// share one hash: concurrent local-reuse tasks would otherwise race on the
+/// same `.part` and destination paths.
+fn coalesce_fallback_assets(items: Vec<FallbackAsset>) -> Vec<FallbackAsset> {
+    let mut positions: HashMap<(PathBuf, String, u64), usize> = HashMap::new();
+    let mut coalesced: Vec<FallbackAsset> = Vec::new();
+    for mut item in items {
+        let key = (item.resource_path.clone(), item.hash.clone(), item.size);
+        if let Some(&position) = positions.get(&key) {
+            let existing = &mut coalesced[position];
+            existing.logical_items =
+                existing.logical_items.saturating_add(item.logical_items);
+            existing.needs_network |= item.needs_network;
+            for legacy in item.legacy_resource_paths.drain(..) {
+                if !existing.legacy_resource_paths.contains(&legacy) {
+                    existing.legacy_resource_paths.push(legacy);
+                }
+            }
+        } else {
+            positions.insert(key, coalesced.len());
+            coalesced.push(item);
+        }
     }
+    coalesced
 }
 
 /// Coalesce index aliases that refer to one physical object. The key includes
@@ -1746,7 +2032,7 @@ fn coalesce_batch_assets(items: Vec<H2BatchAsset>) -> Vec<H2BatchAsset> {
     coalesced
 }
 
-#[tracing::instrument(skip_all)]
+#[tracing::instrument(skip_all, level = "info")]
 #[allow(clippy::too_many_arguments)]
 pub async fn download_assets(
     st: &State,
@@ -1759,6 +2045,8 @@ pub async fn download_assets(
     progress: Option<MinecraftDownloadProgress>,
 ) -> crate::Result<()> {
     tracing::debug!("Loading assets");
+    let asset_download_semaphore =
+        FetchSemaphore(tokio::sync::Semaphore::new(ASSET_BATCH_CONCURRENCY));
     let num_futs = index.objects.len();
     let per_file_fraction = if num_futs > 0 {
         loading_amount / num_futs as f64
@@ -1767,13 +2055,12 @@ pub async fn download_assets(
     };
 
     // Partition assets: batch downloads (object missing), legacy-only copies
-    // (object present, legacy missing), and per-file fallbacks (local reuse,
-    // no batch route, or failed batch items).
+    // (object present, legacy missing), and local reuse fallbacks.
     let mut batch_items = Vec::new();
     let mut legacy_copies = Vec::new();
     let mut fallback_assets = Vec::new();
     let mut skipped_count = 0_u64;
-    for (name, asset) in index.objects.iter() {
+    for (name, asset) in &index.objects {
         let hash = &asset.hash;
         let resource_path = st.directories.object_dir(hash);
         let legacy_resource_path = st
@@ -1782,9 +2069,12 @@ pub async fn download_assets(
             .join(name.replace('/', &String::from(std::path::MAIN_SEPARATOR)));
         let should_fetch_object =
             force || !asset_file_is_usable(&resource_path, asset.size as u64);
-        let should_fetch_legacy = (with_legacy
-            && !asset_file_is_usable(&legacy_resource_path, asset.size as u64))
-            || force;
+        let should_fetch_legacy = with_legacy
+            && (force
+                || !asset_file_is_usable(
+                    &legacy_resource_path,
+                    asset.size as u64,
+                ));
 
         if should_fetch_object {
             let local_candidate = !force
@@ -1802,7 +2092,6 @@ pub async fn download_assets(
                     sub_hash = &hash[..2]
                 );
                 batch_items.push(H2BatchAsset {
-                    original_url: url.clone(),
                     url,
                     destination: resource_path,
                     legacy_destinations: should_fetch_legacy
@@ -1823,6 +2112,23 @@ pub async fn download_assets(
 
     let mut batch_items = coalesce_batch_assets(batch_items);
 
+    if st.force_multiconnection_downloads()
+        && batch_items
+            .iter()
+            .filter(|item| item.size >= BULK_SEGMENTED_DOWNLOAD_THRESHOLD)
+            .take(MIN_EXPERIMENTAL_BATCH_FILES)
+            .count()
+            >= MIN_EXPERIMENTAL_BATCH_FILES
+    {
+        fallback_assets.extend(
+            batch_items
+                .extract_if(.., |item| {
+                    item.size >= BULK_SEGMENTED_DOWNLOAD_THRESHOLD
+                })
+                .map(fallback_batch_asset),
+        );
+    }
+
     // Batch-download the object files over a single shared HTTP/2 connection:
     // hundreds of concurrent multiplexed streams, one connection per
     // authority — never one connection per file.
@@ -1834,8 +2140,7 @@ pub async fn download_assets(
             ResourceClass::MinecraftAsset,
             source_mode,
         );
-        let apply_native_policy = crate::util::download::active_engine()
-            != crate::util::download::DownloadEngine::XmclCompat;
+        let apply_native_policy = true;
         if apply_native_policy {
             let probe_request =
                 DownloadRequest::new(&first_url, ResourceClass::MinecraftAsset)
@@ -1846,7 +2151,7 @@ pub async fn download_assets(
             prepare_native_download_routes(
                 &probe_request,
                 &mut routes,
-                &st.fetch_semaphore,
+                &asset_download_semaphore,
             )
             .await;
         }
@@ -1877,11 +2182,8 @@ pub async fn download_assets(
             let (batch_items, rerouted_items): (Vec<_>, Vec<_>) = batch_items
                 .into_iter()
                 .partition(|item| url_authority(&item.url) == route_authority);
-            fallback_assets.extend(
-                rerouted_items
-                    .into_iter()
-                    .map(build_fallback_asset_from_batch),
-            );
+            fallback_assets
+                .extend(rerouted_items.into_iter().map(fallback_batch_asset));
             let callback = {
                 let progress = progress.clone();
                 let loading_bar = loading_bar.cloned();
@@ -1890,14 +2192,13 @@ pub async fn download_assets(
                     let loading_bar = loading_bar.clone();
                     Box::pin(async move {
                         for _ in 0..item.logical_items {
-                            if let Some(progress) = &progress {
-                                if let Err(error) = progress.add_bytes(item.size).await {
+                            if let Some(progress) = &progress
+                                && let Err(error) = progress.add_bytes(item.size).await {
                                     tracing::warn!(
                                         error = %error,
                                         "Failed to record batch asset bytes"
                                     );
                                 }
-                            }
                             if let Some(loading_bar) = &loading_bar {
                                 let _ = emit_loading(loading_bar, per_file_fraction, None);
                             }
@@ -1905,100 +2206,89 @@ pub async fn download_assets(
                     })
                 }
             };
-            let failed = download_asset_batch_via_h2(
+            let unresolved = download_asset_batch_via_h2(
                 &route,
                 batch_items,
                 ASSET_BATCH_CONCURRENCY,
                 apply_native_policy,
-                apply_native_policy.then_some(&st.fetch_semaphore),
                 callback,
             )
             .await?;
-            if !failed.is_empty() {
-                tracing::warn!(
-                    items = failed.len(),
-                    source = route.source.as_str(),
-                    "Falling back to per-file downloads for {} batch-failed Minecraft assets on route {}",
-                    failed.len(),
-                    route.source.as_str(),
-                );
-                fallback_assets.extend(
-                    failed.into_iter().map(build_fallback_asset_from_batch),
-                );
-            }
+            fallback_assets
+                .extend(unresolved.into_iter().map(fallback_batch_asset));
         } else {
-            // No route could be resolved; fall back to per-file for all.
-            fallback_assets.extend(
-                batch_items.into_iter().map(build_fallback_asset_from_batch),
-            );
+            fallback_assets
+                .extend(batch_items.into_iter().map(fallback_batch_asset));
         }
     }
 
     // Legacy copies for assets whose object is already on disk.
     futures::stream::iter(legacy_copies)
         .map(Ok::<_, crate::Error>)
-        .try_for_each_concurrent(
-            crate::util::download::task_concurrency_limit(st),
-            |(name, asset)| {
-                let progress = progress.clone();
-                async move {
-                    let resource_path = st.directories.object_dir(&asset.hash);
-                    let legacy_resource_path =
-                        st.directories.legacy_assets_dir().join(name.replace(
-                            '/',
-                            &String::from(std::path::MAIN_SEPARATOR),
-                        ));
-                    crate::util::fetch::copy(
-                        &resource_path,
-                        &legacy_resource_path,
-                        &st.io_semaphore,
-                    )
-                    .await?;
-                    if let Some(progress) = &progress {
-                        progress.add_bytes(asset.size as u64).await?;
-                    }
-                    if let Some(loading_bar) = loading_bar {
-                        emit_loading(loading_bar, per_file_fraction, None)?;
-                    }
-                    Ok::<_, crate::Error>(())
+        .try_for_each_concurrent(ASSET_BATCH_CONCURRENCY, |(name, asset)| {
+            let progress = progress.clone();
+            async move {
+                let resource_path = st.directories.object_dir(&asset.hash);
+                let legacy_resource_path =
+                    st.directories.legacy_assets_dir().join(name.replace(
+                        '/',
+                        &String::from(std::path::MAIN_SEPARATOR),
+                    ));
+                crate::util::fetch::copy(
+                    &resource_path,
+                    &legacy_resource_path,
+                    &st.io_semaphore,
+                )
+                .await?;
+                if let Some(progress) = &progress {
+                    progress.add_bytes(asset.size as u64).await?;
                 }
-            },
-        )
+                if let Some(loading_bar) = loading_bar {
+                    emit_loading(loading_bar, per_file_fraction, None)?;
+                }
+                Ok::<_, crate::Error>(())
+            }
+        })
         .await?;
 
-    // Per-file fallback path: local runtime reuse, no batch route, or batch
-    // failures. Runs concurrently (same budget as the original scheduler) so
-    // import flows are not serialised.
+    // The batch returns only unresolved physical objects. Completed objects
+    // have already reported progress and never enter this path, even on force.
+    let fallback_assets = coalesce_fallback_assets(fallback_assets);
     if !fallback_assets.is_empty() {
-        let limit =
-            crate::util::download::single_authority_task_concurrency_limit(st)
-                .unwrap_or(ASSET_BATCH_CONCURRENCY);
+        let mut remaining_network_assets = fallback_assets
+            .iter()
+            .filter(|item| item.needs_network)
+            .count();
         futures::stream::iter(fallback_assets)
-            .map(Ok::<FallbackAsset, crate::Error>)
-            .try_for_each_concurrent(limit, |item| {
+            .map(|item| {
+                let remaining = if item.needs_network {
+                    let remaining = remaining_network_assets;
+                    remaining_network_assets -= 1;
+                    remaining
+                } else {
+                    0
+                };
+                Ok::<_, crate::Error>((item, remaining))
+            })
+            .try_for_each_concurrent(st.download_concurrency().clamp(1, ASSET_BATCH_CONCURRENCY), |(item, remaining_batch_files)| {
                 let progress = progress.clone();
                 async move {
                     let resource_path = &item.resource_path;
                     let hash = &item.hash;
                     let name = &item.name;
                     let should_fetch_object = force
-                        || !asset_file_is_usable(resource_path, item.size);
+                        || !verified_asset_is_usable(resource_path, hash, item.size).await?;
                     let legacy_resource_paths = item
                         .legacy_resource_paths
                         .iter()
                         .filter(|path| {
-                            force
-                                || (with_legacy
-                                    && !asset_file_is_usable(path, item.size))
+                            with_legacy
+                                && (force
+                                    || !asset_file_is_usable(path, item.size))
                         })
                         .collect::<Vec<_>>();
                     let should_fetch_legacy = !legacy_resource_paths.is_empty();
-                    let fetch_progress =
-                        if should_fetch_object || should_fetch_legacy {
-                            progress.clone()
-                        } else {
-                            None
-                        };
+                    let fetch_progress = should_fetch_object.then(|| progress.clone()).flatten();
                     if should_fetch_object {
                         let context = InstallErrorContext::new(
                             "download Minecraft asset",
@@ -2017,7 +2307,7 @@ pub async fn download_assets(
                             context.clone(),
                             force,
                             || {
-                                download_minecraft_file(
+                                download_minecraft_file_with_semaphore(
                                     st,
                                     &item.url,
                                     Some(hash),
@@ -2028,21 +2318,21 @@ pub async fn download_assets(
                                     force,
                                     fetch_progress.clone(),
                                     context,
+                                    &st.download_semaphore,
+                                    remaining_batch_files,
                                 )
                             },
                         )
                         .await?;
+                        // Both local reuse and the downloader verify SHA-1.
+                        // Assets additionally require their declared size.
+                        if tokio::fs::metadata(resource_path).await?.len() != item.size {
+                            return Err(crate::ErrorKind::OtherError("Downloaded Minecraft asset failed size validation".into()).into());
+                        }
                         if reused {
                             tracing::trace!("Reused asset with hash {hash}");
                         } else {
                             tracing::trace!("Fetched asset with hash {hash}");
-                        }
-                        if item.logical_items > 1
-                            && let Some(progress) = &fetch_progress
-                        {
-                            for _ in 1..item.logical_items {
-                                progress.add_bytes(item.size).await?;
-                            }
                         }
                     }
                     if should_fetch_legacy {
@@ -2053,14 +2343,15 @@ pub async fn download_assets(
                                 &st.io_semaphore,
                             )
                             .await?;
-                            if !should_fetch_object
-                                && let Some(progress) = &fetch_progress
-                            {
-                                progress.add_bytes(item.size).await?;
-                            }
                             tracing::trace!(
                                 "Copied legacy asset with hash {hash}"
                             );
+                        }
+                    }
+
+                    if let Some(progress) = &progress {
+                        for _ in fallback_progress_units(item.logical_items, should_fetch_object) {
+                            progress.add_bytes(item.size).await?;
                         }
                     }
 
@@ -2088,7 +2379,94 @@ pub async fn download_assets(
     Ok(())
 }
 
-#[tracing::instrument(skip_all, fields(version))]
+fn fallback_progress_units(
+    logical_items: u32,
+    fetched: bool,
+) -> std::ops::Range<u32> {
+    u32::from(fetched)..logical_items
+}
+
+pub(super) async fn ensure_launch_freetype(
+    st: &State,
+    libraries_dir: &Path,
+    libraries: &[Library],
+    game_version: &str,
+    java_arch: &str,
+    minecraft_updated: bool,
+) -> crate::Result<()> {
+    let mut checked = HashSet::new();
+    let mut downloads = Vec::new();
+    for library in libraries {
+        if !super::freetype::is_patched_library(library)
+            || library.rules.as_deref().is_some_and(|rules| {
+                !parse_rules(
+                    rules,
+                    java_arch,
+                    &QuickPlayType::None,
+                    minecraft_updated,
+                )
+            })
+            || !checked.insert(&library.name)
+        {
+            continue;
+        }
+        let artifact = library
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.artifact.as_ref())
+            .ok_or_else(|| {
+                crate::ErrorKind::LauncherError(format!(
+                    "Missing download metadata for updated FreeType library {}",
+                    library.name
+                ))
+            })?;
+        downloads.push(artifact);
+    }
+    ensure_freetype_artifacts(st, libraries_dir, downloads, game_version).await
+}
+
+pub(super) async fn ensure_freetype_artifacts<'a>(
+    st: &State,
+    libraries_dir: &Path,
+    artifacts: impl IntoIterator<Item = &'a LibraryDownload>,
+    game_version: &str,
+) -> crate::Result<()> {
+    futures::future::try_join_all(artifacts.into_iter().map(
+        |artifact| async move {
+            let relative = artifact.path.as_deref().ok_or_else(|| {
+                crate::ErrorKind::LauncherError(
+                    "FreeType replacement has no artifact path".into(),
+                )
+            })?;
+            let destination = libraries_dir.join(relative);
+            let sha1 = Some(artifact.sha1.as_str());
+            let size = Some(artifact.size as u64);
+            let context = InstallErrorContext::new("update Minecraft FreeType")
+                .minecraft_version(game_version.to_owned())
+                .file_path(relative.to_owned())
+                .target_path(destination.display().to_string())
+                .build();
+            download_minecraft_file(
+                st,
+                &artifact.url,
+                sha1,
+                size,
+                &destination,
+                ResourceClass::MinecraftLibrary,
+                ContentValidation::Jar,
+                false,
+                None,
+                context,
+            )
+            .await?;
+            Ok::<_, crate::Error>(())
+        },
+    ))
+    .await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all, level = "info", fields(version))]
 #[allow(clippy::too_many_arguments)]
 pub async fn download_libraries(
     st: &State,
@@ -2145,8 +2523,8 @@ pub async fn download_libraries(
 
     let num_files = tasks.len();
     loading_try_for_each_concurrent(
-		stream::iter(tasks).map(Ok::<LibraryDownloadTask<'_>, crate::Error>),
-		crate::util::download::task_concurrency_limit(&st),
+        stream::iter(tasks).map(Ok::<LibraryDownloadTask<'_>, crate::Error>),
+        crate::util::download::task_concurrency_limit(st),
         loading_bar,
         loading_amount,
         num_files,
@@ -2281,6 +2659,8 @@ pub async fn download_libraries(
                                     force,
                                     progress.clone(),
                                     context,
+                                    &st.download_semaphore,
+                                    0,
                                 )
                             },
                         )
@@ -2458,6 +2838,8 @@ pub async fn download_libraries(
                                         force,
                                         progress.clone(),
                                         context,
+                                        &st.download_semaphore,
+                                        0,
                                     )
                                 },
                             )
@@ -2559,7 +2941,7 @@ fn native_libraries_to_download<'a>(
     Ok(result)
 }
 
-#[tracing::instrument(skip_all)]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn download_log_config(
     st: &State,
     local_source: Option<&LocalRuntimeSource>,
@@ -2584,7 +2966,15 @@ pub async fn download_log_config(
 
     let path = st.directories.log_configs_dir().join(&log_download.id);
 
-    if !path.exists() || force {
+    if force
+        || !verified_asset_is_usable(
+            &path,
+            &log_download.sha1,
+            log_download.size as u64,
+        )
+        .await?
+    {
+        let urls = log_config_urls(&log_download.url, &log_download.sha1);
         let context = InstallErrorContext::new("download Minecraft log config")
             .minecraft_version(version_info.id.clone())
             .file_path(log_download.id.clone())
@@ -2601,9 +2991,9 @@ pub async fn download_log_config(
             context.clone(),
             force,
             || {
-                download_minecraft_file(
+                download_minecraft_file_with_candidates(
                     st,
-                    &log_download.url,
+                    &urls,
                     Some(&log_download.sha1),
                     Some(log_download.size as u64),
                     &path,
@@ -2612,6 +3002,8 @@ pub async fn download_log_config(
                     force,
                     progress.clone(),
                     context,
+                    &st.download_semaphore,
+                    0,
                 )
             },
         )
@@ -2630,28 +3022,417 @@ pub async fn download_log_config(
     Ok(true)
 }
 
+/// Both Mojang object hosts serve the same immutable XML. A mirror can be
+/// missing this object even when the other official endpoint is healthy.
+fn log_config_urls(url: &str, sha1: &str) -> Vec<String> {
+    use crate::util::download::constants::{
+        FETCH_LAUNCHER_MOJANG_COM, FETCH_PISTON_DATA_MOJANG_COM,
+    };
+
+    let mut urls = vec![url.to_owned()];
+    if sha1.len() != 40 || !sha1.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return urls;
+    }
+    for (source, alternate) in [
+        (FETCH_PISTON_DATA_MOJANG_COM, FETCH_LAUNCHER_MOJANG_COM),
+        (FETCH_LAUNCHER_MOJANG_COM, FETCH_PISTON_DATA_MOJANG_COM),
+    ] {
+        if let Some(name) =
+            url.strip_prefix(&format!("https://{source}/v1/objects/{sha1}/"))
+            && name.ends_with(".xml")
+            && name.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'.' | b'-' | b'_')
+            })
+        {
+            urls.push(format!("https://{alternate}/v1/objects/{sha1}/{name}"));
+            break;
+        }
+    }
+    urls
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::launcher::natives::prepare_native_libraries as prepare_test_natives;
 
+    #[test]
+    fn log_config_retries_only_matching_public_mojang_objects() {
+        let hash = "39384bd14c0606d812afec88d8aff595b2587dd9";
+        let object = format!("/v1/objects/{hash}/client-1.21.2.xml");
+        let primary = format!("https://piston-data.mojang.com{object}");
+        let alternate = format!("https://launcher.mojang.com{object}");
+        assert_eq!(
+            log_config_urls(&primary, hash),
+            [primary.clone(), alternate.clone()]
+        );
+        assert_eq!(
+            log_config_urls(&alternate, hash),
+            [alternate, primary.clone()]
+        );
+        for url in [
+            format!("https://other.example{object}"),
+            format!("{primary}?token=private"),
+            primary.replace(hash, &"0".repeat(40)),
+            primary.replace("client-", "extra/client-"),
+        ] {
+            assert_eq!(log_config_urls(&url, hash), [url]);
+        }
+    }
+
+    async fn client_sha1(bytes: &[u8]) -> String {
+        sha1_async(bytes.to_vec().into()).await.expect("hash")
+    }
+
+    #[tokio::test]
+    async fn an_existing_client_jar_with_the_wrong_contents_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("1.20.1.jar");
+        let good = b"a complete client jar".as_slice();
+        let truncated = b"a complete client".as_slice();
+        tokio::fs::write(&path, truncated).await.unwrap();
+
+        assert_eq!(
+            client_jar_is_intact(&path, Some(&client_sha1(good).await))
+                .await
+                .unwrap(),
+            Some(false),
+            "a wrong-content cache entry must not be reused"
+        );
+        assert_eq!(
+            client_jar_is_intact(&path, Some(&client_sha1(truncated).await))
+                .await
+                .unwrap(),
+            Some(true),
+            "an intact cache entry is reusable"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_client_jar_without_metadata_hash_is_not_strongly_verified() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("1.20.1.jar");
+        tokio::fs::write(&path, b"client").await.unwrap();
+
+        assert_eq!(client_jar_is_intact(&path, None).await.unwrap(), None);
+        assert_eq!(
+            client_jar_is_intact(&path, Some("")).await.unwrap(),
+            None,
+            "an empty hash must not be reported as a verified file"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_client_jar_is_moved_aside_instead_of_deleted() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("1.20.1.jar");
+        tokio::fs::write(&path, b"broken").await.unwrap();
+
+        let quarantine =
+            move_corrupt_client(&path).await.expect("quarantine file");
+
+        assert!(!path.exists(), "the broken file leaves its original path");
+        assert_eq!(tokio::fs::read(&quarantine).await.unwrap(), b"broken");
+        assert!(
+            quarantine.starts_with(directory.path().join(".corrupt")),
+            "the file stays beside its version directory"
+        );
+    }
+
     fn urls(values: &[&str]) -> Option<Vec<String>> {
         Some(values.iter().map(|value| (*value).to_string()).collect())
     }
 
+    fn version_info_with_java(
+        java: Option<d::minecraft::JavaVersion>,
+    ) -> GameVersionInfo {
+        let mut info: GameVersionInfo = serde_json::from_value(serde_json::json!({
+            "assetIndex": {"id": "1.12", "sha1": "", "size": 0, "totalSize": 0, "url": ""},
+            "assets": "1.12",
+            "downloads": {},
+            "id": "1.12.2",
+            "libraries": [],
+            "mainClass": "net.minecraft.client.main.Main",
+            "minimumLauncherVersion": 21,
+            "releaseTime": "2026-01-01T00:00:00+00:00",
+            "time": "2026-01-01T00:00:00+00:00",
+            "type": "release"
+        }))
+        .unwrap();
+        info.java_version = java;
+        info
+    }
+
     #[test]
-    fn recognizes_obsolete_neoforge_extraction_profiles() {
-        for name in [
-            "com.modrinth.daedalus:neo-installer-extracts:21.1.233:client@lzma",
-            "com.modrinth.daedalus:neoforge-installer-extracts:21.1.233:client@lzma",
-        ] {
-            let library: Library =
-                serde_json::from_value(serde_json::json!({"name": name}))
+    fn cached_client_json_reports_bad_argument_without_its_value() {
+        let mut document =
+            serde_json::to_value(version_info_with_java(None)).unwrap();
+        document["arguments"] = serde_json::json!({
+            "game": ["--username", {"value": ["private-test-token", false]}]
+        });
+        let path = Path::new("versions/client/client.json");
+        let error = parse_client_version_json(
+            path,
+            &serde_json::to_vec(&document).unwrap(),
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(&path.display().to_string()));
+        assert!(message.contains("arguments.game[1]"));
+        assert!(!message.contains("private-test-token"));
+    }
+
+    #[test]
+    fn cleanroom_without_java_version_is_raised_to_java_21() {
+        let mut info = version_info_with_java(None);
+        assert!(normalize_version_info(
+            ModLoader::Cleanroom,
+            "1.12.2",
+            &mut info,
+            "network",
+        ));
+        let java = info.java_version.expect("java version pinned");
+        assert_eq!(java.major_version, 21);
+        assert_eq!(java.component, "java-runtime-delta");
+    }
+
+    #[tokio::test]
+    async fn cached_loader_timestamps_are_corrected_online_and_offline() {
+        let temp = tempfile::tempdir().unwrap();
+        let directories = crate::state::DirectoryInfo {
+            settings_dir: temp.path().join("settings"),
+            config_dir: temp.path().join("config"),
+            app_identifier: "test".to_string(),
+        };
+        std::fs::create_dir_all(directories.instances_dir()).unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        let state = crate::state::test_state(directories, pool).await.unwrap();
+        let version: GameVersion = serde_json::from_value(serde_json::json!({
+            "id": "1.12.2", "type": "release", "url": "invalid://no-network",
+            "releaseTime": "2017-09-18T08:39:46Z", "time": "2021-12-15T15:04:05Z",
+            "sha1": "", "complianceLevel": 0
+        })).unwrap();
+        let loader: LoaderVersion = serde_json::from_value(serde_json::json!({
+            "id": "test-loader", "stable": true, "url": "invalid://no-network"
+        }))
+        .unwrap();
+        let path = state
+            .directories
+            .version_dir("1.12.2-test-loader")
+            .join("1.12.2-test-loader.json");
+        for offline in [false, true] {
+            let mut info = version_info_with_java(None);
+            info.id = "1.12.2-test-loader".to_string();
+            write_version_info(&path, serde_json::to_vec(&info).unwrap())
+                .await
+                .unwrap();
+            if offline {
+                io::write(derived_version_cache_marker_path(&path), "3")
+                    .await
                     .unwrap();
-            assert!(has_legacy_neoforge_extracts(&[library]));
+            } else {
+                write_derived_version_cache_marker(&path).await.unwrap();
+            }
+            let mut loaded = if offline {
+                load_local_version_info(
+                    &state,
+                    &version,
+                    ModLoader::Forge,
+                    Some(&loader),
+                )
+                .await
+            } else {
+                download_version_info(
+                    &state,
+                    &version,
+                    ModLoader::Forge,
+                    Some(&loader),
+                    None,
+                    None,
+                    None,
+                )
+                .await
+            }
+            .unwrap();
+            assert_eq!(loaded.release_time, version.release_time);
+            assert_eq!(loaded.time, version.time);
+            let saved: GameVersionInfo =
+                serde_json::from_slice(&io::read(&path).await.unwrap())
+                    .unwrap();
+            assert_eq!(saved.release_time, version.release_time);
+            assert_eq!(saved.time, version.time);
+            assert!(!normalize_version_timestamps(&version, &mut loaded));
+            assert_eq!(derived_version_cache_is_current(&path).await, !offline);
         }
-        let other: Library = serde_json::from_value(serde_json::json!({"name": "com.modrinth.daedalus:forge-installer-extracts:1:client@lzma"})).unwrap();
-        assert!(!has_legacy_neoforge_extracts(&[other]));
+    }
+
+    #[tokio::test]
+    async fn installed_forge_profile_is_validated_without_loader_catalogs() {
+        let temp = tempfile::tempdir().unwrap();
+        let directories = crate::state::DirectoryInfo {
+            settings_dir: temp.path().join("settings"),
+            config_dir: temp.path().join("config"),
+            app_identifier: "test".into(),
+        };
+        std::fs::create_dir_all(directories.instances_dir()).unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        let state = crate::state::test_state(directories, pool).await.unwrap();
+        let version: GameVersion = serde_json::from_value(serde_json::json!({
+            "id":"1.20.1", "type":"release", "url":"invalid://no-network",
+            "releaseTime":"2023-06-12T13:25:51Z", "time":"2023-06-12T13:25:51Z",
+            "sha1":"", "complianceLevel":1
+        }))
+        .unwrap();
+        let loader: LoaderVersion = serde_json::from_value(serde_json::json!({
+            "id":"47.4.28", "stable":false, "url":""
+        }))
+        .unwrap();
+        let path = state
+            .directories
+            .version_dir("1.20.1-47.4.28")
+            .join("1.20.1-47.4.28.json");
+        let mut info = version_info_with_java(None);
+        info.id = "1.20.1-47.4.28".into();
+        info.main_class = "cpw.mods.bootstraplauncher.BootstrapLauncher".into();
+        info.libraries = vec![
+            serde_json::from_value(serde_json::json!({
+                "name":"net.minecraftforge:forge:1.20.1-47.4.28:universal"
+            }))
+            .unwrap(),
+        ];
+        assert!(
+            try_load_launch_version_info(
+                &state,
+                &version,
+                ModLoader::Forge,
+                Some(&loader)
+            )
+            .await
+            .is_none()
+        );
+        write_version_info(&path, serde_json::to_vec(&info).unwrap())
+            .await
+            .unwrap();
+        assert!(
+            try_load_launch_version_info(
+                &state,
+                &version,
+                ModLoader::Forge,
+                Some(&loader)
+            )
+            .await
+            .is_none()
+        );
+        write_derived_version_cache_marker(&path).await.unwrap();
+        let loaded = try_load_launch_version_info(
+            &state,
+            &version,
+            ModLoader::Forge,
+            Some(&loader),
+        )
+        .await
+        .unwrap();
+        assert_eq!(loaded.id, "1.20.1-47.4.28");
+        assert_eq!(loaded.main_class, info.main_class);
+        assert_eq!(loaded.release_time, version.release_time);
+        let (selected, launch_info) =
+            crate::launcher::load_managed_launch_profile(
+                &state,
+                &version,
+                ModLoader::Forge,
+                Some("47.4.28"),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(selected.unwrap().id, "47.4.28");
+        assert_eq!(launch_info.id, "1.20.1-47.4.28");
+        for bad in ["{", "{}"] {
+            write_version_info(&path, bad.as_bytes().to_vec())
+                .await
+                .unwrap();
+            assert!(
+                try_load_launch_version_info(
+                    &state,
+                    &version,
+                    ModLoader::Forge,
+                    Some(&loader)
+                )
+                .await
+                .is_none()
+            );
+        }
+        for variant in 0..4 {
+            let mut invalid: GameVersionInfo =
+                serde_json::from_value(serde_json::to_value(&info).unwrap())
+                    .unwrap();
+            match variant {
+                0 => invalid.id = "1.20.1-47.4.22".into(),
+                1 => invalid.main_class.clear(),
+                2 => invalid.libraries.clear(),
+                _ => {
+                    invalid.libraries[0].name =
+                        "net.minecraftforge:forge:1.20.1-47.4.22:universal"
+                            .into()
+                }
+            }
+            write_version_info(&path, serde_json::to_vec(&invalid).unwrap())
+                .await
+                .unwrap();
+            assert!(
+                try_load_launch_version_info(
+                    &state,
+                    &version,
+                    ModLoader::Forge,
+                    Some(&loader)
+                )
+                .await
+                .is_none(),
+                "variant {variant}"
+            );
+        }
+    }
+
+    #[test]
+    fn cleanroom_installer_declared_java_is_preserved() {
+        let mut info =
+            version_info_with_java(Some(d::minecraft::JavaVersion {
+                component: "java-runtime-epsilon".to_string(),
+                major_version: 25,
+            }));
+        assert!(!normalize_version_info(
+            ModLoader::Cleanroom,
+            "1.12.2",
+            &mut info,
+            "network",
+        ));
+        assert_eq!(
+            info.java_version.as_ref().map(|java| java.major_version),
+            Some(25)
+        );
+    }
+
+    #[test]
+    fn vanilla_stays_on_inherited_java_runtime() {
+        let mut info = version_info_with_java(None);
+        assert!(!normalize_version_info(
+            ModLoader::Vanilla,
+            "1.12.2",
+            &mut info,
+            "network",
+        ));
+        assert!(info.java_version.is_none());
     }
 
     #[test]
@@ -2660,8 +3441,6 @@ mod tests {
         let first_legacy = PathBuf::from("resources/first");
         let second_legacy = PathBuf::from("resources/second");
         let make_item = |legacy_destinations| H2BatchAsset {
-            original_url: "https://resources.download.minecraft.net/ab/abcdef"
-                .into(),
             url: "https://resources.download.minecraft.net/ab/abcdef".into(),
             destination: destination.clone(),
             legacy_destinations,
@@ -2687,9 +3466,6 @@ mod tests {
     fn batch_assets_do_not_coalesce_different_integrity_contracts() {
         let destination = PathBuf::from("assets/objects/ab/object");
         let make_item = |sha1: &str, size| H2BatchAsset {
-            original_url: format!(
-                "https://resources.download.minecraft.net/ab/{sha1}"
-            ),
             url: format!("https://resources.download.minecraft.net/ab/{sha1}"),
             destination: destination.clone(),
             legacy_destinations: Vec::new(),
@@ -2710,28 +3486,96 @@ mod tests {
     }
 
     #[test]
-    fn batch_fallback_restores_official_asset_route_after_mirror_failure() {
-        let official = "https://resources.download.minecraft.net/14/14b3534e2622470a71dbe69474c15e6a233cc1c6";
-        let item = H2BatchAsset {
-            original_url: official.into(),
-            url: "https://bmclapi2.bangbang93.com/assets/14/14b3534e2622470a71dbe69474c15e6a233cc1c6"
-                .into(),
-            destination: PathBuf::from("assets/objects/14/hash"),
-            legacy_destinations: Vec::new(),
-            sha1: "14b3534e2622470a71dbe69474c15e6a233cc1c6".into(),
-            size: 42,
-            logical_items: 1,
+    fn fallback_assets_coalesce_aliases_and_keep_legacy_targets() {
+        let destination = PathBuf::from("assets/objects/85/hash");
+        let first_legacy = PathBuf::from("resources/sound/liquid/splash2.ogg");
+        let second_legacy =
+            PathBuf::from("resources/sounds/liquid/splash2.ogg");
+        let make_item = |name: &str, legacy_resource_paths: Vec<PathBuf>| {
+            FallbackAsset {
+                name: name.into(),
+                hash: "857abbbfb58186c2f1b5510a4072630950e518f6".into(),
+                size: 36_747,
+            url: "https://resources.download.minecraft.net/85/857abbbfb58186c2f1b5510a4072630950e518f6".into(),
+            resource_path: destination.clone(),
+                legacy_resource_paths,
+                logical_items: 1,
+                needs_network: false,
+            }
         };
 
-        let fallback = build_fallback_asset_from_batch(item);
-        let routes = resolve_download_routes_for(
-            &fallback.url,
-            ResourceClass::MinecraftAsset,
-            crate::state::DownloadSourceMode::MirrorPreferred,
-        );
+        let items = coalesce_fallback_assets(vec![
+            make_item("sound/liquid/splash2.ogg", vec![first_legacy.clone()]),
+            make_item(
+                "sounds/liquid/splash2.ogg",
+                vec![second_legacy.clone(), first_legacy.clone()],
+            ),
+        ]);
 
-        assert_eq!(fallback.url, official);
-        assert!(routes.iter().any(|route| route.url == official));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].logical_items, 2);
+        assert_eq!(
+            items[0].legacy_resource_paths,
+            vec![first_legacy, second_legacy]
+        );
+    }
+
+    #[test]
+    fn fallback_counts_each_logical_asset_once_independently_of_legacy_aliases()
+    {
+        assert_eq!(fallback_progress_units(3, false).count(), 3);
+        assert_eq!(fallback_progress_units(3, true).count(), 2);
+        assert_eq!(fallback_progress_units(1, true).count(), 0);
+        let item = fallback_batch_asset(H2BatchAsset {
+            url: "https://mirror.example/ab/object".into(),
+            destination: "object".into(),
+            legacy_destinations: vec!["legacy".into()],
+            sha1: "ab".repeat(20),
+            size: 7,
+            logical_items: 3,
+        });
+        assert!(
+            item.url
+                .starts_with("https://resources.download.minecraft.net/")
+        );
+        assert_eq!(item.logical_items, 3);
+        assert_eq!(item.legacy_resource_paths.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fallback_validates_the_hash_of_an_existing_same_size_asset() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("asset");
+        std::fs::write(&path, b"good").unwrap();
+        let hash = sha1_smol::Sha1::from(b"good").hexdigest();
+        assert!(verified_asset_is_usable(&path, &hash, 4).await.unwrap());
+        std::fs::write(&path, b"evil").unwrap();
+        assert!(!verified_asset_is_usable(&path, &hash, 4).await.unwrap());
+    }
+
+    #[test]
+    fn fallback_assets_do_not_coalesce_different_integrity_contracts() {
+        let destination = PathBuf::from("assets/objects/85/object");
+        let make_item = |hash: &str, size| FallbackAsset {
+            name: hash.into(),
+            hash: hash.into(),
+            size,
+            url: format!("https://resources.download.minecraft.net/85/{hash}"),
+            resource_path: destination.clone(),
+            legacy_resource_paths: Vec::new(),
+            logical_items: 1,
+            needs_network: false,
+        };
+
+        assert_eq!(
+            coalesce_fallback_assets(vec![
+                make_item("first", 42),
+                make_item("second", 42),
+                make_item("first", 43),
+            ])
+            .len(),
+            3
+        );
     }
 
     #[test]
@@ -2879,6 +3723,23 @@ mod tests {
     }
 
     #[test]
+    fn processor_dependency_without_classpath_flag_keeps_java_artifact_task() {
+        let library: Library = serde_json::from_value(serde_json::json!({
+            "name": "net.neoforged.installertools:installertools:2.1.2",
+            "downloads": {"artifact": {
+                "url": "https://maven.neoforged.net/releases/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar",
+                "sha1": "", "size": 1
+            }},
+            "include_in_classpath": false,
+            "downloadable": true
+        }))
+        .unwrap();
+
+        assert!(needs_java_artifact(&library));
+        assert!(java_artifact_applies(&library, "x86_64", true));
+    }
+
+    #[test]
     fn legacy_launchwrapper_without_download_metadata_is_downloaded() {
         let library: Library = serde_json::from_value(serde_json::json!({
             "name": "net.minecraft:launchwrapper:1.12"
@@ -2895,26 +3756,6 @@ mod tests {
             .unwrap(),
             vec![format!("{LIBRARIES_MAVEN}/{artifact_path}")]
         );
-    }
-
-    #[test]
-    fn neoforge_processor_dependency_is_downloaded_outside_runtime_classpath() {
-        let library: Library = serde_json::from_value(serde_json::json!({
-            "name": "net.neoforged.installertools:installertools:2.1.2",
-            "include_in_classpath": false,
-            "downloadable": true,
-            "downloads": {"artifact": {
-                "path": "net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar",
-                "url": "https://maven.neoforged.net/releases/net/neoforged/installertools/installertools/2.1.2/installertools-2.1.2.jar",
-                "sha1": "72524c0362f812d8aa4cdb4c03e9b45e2b71ae3b",
-                "size": 83543
-            }}
-        }))
-        .unwrap();
-
-        assert!(!library.include_in_classpath);
-        assert!(needs_java_artifact(&library));
-        assert!(java_artifact_applies(&library, "x86_64", false));
     }
 
     #[test]
@@ -2996,7 +3837,7 @@ mod tests {
         write_version_info(&path, b"{}".to_vec()).await.unwrap();
 
         assert!(!derived_version_cache_is_current(&path).await);
-        io::write(derived_version_cache_marker_path(&path), "0")
+        io::write(derived_version_cache_marker_path(&path), "3")
             .await
             .unwrap();
         assert!(!derived_version_cache_is_current(&path).await);
@@ -3139,6 +3980,38 @@ mod tests {
     }
 
     #[test]
+    fn legacy_forge_repository_is_upgraded_without_allowing_other_http_sources()
+    {
+        let artifact = "net/minecraftforge/forge/1.12.2-14.23.5.2847/forge-1.12.2-14.23.5.2847.jar";
+        for repository in [
+            "http://files.minecraftforge.net/maven",
+            "http://files.minecraftforge.net/maven/",
+            "https://files.minecraftforge.net/maven/",
+        ] {
+            let candidates =
+                legacy_library_download_urls(Some(repository), artifact)
+                    .unwrap();
+            assert_eq!(candidates[0], format!("{FORGE_MAVEN}/{artifact}"));
+            assert!(candidates.iter().all(|url| url.starts_with("https://")));
+        }
+        for repository in [
+            "http://files.minecraftforge.net.evil.invalid/maven/",
+            "http://files.minecraftforge.net/other/",
+            "http://files.minecraftforge.net:8080/maven/",
+            "http://user@files.minecraftforge.net/maven/",
+            "http://files.minecraftforge.net/maven/?token=secret",
+            "http://files.minecraftforge.net/maven/#fragment",
+            "ftp://files.minecraftforge.net/maven/",
+        ] {
+            assert!(
+                legacy_library_download_urls(Some(repository), artifact)
+                    .is_none(),
+                "{repository}"
+            );
+        }
+    }
+
+    #[test]
     fn legacy_maven_download_uses_trusted_declared_paths() {
         assert_eq!(
             legacy_library_download_urls(
@@ -3207,19 +4080,31 @@ mod tests {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
         for (name, contents) in entries {
-            writer.start_file(*name, options.clone()).unwrap();
+            writer.start_file(*name, options).unwrap();
             writer.write_all(contents).unwrap();
         }
         writer.finish().unwrap();
     }
 
+    fn native_test_classifier() -> &'static str {
+        if cfg!(windows) {
+            "natives-windows"
+        } else if cfg!(target_os = "macos") {
+            "natives-osx"
+        } else {
+            "natives-linux"
+        }
+    }
+
     fn modern_native_library(sha1: &str) -> Library {
+        let classifier = native_test_classifier();
+        let os_key = classifier.trim_start_matches("natives-");
         serde_json::from_value(serde_json::json!({
             "name": "org.lwjgl:lwjgl-platform:3.2.1",
-            "natives": { "windows": "natives-windows" },
+            "natives": { (os_key): classifier },
             "downloads": {
                 "classifiers": {
-                    "natives-windows": {
+                    (classifier): {
                         "sha1": sha1,
                         "size": 64,
                         "url": "https://example.com/natives.jar"
@@ -3427,9 +4312,10 @@ mod tests {
         let natives_root = directory.path().join("natives");
         let libraries_dir = directory.path().join("libraries");
         let caches_dir = directory.path().join("caches");
-        let archive = libraries_dir.join(
-            "org/lwjgl/lwjgl-platform/3.2.1/lwjgl-platform-3.2.1-natives-windows.jar",
-        );
+        let archive = libraries_dir.join(format!(
+            "org/lwjgl/lwjgl-platform/3.2.1/lwjgl-platform-3.2.1-{}.jar",
+            native_test_classifier()
+        ));
         std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
         write_native_archive(&archive, &[("lwjgl.dll", b"from-libraries")]);
 
@@ -3459,9 +4345,10 @@ mod tests {
         let natives_root = directory.path().join("natives");
         let libraries_dir = directory.path().join("libraries");
         let caches_dir = directory.path().join("caches");
-        let archive = libraries_dir.join(
-            "org/lwjgl/lwjgl/lwjgl-platform/2.9.0/lwjgl-platform-2.9.0-natives-windows.jar",
-        );
+        let archive = libraries_dir.join(format!(
+            "org/lwjgl/lwjgl/lwjgl-platform/2.9.0/lwjgl-platform-2.9.0-{}.jar",
+            native_test_classifier()
+        ));
         std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
         write_native_archive(&archive, &[("lwjgl.dll", b"legacy-binary")]);
 

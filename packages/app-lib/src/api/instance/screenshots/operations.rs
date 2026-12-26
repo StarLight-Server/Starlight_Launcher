@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use chrono::{DateTime, Utc};
-use futures::stream::{self, StreamExt, TryStreamExt};
+use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -16,9 +20,10 @@ use crate::State;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
 use crate::state::instances::adapters::sqlite::{
-    instance_rows::{self, InstanceScreenshotSource},
-    screenshot_rows,
+    instance_rows,
+    screenshot_sources::{self, InstanceScreenshotSource},
 };
+use crate::state::media::{Media, manifest::ScreenshotIdentity};
 use crate::util::fetch::sha1_file_async;
 use crate::util::io::{self, IOError};
 
@@ -44,6 +49,12 @@ pub struct InstanceScreenshot {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Default)]
+pub struct ScreenshotScanResult {
+    pub screenshots: Vec<InstanceScreenshot>,
+    pub skipped_instances: Vec<String>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenshotEditSaveMode {
@@ -55,12 +66,14 @@ pub async fn list_screenshots(
     instance_id: &str,
 ) -> crate::Result<Vec<InstanceScreenshot>> {
     let state = State::get().await?;
-    let source =
-        instance_rows::get_instance_screenshot_source(instance_id, &state.pool)
-            .await?
-            .ok_or_else(|| {
-                crate::ErrorKind::InputError("Unknown instance".to_string())
-            })?;
+    let source = screenshot_sources::get_instance_screenshot_source(
+        instance_id,
+        &state.pool,
+    )
+    .await?
+    .ok_or_else(|| {
+        crate::ErrorKind::InputError("Unknown instance".to_string())
+    })?;
 
     list_source_screenshots(&state, source).await
 }
@@ -71,28 +84,59 @@ pub async fn list_synced_screenshots() -> crate::Result<Vec<InstanceScreenshot>>
 }
 
 pub async fn list_all_screenshots() -> crate::Result<Vec<InstanceScreenshot>> {
+    Ok(list_all_screenshots_with_warnings().await?.screenshots)
+}
+
+pub async fn list_all_screenshots_with_warnings()
+-> crate::Result<ScreenshotScanResult> {
     let state = State::get().await?;
-    let sources = instance_rows::list_screenshot_sources(&state.pool).await?;
+    let sources =
+        screenshot_sources::list_screenshot_sources(&state.pool).await?;
     list_source_screenshot_sets(&state, sources).await
 }
 
 async fn list_source_screenshot_sets(
     state: &State,
     sources: Vec<InstanceScreenshotSource>,
-) -> crate::Result<Vec<InstanceScreenshot>> {
-    let mut screenshots =
-        stream::iter(sources.into_iter().map(|source| async move {
-            list_source_screenshots(state, source).await
-        }))
-        .buffer_unordered(SCREENSHOT_SCAN_CONCURRENCY)
-        .try_collect::<Vec<Vec<InstanceScreenshot>>>()
-        .await?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+) -> crate::Result<ScreenshotScanResult> {
+    let results = stream::iter(sources.into_iter().map(|source| async move {
+        let instance_id = source.id.clone();
+        (instance_id, list_source_screenshots(state, source).await)
+    }))
+    .buffer_unordered(SCREENSHOT_SCAN_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
 
-    sort_screenshots(&mut screenshots);
-    Ok(screenshots)
+    collect_screenshot_scan_results(results)
+}
+
+fn collect_screenshot_scan_results(
+    results: Vec<(String, crate::Result<Vec<InstanceScreenshot>>)>,
+) -> crate::Result<ScreenshotScanResult> {
+    let mut scan = ScreenshotScanResult::default();
+    for (instance_id, result) in results {
+        match result {
+            Ok(items) => scan.screenshots.extend(items),
+            Err(error)
+                if matches!(
+                    error.raw.as_ref(),
+                    crate::ErrorKind::IOError(_)
+                        | crate::ErrorKind::StdIOError(_)
+                        | crate::ErrorKind::FSError(_)
+                ) =>
+            {
+                scan.skipped_instances.push(instance_id);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    scan.skipped_instances.sort();
+    if !scan.skipped_instances.is_empty() {
+        tracing::warn!(skipped_instances = ?scan.skipped_instances, "Screenshot scan completed; inaccessible instance folders were skipped");
+    }
+
+    sort_screenshots(&mut scan.screenshots);
+    Ok(scan)
 }
 
 async fn lock_instance_screenshots<'a>(
@@ -118,13 +162,21 @@ pub async fn delete_screenshots(keys: &[ScreenshotKey]) -> crate::Result<()> {
     let _locks = lock_instance_screenshots(&state, instance_ids).await;
 
     for key in keys {
+        let media = Media::new(&state.persistence);
+        let identity = media
+            .screenshots()
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.instance_id == key.instance_id
+                    && row.file_name == key.file_name
+            })
+            .unwrap_or_else(|| {
+                ScreenshotIdentity::for_file(&key.instance_id, &key.file_name)
+            });
+        media.anchor(vec![identity]).await?;
         io::remove_file(get_screenshot_path(key).await?).await?;
-        screenshot_rows::delete_screenshot_by_key(
-            &key.instance_id,
-            &key.file_name,
-            &state.pool,
-        )
-        .await?;
+        media.forget(&key.instance_id, &key.file_name).await?;
     }
 
     Ok(())
@@ -152,14 +204,17 @@ pub async fn export_screenshots(
         let source = match sources.get(&key.instance_id) {
             Some(source) => source,
             None => {
-                let source = instance_rows::get_instance_screenshot_source(
-                    &key.instance_id,
-                    &state.pool,
-                )
-                .await?
-                .ok_or_else(|| {
-                    crate::ErrorKind::InputError("Unknown instance".to_string())
-                })?;
+                let source =
+                    screenshot_sources::get_instance_screenshot_source(
+                        &key.instance_id,
+                        &state.pool,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        crate::ErrorKind::InputError(
+                            "Unknown instance".to_string(),
+                        )
+                    })?;
                 sources.insert(key.instance_id.clone(), source);
                 &sources[&key.instance_id]
             }
@@ -202,6 +257,7 @@ pub async fn export_screenshots(
 
     Ok(())
 }
+
 pub async fn move_screenshots(
     keys: &[ScreenshotKey],
     target_instance_id: &str,
@@ -220,7 +276,7 @@ pub async fn move_screenshots(
     instance_ids.sort_unstable();
     instance_ids.dedup();
     let _locks = lock_instance_screenshots(&state, instance_ids).await;
-    let target_source = instance_rows::get_instance_screenshot_source(
+    let target_source = screenshot_sources::get_instance_screenshot_source(
         target_instance_id,
         &state.pool,
     )
@@ -241,6 +297,19 @@ pub async fn move_screenshots(
         let source_path = get_screenshot_path(key).await?;
         let target_path =
             available_target_path(&target_dir, &key.file_name).await?;
+        let media = Media::new(&state.persistence);
+        let identity = media
+            .screenshots()
+            .await?
+            .into_iter()
+            .find(|row| {
+                row.instance_id == key.instance_id
+                    && row.file_name == key.file_name
+            })
+            .unwrap_or_else(|| {
+                ScreenshotIdentity::for_file(&key.instance_id, &key.file_name)
+            });
+        media.anchor(vec![identity.clone()]).await?;
         io::rename_or_move(&source_path, &target_path)
             .await
             .map_err(|error| {
@@ -258,14 +327,18 @@ pub async fn move_screenshots(
                 )
             })?
             .to_string();
-        screenshot_rows::move_screenshot(
-            &key.instance_id,
-            &key.file_name,
-            target_instance_id,
-            &file_name,
-            &state.pool,
-        )
-        .await?;
+        if let Err(error) = media
+            .relocate(&identity.id, target_instance_id, &file_name)
+            .await
+        {
+            // Preserve the old relationship if publication fails after moving.
+            if let Err(rollback) =
+                io::rename_or_move(&target_path, &source_path).await
+            {
+                tracing::warn!(%rollback, "Moved screenshot remains at its destination; old identity retained");
+            }
+            return Err(error);
+        }
         moved_keys.push(ScreenshotKey {
             instance_id: target_instance_id.to_string(),
             file_name,
@@ -281,7 +354,7 @@ pub async fn get_screenshot_path(
     validate_file_name(&key.file_name)?;
 
     let state = State::get().await?;
-    let source = instance_rows::get_instance_screenshot_source(
+    let source = screenshot_sources::get_instance_screenshot_source(
         &key.instance_id,
         &state.pool,
     )
@@ -327,7 +400,7 @@ pub async fn save_edited_screenshot(
     validate_file_name(&key.file_name)?;
 
     let state = State::get().await?;
-    let source = instance_rows::get_instance_screenshot_source(
+    let source = screenshot_sources::get_instance_screenshot_source(
         &key.instance_id,
         &state.pool,
     )
@@ -346,15 +419,20 @@ pub async fn save_edited_screenshot(
         .ok_or_else(|| {
             crate::ErrorKind::InputError("Unknown screenshot".to_string())
         })?;
-    let source_row = screenshot_rows::get_screenshot_by_key(
-        &key.instance_id,
-        &key.file_name,
-        &state.pool,
-    )
-    .await?
-    .ok_or_else(|| {
-        crate::ErrorKind::InputError("Unknown screenshot".to_string())
-    })?;
+    let media = Media::new(&state.persistence);
+    let mut source_row = media
+        .screenshots()
+        .await?
+        .into_iter()
+        .find(|row| {
+            row.instance_id == key.instance_id && row.file_name == key.file_name
+        })
+        .unwrap_or_else(|| {
+            ScreenshotIdentity::for_file(&key.instance_id, &key.file_name)
+        });
+    source_row.authored_at =
+        Some(source_screenshot.created_at.timestamp_millis());
+    media.anchor(vec![source_row.clone()]).await?;
 
     let png_bytes = tokio::task::spawn_blocking(move || {
         validate_png_dimensions(&png_bytes)?;
@@ -384,86 +462,32 @@ pub async fn save_edited_screenshot(
         .to_string();
 
     io::write(&target_path, png_bytes).await?;
-    if !copy_group {
-        let (file_size, content_hash) = sha1_file_async(&target_path).await?;
-        let file_size = i64::try_from(file_size).map_err(|_| {
-            crate::ErrorKind::InputError(
-                "Screenshot is too large to index".to_string(),
-            )
-        })?;
-        let mut source_row = source_row.clone();
-        source_row.content_hash = content_hash;
-        source_row.file_size = file_size;
-        let mut tx = state.pool.begin().await?;
-        screenshot_rows::update_screenshot(&source_row, &mut tx).await?;
-        tx.commit().await?;
+    let (_, hash) = sha1_file_async(&target_path).await?;
+    let mut saved_identity = if copy_group {
+        let mut identity =
+            ScreenshotIdentity::for_file(&source.id, &target_file_name);
+        identity.group_id = source_row.group_id.clone();
+        identity
+    } else {
+        source_row.clone()
+    };
+    saved_identity.fingerprint = Some(hash);
+    if let Err(error) = media.anchor(vec![saved_identity]).await {
+        if copy_group {
+            let _ = io::remove_file(&target_path).await;
+        }
+        return Err(error);
     }
     let scanned = scan_source_screenshots(&state, &source).await?;
-    let reconciled =
-        reconcile_source_screenshots(&state, &source, scanned).await?;
-    let mut saved = reconciled
+    let saved = reconcile_source_screenshots(&state, &source, scanned)
+        .await?
         .into_iter()
         .find(|screenshot| screenshot.file_name == target_file_name)
         .ok_or_else(|| {
             crate::ErrorKind::InputError(
-                "Could not index edited screenshot".to_string(),
+                "Could not find edited screenshot".into(),
             )
         })?;
-
-    if copy_group {
-        let result: crate::Result<()> = async {
-            let mut tx = state.pool.begin().await?;
-            screenshot_rows::copy_group_membership(
-                &source_row.id,
-                &saved.id,
-                &mut tx,
-            )
-            .await?;
-            tx.commit().await?;
-            Ok(())
-        }
-        .await;
-        if let Err(error) = result {
-            let _ = io::remove_file(&target_path).await;
-            let _ = screenshot_rows::delete_screenshot_by_key(
-                &source.id,
-                &target_file_name,
-                &state.pool,
-            )
-            .await;
-            return Err(error);
-        }
-    }
-
-    let mut saved_row = screenshot_rows::get_screenshot_by_key(
-        &saved.instance_id,
-        &saved.file_name,
-        &state.pool,
-    )
-    .await?
-    .ok_or_else(|| {
-        crate::ErrorKind::InputError(
-            "Could not load edited screenshot".to_string(),
-        )
-    })?;
-    if !copy_group {
-        let mut tx = state.pool.begin().await?;
-        if saved_row.created_at != source_row.created_at {
-            saved_row.created_at = source_row.created_at;
-            screenshot_rows::update_screenshot(&saved_row, &mut tx).await?;
-            saved.created_at =
-                DateTime::from_timestamp_millis(source_row.created_at)
-                    .ok_or_else(|| {
-                        crate::ErrorKind::InputError(
-                            "Screenshot creation time is out of range"
-                                .to_string(),
-                        )
-                    })?;
-        }
-        tx.commit().await?;
-    }
-    saved.modified_at = saved_row.modified_at;
-    saved.group_id = saved_row.group_id;
 
     let _ = emit_instance(
         &saved.instance_id,
@@ -647,4 +671,67 @@ fn unique_archive_folder(
     }
 
     unreachable!()
+}
+
+#[cfg(test)]
+mod screenshot_scan_tests {
+    use super::*;
+
+    fn screenshot(name: &str) -> InstanceScreenshot {
+        InstanceScreenshot {
+            id: name.into(),
+            instance_id: "healthy".into(),
+            instance_name: "Healthy".into(),
+            file_name: name.into(),
+            created_at: Utc::now(),
+            modified_at: 0,
+            group_id: None,
+            path: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn skips_filesystem_failures_and_retains_other_instance_screenshots() {
+        let scan = collect_screenshot_scan_results(vec![
+            (
+                "missing".into(),
+                Err(IOError::with_path(
+                    std::io::Error::from(std::io::ErrorKind::NotFound),
+                    "missing-instance",
+                )
+                .into()),
+            ),
+            ("healthy".into(), Ok(vec![screenshot("image.png")])),
+            (
+                "denied".into(),
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+                    .into()),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(scan.screenshots.len(), 1);
+        assert_eq!(scan.screenshots[0].file_name, "image.png");
+        assert_eq!(scan.skipped_instances, vec!["denied", "missing"]);
+    }
+
+    #[test]
+    fn an_all_inaccessible_scan_is_a_successful_empty_result() {
+        let scan = collect_screenshot_scan_results(vec![(
+            "missing".into(),
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound).into()),
+        )])
+        .unwrap();
+        assert!(scan.screenshots.is_empty());
+        assert_eq!(scan.skipped_instances, vec!["missing"]);
+    }
+
+    #[test]
+    fn database_failures_are_not_hidden_as_inaccessible_folders() {
+        let error = collect_screenshot_scan_results(vec![(
+            "broken".into(),
+            Err(crate::ErrorKind::Sqlx(sqlx::Error::RowNotFound).into()),
+        )])
+        .unwrap_err();
+        assert!(matches!(error.raw.as_ref(), crate::ErrorKind::Sqlx(_)));
+    }
 }

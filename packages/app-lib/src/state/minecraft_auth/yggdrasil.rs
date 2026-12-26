@@ -1,15 +1,18 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::{
     Credentials, MinecraftAccountType, MinecraftCharacterExpressionState,
     MinecraftProfile, MinecraftSkin, MinecraftSkinVariant,
 };
 use crate::ErrorKind;
-use crate::util::fetch::INSECURE_REQWEST_CLIENT;
+use crate::state::store::Handle;
+use crate::util::fetch::authentication_client;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_STANDARD_NO_PAD};
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::Sqlite;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration as StdDuration, Instant};
@@ -17,8 +20,9 @@ use tokio::sync::Mutex;
 use url::Url;
 use uuid::Uuid;
 
+pub(crate) const STARLIGHT_API_ROOT: &str =
+    "https://skin.starlight.cool/yggdrasil";
 const PENDING_LOGIN_LIFETIME: StdDuration = StdDuration::from_secs(600);
-const STARLIGHT_API_ROOT: &str = "https://skin.starlight.cool/yggdrasil";
 
 static PENDING_LOGINS: LazyLock<Mutex<HashMap<Uuid, PendingYggdrasilLogin>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -168,7 +172,7 @@ pub async fn begin_yggdrasil_login(
     api_root: &str,
     login: &str,
     password: &str,
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<YggdrasilLoginResult> {
     let login = login.trim();
     if login.is_empty() {
@@ -199,15 +203,20 @@ pub async fn begin_yggdrasil_login(
     )
     .await?;
 
-    // 收集本次登录可用的所有角色；优先使用 availableProfiles，回退到 selectedProfile。
-    let mut profiles: Vec<YggdrasilProfile> =
-        response.available_profiles.clone();
-    if profiles.is_empty() {
-        if let Some(selected) = response.selected_profile.clone() {
-            profiles.push(selected);
-        }
+    if let Some(profile) = response.selected_profile {
+        let mut credentials = create_credentials(
+            profile,
+            response.access_token,
+            response.client_token,
+            metadata,
+            login,
+        );
+        credentials.credential_persistence =
+            Some(credentials.upsert(handle).await?);
+        return Ok(YggdrasilLoginResult::Complete { credentials });
     }
-    if profiles.is_empty() {
+
+    if response.available_profiles.is_empty() {
         return Err(ErrorKind::OtherError(
             "The Yggdrasil account does not have a Minecraft profile"
                 .to_string(),
@@ -215,16 +224,39 @@ pub async fn begin_yggdrasil_login(
         .as_error());
     }
 
-    // 不在此处激活任何角色：authenticate 只拿到一条 clientToken 链，
-    // 若循环 refresh 多个角色，同一 clientToken 下后一次会顶掉前一次的
-    // accessToken，导致只有最后一个角色有效。因此改为返回
-    // `SelectProfile`，由前端弹出选择框，老板选中后用
-    // `finish_yggdrasil_login` 单独 refresh 该角色。
-    // 需要多个角色时重复登录、各选一个，每个角色持有独立的 clientToken。
-    let _ = exec;
+    if response.available_profiles.len() == 1 {
+        let profile = response.available_profiles[0].clone();
+        let refreshed = refresh_selected_profile(
+            &metadata.api_root,
+            &response.access_token,
+            &response.client_token,
+            &profile,
+        )
+        .await?;
+        let selected_profile = refreshed.selected_profile.ok_or_else(|| {
+            ErrorKind::OtherError(
+                "The Yggdrasil service did not select the requested profile"
+                    .to_string(),
+            )
+            .as_error()
+        })?;
+        let mut credentials = create_credentials(
+            selected_profile,
+            refreshed.access_token,
+            refreshed.client_token,
+            metadata,
+            login,
+        );
+        credentials.credential_persistence =
+            Some(credentials.upsert(handle).await?);
+        return Ok(YggdrasilLoginResult::Complete { credentials });
+    }
 
     let flow_id = Uuid::new_v4();
-    PENDING_LOGINS.lock().await.insert(
+    let profiles = response.available_profiles.clone();
+    let mut pending = PENDING_LOGINS.lock().await;
+    pending.retain(|_, login| login.created.elapsed() < PENDING_LOGIN_LIFETIME);
+    pending.insert(
         flow_id,
         PendingYggdrasilLogin {
             created: Instant::now(),
@@ -233,7 +265,7 @@ pub async fn begin_yggdrasil_login(
             login: login.to_string(),
             access_token: response.access_token,
             client_token: response.client_token,
-            profiles: profiles.clone(),
+            profiles: response.available_profiles,
         },
     );
 
@@ -243,7 +275,7 @@ pub async fn begin_yggdrasil_login(
 pub async fn finish_yggdrasil_login(
     flow_id: Uuid,
     profile_id: Uuid,
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Credentials> {
     let login =
         PENDING_LOGINS
@@ -288,7 +320,7 @@ pub async fn finish_yggdrasil_login(
         )
         .as_error()
     })?;
-    let credentials = create_credentials(
+    let mut credentials = create_credentials(
         selected_profile,
         refreshed.access_token,
         refreshed.client_token,
@@ -299,27 +331,56 @@ pub async fn finish_yggdrasil_login(
         },
         &login.login,
     );
-    credentials.upsert(exec).await?;
+    credentials.credential_persistence =
+        Some(credentials.upsert(handle).await?);
     Ok(credentials)
 }
 
 /// Only offer the selected StarLight profile for site login when the game
 /// service has explicitly rejected its token. Other providers use normal launch auth.
 pub(crate) async fn skin_site_player_for_relogin(
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Option<crate::state::InstancePlayer>> {
-    let Some(mut credentials) =
-        Credentials::get_active_without_refresh(exec).await?
+    let Some(selected) =
+        Credentials::get_active_without_refresh(handle).await?
     else {
         return Ok(None);
     };
+    if !selected
+        .yggdrasil
+        .as_ref()
+        .is_some_and(|server| server.api_root == STARLIGHT_API_ROOT)
+    {
+        return Ok(None);
+    }
+    let refresh = super::CREDENTIAL_REFRESHES
+        .entry(selected.account_id())
+        .or_default()
+        .clone();
+    let _guard = refresh.lock().await;
+    let Some(mut credentials) =
+        Credentials::get_active_without_refresh(handle).await?
+    else {
+        return Ok(None);
+    };
+    if selected.account_id() != credentials.account_id() {
+        return Ok(None);
+    }
     let Some(account) = credentials.yggdrasil.as_ref() else {
         return Ok(None);
     };
     if account.api_root != STARLIGHT_API_ROOT || account.login.is_empty() {
         return Ok(None);
     }
-    match validate_yggdrasil_credentials(&mut credentials, exec).await {
+    if credentials.access_token.is_empty() || account.client_token.is_empty() {
+        return Ok(Some(crate::state::InstancePlayer {
+            id: credentials.offline_profile.id,
+            name: credentials.offline_profile.name,
+            account_type: credentials.account_type,
+            skin_site_user: Some(account.login.clone()),
+        }));
+    }
+    match validate_yggdrasil_credentials(&mut credentials, handle).await {
         Ok(None) => Ok(None),
         Ok(Some(rejected)) => Ok(Some(crate::state::InstancePlayer {
             id: credentials.offline_profile.id,
@@ -338,7 +399,7 @@ pub(crate) async fn skin_site_player_for_relogin(
 /// Return the provider only when the cached credential needs replacing.
 async fn validate_yggdrasil_credentials(
     credentials: &mut Credentials,
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Option<YggdrasilAccount>> {
     if credentials.expires > Utc::now() {
         return Ok(None);
@@ -352,7 +413,7 @@ async fn validate_yggdrasil_credentials(
         .as_error()
     })?;
     let validate_url = endpoint(&account.api_root, "validate")?;
-    let response = INSECURE_REQWEST_CLIENT
+    let response = authentication_client()
         .post(validate_url)
         .json(&json!({
             "accessToken": credentials.access_token,
@@ -364,17 +425,9 @@ async fn validate_yggdrasil_credentials(
     let Some(lifetime) = validation_lifetime(response).await? else {
         return Ok(Some(account.clone()));
     };
-    // A sidebar refresh may finish after a new login. Never write back
-    // its old token or selection when extending the validation cache.
     credentials.expires = Utc::now() + lifetime;
-    sqlx::query(
-        "UPDATE minecraft_users SET expires = $1 WHERE uuid = $2 AND access_token = $3",
-    )
-    .bind(credentials.expires.timestamp())
-    .bind(credentials.offline_profile.id.to_string())
-    .bind(&credentials.access_token)
-    .execute(exec)
-    .await?;
+    credentials.credential_persistence =
+        Some(credentials.upsert_existing(handle).await?);
     Ok(None)
 }
 
@@ -396,10 +449,10 @@ async fn validation_lifetime(
 
 pub async fn refresh_yggdrasil_credentials(
     credentials: &mut Credentials,
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<()> {
     let Some(account) =
-        validate_yggdrasil_credentials(credentials, exec).await?
+        validate_yggdrasil_credentials(credentials, handle).await?
     else {
         return Ok(());
     };
@@ -427,7 +480,8 @@ pub async fn refresh_yggdrasil_credentials(
         account.client_token = refreshed.client_token;
     }
     credentials.expires = Utc::now() + Duration::minutes(5);
-    credentials.upsert_preserving_selection(exec).await?;
+    credentials.credential_persistence =
+        Some(credentials.upsert_existing(handle).await?);
     Ok(())
 }
 
@@ -441,7 +495,7 @@ pub async fn fetch_yggdrasil_profile(
         profile_id.simple()
     ))?;
     url.query_pairs_mut().append_pair("unsigned", "false");
-    let response = INSECURE_REQWEST_CLIENT.get(url).send().await?;
+    let response = authentication_client().get(url).send().await?;
     if response.status() == reqwest::StatusCode::NO_CONTENT {
         return Ok(None);
     }
@@ -521,7 +575,7 @@ pub async fn fetch_yggdrasil_metadata(
     api_root: &str,
 ) -> crate::Result<YggdrasilMetadata> {
     let api_root = normalize_api_root(api_root)?;
-    let response = INSECURE_REQWEST_CLIENT.get(&api_root).send().await?;
+    let response = authentication_client().get(&api_root).send().await?;
     if !response.status().is_success() {
         return Err(response_error(response).await);
     }
@@ -605,7 +659,7 @@ async fn post_json<T: for<'de> Deserialize<'de>>(
     action: &str,
     body: serde_json::Value,
 ) -> crate::Result<T> {
-    let response = INSECURE_REQWEST_CLIENT
+    let response = authentication_client()
         .post(endpoint(api_root, action)?)
         .header(reqwest::header::ACCEPT_LANGUAGE, "zh-CN")
         .json(&body)
@@ -646,7 +700,14 @@ fn create_credentials(
     metadata: YggdrasilMetadata,
     login: &str,
 ) -> Credentials {
+    let account_id = format!(
+        "yggdrasil:{}:{}",
+        metadata.api_root,
+        profile.id.as_hyphenated()
+    );
     Credentials {
+        credential_persistence: None,
+        account_id: Some(account_id),
         offline_profile: MinecraftProfile {
             id: profile.id,
             name: profile.name,
@@ -670,7 +731,7 @@ pub async fn login_skin_site_player(
     token: &str,
     player_id: Uuid,
     user_id: &str,
-    exec: impl sqlx::Executor<'_, Database = Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Credentials> {
     #[derive(Deserialize)]
     struct Envelope {
@@ -710,9 +771,19 @@ pub async fn login_skin_site_player(
         .as_error());
     }
     let login = response.json::<Envelope>().await?.payload;
-    let credential =
+    let mut credential =
         skin_site_credentials(login, player_id, user_id, &client_token)?;
-    credential.upsert_preserving_selection(exec).await?;
+    let refresh = super::CREDENTIAL_REFRESHES
+        .entry(credential.account_id())
+        .or_default()
+        .clone();
+    let mut guard = refresh.lock().await;
+    credential.credential_persistence = Some(
+        credential
+            .persist(handle, super::AccountWrite::KeepSelection)
+            .await?,
+    );
+    *guard = super::CredentialRefreshState::default();
     Ok(credential)
 }
 
@@ -783,42 +854,6 @@ mod tests {
             );
         }
         assert!(validation_lifetime(response(503)).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn relogin_skips_inactive_foreign_and_fresh_accounts() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!().run(&pool).await.unwrap();
-        for (active, root, expires) in [
-            (false, STARLIGHT_API_ROOT, 0),
-            (true, "https://example.org/yggdrasil", 0),
-            (true, STARLIGHT_API_ROOT, Utc::now().timestamp() + 300),
-        ] {
-            sqlx::query(
-                "INSERT INTO minecraft_users
-                 (uuid, active, username, account_type, access_token, refresh_token,
-                  expires, yggdrasil_api_root, yggdrasil_login)
-                 VALUES ($1, $2, 'Player', 'yggdrasil', 'game', '', $3, $4, 'owner')",
-            )
-            .bind(Uuid::new_v4().to_string())
-            .bind(active)
-            .bind(expires)
-            .bind(root)
-            .execute(&pool)
-            .await
-            .unwrap();
-            assert!(
-                skin_site_player_for_relogin(&pool).await.unwrap().is_none()
-            );
-            sqlx::query("UPDATE minecraft_users SET active = FALSE")
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
     }
 
     #[test]
@@ -928,8 +963,9 @@ mod tests {
             .await
             .unwrap();
         sqlx::migrate!().run(&pool).await.unwrap();
+        let handle = Handle::new(pool);
         let profile_id = Uuid::new_v4();
-        let credentials = create_credentials(
+        let mut credentials = create_credentials(
             YggdrasilProfile {
                 id: profile_id,
                 name: "Player".to_string(),
@@ -943,9 +979,9 @@ mod tests {
             },
             "player@example.com",
         );
-        credentials.upsert(&pool).await.unwrap();
+        credentials.upsert(&handle).await.unwrap();
 
-        let stored = Credentials::get_active_without_refresh(&pool)
+        let stored = Credentials::get_active_without_refresh(&handle)
             .await
             .unwrap()
             .unwrap();

@@ -12,9 +12,10 @@ import SearchIcon from '@modrinth/assets/icons/search.svg?component'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?component'
 import Accordion from '@modrinth/ui/src/components/base/Accordion.vue'
 import Avatar from '@modrinth/ui/src/components/base/Avatar.vue'
-import ButtonStyled from '@modrinth/ui/src/components/base/ButtonStyled.vue'
+import Button from '@modrinth/ui/src/components/base/buttons/Button.vue'
+import IconButton from '@modrinth/ui/src/components/base/buttons/IconButton.vue'
 import Checkbox from '@modrinth/ui/src/components/base/Checkbox.vue'
-import DropdownSelect from '@modrinth/ui/src/components/base/DropdownSelect.vue'
+import Combobox from '@modrinth/ui/src/components/base/Combobox.vue'
 import IntlFormatted from '@modrinth/ui/src/components/base/IntlFormatted.vue'
 import { defineMessages, useVIntl } from '@modrinth/ui/src/composables/i18n.ts'
 
@@ -27,9 +28,10 @@ import OfflineModeIcon from '~/components/landing/OfflineModeIcon.vue'
 import ProjectsShowcase from '~/components/landing/ProjectsShowcase.vue'
 import WindowsLogo from '~/components/landing/WindowsLogo.vue'
 
-interface UpdateServerDownloadMetadata {
-	version: string
-	downloads: Array<{ filename: string; url: string }>
+interface ReleaseMetadata {
+	tag_name: string
+	assets: string[]
+	hosted?: Record<string, string>
 }
 
 type OSType = 'Mac' | 'Windows' | 'Linux' | null
@@ -60,13 +62,9 @@ const resetHeroGlow = () => {
 }
 
 const { resolvedSource } = useDownloadSource()
-const UPDATE_SERVER_BASE_URL = 'https://update.axlmc.org'
-const GITHUB_RELEASE_BASE_URL = 'https://github.com/Mystic-Stars/Axolotl/releases/download'
+const GITHUB_RELEASE_BASE_URL =
+	'https://github.com/StarLight-Server/Starlight_Launcher/releases/download'
 const releaseChannel = ref<ReleaseChannel>('release')
-const releaseApi = computed(
-	() => `${UPDATE_SERVER_BASE_URL}/api/downloads/latest?channel=${releaseChannel.value}`,
-)
-
 const windowsLink = ref<string | null>(null)
 
 const linuxLinks = reactive({
@@ -87,20 +85,26 @@ const resetDownloadLinks = () => {
 	linuxLinks.rpm = null
 }
 
-// 使用 Update Server 的下载目录作为默认发布数据源；GitHub 保留为手动备用源。
-const { data: launcherRelease, status: launcherReleaseStatus } =
-	await useFetch<UpdateServerDownloadMetadata>(releaseApi, {
-		// Download metadata is intentionally fetched in the browser. This keeps
-		// static generation independent from the update service's availability and
-		// lets every deployed page resolve the current release after loading.
-		server: false,
-		transform(data: UpdateServerDownloadMetadata) {
-			return {
-				tag_name: `v${data.version}`,
-				assets: data.downloads.map((download) => download.filename),
-			}
-		},
-	})
+const { data: launcherRelease, status: launcherReleaseStatus } = await useAsyncData(
+	'starlight-downloads',
+	async (): Promise<ReleaseMetadata> => {
+		const channel = releaseChannel.value
+		try {
+			const metadata = await $fetch<ReleaseMetadata>('/api/releases/latest', {
+				query: { channel },
+				timeout: 10000,
+			})
+			if (!metadata.tag_name || !Array.isArray(metadata.assets))
+				throw new Error('Invalid release metadata')
+			return metadata
+		} catch (error) {
+			// The checked-in snapshot is produced for stable tags only.
+			if (channel !== 'release') throw error
+			return (await import('../../releases/latest.json')).default
+		}
+	},
+	{ server: false, watch: [releaseChannel] },
+)
 
 // 下载链接的三种状态：获取中 / 就绪 / 失败。失败时主 CTA 降级为跳转下载区，
 // 下载区显示错误提示与 GitHub Releases 手动下载入口，避免点击死链接。
@@ -246,11 +250,8 @@ watch(
 			)
 			if (!assetName) return null
 
-			if (source === 'update-server') {
-				const version = release.tag_name.replace(/^v/, '')
-				return `${UPDATE_SERVER_BASE_URL}/dist/${encodeURIComponent(version)}/${encodeURIComponent(assetName)}`
-			}
-
+			const hosted = release.hosted?.[assetName]
+			if (source === 'update-server' && hosted) return hosted
 			return `${GITHUB_RELEASE_BASE_URL}/${encodeURIComponent(release.tag_name)}/${encodeURIComponent(assetName)}`
 		}
 
@@ -352,7 +353,7 @@ const messages = defineMessages({
 	offlineAccountsDescription: {
 		id: 'axolotl-marketing.showcase.offline.description',
 		defaultMessage:
-			'Sign in with Microsoft, create a local offline identity, or use Yggdrasil authentication with LittleSkin presets and custom servers.',
+			'Sign in with Microsoft or choose a character from your Starlight skin site account.',
 	},
 	offlineLabel: { id: 'axolotl-marketing.showcase.offline.label', defaultMessage: 'Accounts' },
 	themes: {
@@ -380,7 +381,7 @@ const messages = defineMessages({
 	translateLabel: { id: 'axolotl-marketing.showcase.translation.label', defaultMessage: 'Lab' },
 	offlineScreenshotAlt: {
 		id: 'axolotl-marketing.showcase.offline.alt',
-		defaultMessage: 'Starlight Launcher offline account dialog.',
+		defaultMessage: 'Starlight Launcher account dialog.',
 	},
 	themesScreenshotAlt: {
 		id: 'axolotl-marketing.showcase.themes.alt',
@@ -615,12 +616,12 @@ const messages = defineMessages({
 	},
 	faqAccountsQuestion: {
 		id: 'axolotl-site.faq.accounts.question',
-		defaultMessage: 'Can I use Microsoft and offline Minecraft accounts?',
+		defaultMessage: 'Which Minecraft accounts can I use?',
 	},
 	faqAccountsAnswer: {
 		id: 'axolotl-site.faq.accounts.answer',
 		defaultMessage:
-			'Yes. Starlight supports Microsoft Minecraft accounts, local offline accounts, and third-party Yggdrasil authentication, including LittleSkin presets and custom servers.',
+			'Sign in with a Microsoft Minecraft account or a character from the Starlight skin site.',
 	},
 	faqContentQuestion: {
 		id: 'axolotl-site.faq.content.question',
@@ -660,7 +661,7 @@ const messages = defineMessages({
 	},
 	structuredFeatureAccounts: {
 		id: 'axolotl-site.structured-data.feature.accounts',
-		defaultMessage: 'Microsoft, offline, LittleSkin, and custom Yggdrasil account support',
+		defaultMessage: 'Microsoft and Starlight skin site accounts',
 	},
 	faqLabQuestion: {
 		id: 'axolotl-site.faq.lab.question',
@@ -678,7 +679,7 @@ const messages = defineMessages({
 	faqProjectDisclaimerAnswer: {
 		id: 'axolotl-site.faq.project-disclaimer.answer',
 		defaultMessage:
-			'No. Starlight Launcher and Starlight Client are separate projects. Starlight Launcher is an independent, unofficial downstream launcher based on the Modrinth monorepo. It is not affiliated with other Minecraft projects named Axolotl Client.',
+			'No. Starlight Launcher and Starlight Client are separate projects. Starlight Launcher is an independent, unofficial downstream launcher based on the Modrinth monorepo. It is not affiliated with other Minecraft projects named Starlight Client.',
 	},
 	seoKeywords: {
 		id: 'axolotl-site.seo.keywords',
@@ -691,7 +692,7 @@ const config = useRuntimeConfig()
 const siteUrl = config.public.siteUrl
 const canonicalUrl = `${siteUrl}/`
 const socialImageUrl = `${siteUrl}/showcase/launcher-home.webp`
-const githubUrl = 'https://github.com/Mystic-Stars/Axolotl'
+const githubUrl = 'https://github.com/StarLight-Server/Starlight_Launcher'
 const licenseUrl = `${githubUrl}/blob/main/LICENSE`
 
 const title = computed(() => formatMessage(messages.seoTitle))
@@ -863,28 +864,28 @@ useHead(() => ({
 					{{ formatMessage(messages.description) }}
 				</p>
 				<div class="button-group mt-3 flex flex-wrap justify-end gap-2">
-					<ButtonStyled v-if="os" color="brand" size="large">
-						<button
-							class="hero-download-button"
-							:disabled="downloadState === 'loading'"
-							@click="handleDownload"
-						>
-							<LinuxIcon v-if="os === 'Linux'" />
-							<WindowsIcon v-else-if="os === 'Windows'" />
-							<AppleIcon v-else-if="os === 'Mac'" />
-							{{
-								downloadState === 'loading'
-									? formatMessage(messages.fetchingDownloadLinks)
-									: formatMessage(messages.downloadAxolotlButton)
-							}}
-						</button>
-					</ButtonStyled>
-					<ButtonStyled type="outlined" size="large">
-						<button @click="scrollToSection">
-							<ArrowDownIcon />
-							{{ formatMessage(messages.moreDownloadOptions) }}
-						</button>
-					</ButtonStyled>
+					<Button
+						type="colored"
+						v-if="os"
+						color="brand"
+						size="lg"
+						class="hero-download-button"
+						:disabled="downloadState === 'loading'"
+						@click="handleDownload"
+					>
+						<LinuxIcon v-if="os === 'Linux'" />
+						<WindowsIcon v-else-if="os === 'Windows'" />
+						<AppleIcon v-else-if="os === 'Mac'" />
+						{{
+							downloadState === 'loading'
+								? formatMessage(messages.fetchingDownloadLinks)
+								: formatMessage(messages.downloadAxolotlButton)
+						}}
+					</Button>
+					<Button type="outlined" size="lg" @click="scrollToSection">
+						<ArrowDownIcon />
+						{{ formatMessage(messages.moreDownloadOptions) }}
+					</Button>
 				</div>
 			</div>
 			<div class="hero-product">
@@ -1030,14 +1031,13 @@ useHead(() => ({
 									v-model="checkedMods[index]"
 									:aria-label="`${mod.name} ${formatMessage(messages.installedMods)}`"
 								/>
-								<ButtonStyled circular type="transparent">
-									<button
-										:aria-label="`${formatMessage(messages.actions)}: ${mod.name}`"
-										@click="removeMod(index)"
-									>
-										<TrashIcon />
-									</button>
-								</ButtonStyled>
+								<IconButton
+									type="quiet"
+									:label="`${formatMessage(messages.actions)}: ${mod.name}`"
+									@click="removeMod(index)"
+								>
+									<TrashIcon />
+								</IconButton>
 							</div>
 						</div>
 					</TransitionGroup>
@@ -1116,21 +1116,21 @@ useHead(() => ({
 				<label id="download-channel-label" for="download-channel">
 					{{ formatMessage(messages.downloadChannelLabel) }}
 				</label>
-				<DropdownSelect
+				<Combobox
 					id="download-channel"
 					v-model="releaseChannel"
-					:options="releaseChannelOptions"
-					name="download-channel"
-					:display-name="
-						(channel) =>
-							formatMessage(
-								channel === 'release'
+					:options="
+						releaseChannelOptions.map((value) => ({
+							value,
+							label: formatMessage(
+								value === 'release'
 									? messages.downloadChannelRelease
 									: messages.downloadChannelBeta,
-							)
+							),
+						}))
 					"
+					:name="formatMessage(messages.downloadChannelLabel)"
 					aria-labelledby="download-channel-label"
-					auto-placement
 				/>
 				<div class="download-channel-version" aria-live="polite">
 					<span v-if="latestVersion">
@@ -1179,7 +1179,8 @@ useHead(() => ({
 					<div class="title">
 						<LinuxLogo />
 						<div class="flex">
-							{{ formatMessage(messages.linux) }}<span class="text-sm text-secondary">*</span>
+							{{ formatMessage(messages.linux)
+							}}<span class="text-sm text-[var(--color-text-tertiary)]">*</span>
 						</div>
 					</div>
 					<div class="description apple">
@@ -1193,7 +1194,7 @@ useHead(() => ({
 						<Accordion
 							class="mt-2 flex flex-col items-center"
 							content-class="flex flex-col items-start gap-2 mt-2 text-sm"
-							button-class="text-sm text-secondary bg-transparent p-0 w-fit text-left m-0 active:scale-[0.98] transition-transform"
+							button-class="text-sm text-[var(--color-text-tertiary)] bg-transparent p-0 w-fit text-left m-0 active:scale-[0.98] transition-transform"
 						>
 							<template #title="{ open }">
 								{{ formatMessage(open ? messages.hideOtherPackages : messages.showOtherPackages) }}
@@ -1201,18 +1202,28 @@ useHead(() => ({
 							<span class="grid grid-cols-[auto_1fr] gap-2 text-left text-orange"
 								><IssuesIcon class="mt-1" /> {{ formatMessage(messages.notRecommended) }}</span
 							>
-							<a v-if="linuxLinks.deb" :href="linuxLinks.deb" download="" class="text-primary">
+							<a
+								v-if="linuxLinks.deb"
+								:href="linuxLinks.deb"
+								download=""
+								class="text-[var(--color-text-default)]"
+							>
 								<DownloadIcon />
 								<span>{{ formatMessage(messages.downloadTheDEB) }}</span>
 							</a>
-							<span v-else class="download-unavailable text-primary">
+							<span v-else class="download-unavailable text-[var(--color-text-default)]">
 								{{ linkUnavailableLabel }}
 							</span>
-							<a v-if="linuxLinks.rpm" :href="linuxLinks.rpm" download="" class="text-primary">
+							<a
+								v-if="linuxLinks.rpm"
+								:href="linuxLinks.rpm"
+								download=""
+								class="text-[var(--color-text-default)]"
+							>
 								<DownloadIcon />
 								<span>{{ formatMessage(messages.downloadTheRPM) }}</span>
 							</a>
-							<span v-else class="download-unavailable text-primary">
+							<span v-else class="download-unavailable text-[var(--color-text-default)]">
 								{{ linkUnavailableLabel }}
 							</span>
 						</Accordion>
@@ -1223,7 +1234,7 @@ useHead(() => ({
 				<span>{{ formatMessage(messages.downloadLinksFailed) }}</span>
 				<span class="download-error-links">
 					<a
-						href="https://github.com/Mystic-Stars/Axolotl/releases/latest"
+						href="https://github.com/StarLight-Server/Starlight_Launcher/releases/latest"
 						target="_blank"
 						rel="noopener"
 					>
@@ -1245,12 +1256,12 @@ useHead(() => ({
 					</template>
 				</IntlFormatted>
 			</p>
-			<p class="max-w-[50rem] text-xs text-secondary">
+			<p class="max-w-[50rem] text-xs text-[var(--color-text-tertiary)]">
 				*<IntlFormatted :message-id="messages.linuxDisclaimer">
 					<template #issues-link="{ children }">
 						<a
 							class="underline hover:brightness-[--hover-brightness]"
-							href="https://github.com/Mystic-Stars/Axolotl/releases/latest"
+							href="https://github.com/StarLight-Server/Starlight_Launcher/releases/latest"
 							target="_blank"
 							rel="noopener"
 						>
@@ -1260,7 +1271,7 @@ useHead(() => ({
 					<template #prism-link="{ children }">
 						<a
 							class="underline hover:brightness-[--hover-brightness]"
-							href="https://github.com/Mystic-Stars/Axolotl/issues"
+							href="https://github.com/StarLight-Server/Starlight_Launcher/issues"
 							target="_blank"
 							rel="noopener"
 						>
@@ -1891,7 +1902,7 @@ useHead(() => ({
 			color: var(--color-contrast);
 		}
 
-		:deep(.animated-dropdown) {
+		:deep([data-combobox]) {
 			width: min(20rem, 100%);
 		}
 
@@ -1990,7 +2001,7 @@ useHead(() => ({
 				}
 			}
 
-			:deep(.animated-dropdown) {
+			:deep([data-combobox]) {
 				color: var(--color-brand);
 				width: 16rem;
 				white-space: nowrap;
@@ -2193,7 +2204,7 @@ useHead(() => ({
 
 	.gradient-border {
 		&:before {
-			background: var(--landing-border-gradient-light);
+			background: var(--landing-border-gradient);
 		}
 	}
 

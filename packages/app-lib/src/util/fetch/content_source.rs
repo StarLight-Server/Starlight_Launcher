@@ -1,17 +1,50 @@
 //! Platform selection for StarLight pack files and their external redirects.
 
 use super::{
-    DIRECT_REQWEST_CLIENT, DownloadRequest, DownloadRoute, ErrorKind,
-    FILE_TRANSFER_FIRST_BYTE_TIMEOUT, FetchSemaphore, FileRedirectPolicy,
-    NO_REDIRECT_REQWEST_CLIENT, ResourceClass, Url,
-    acquire_native_connection_with_pressure,
-    add_starlight_direct_recovery_route, fetch_retry_delay,
-    infer_resource_class, official_route, retry_after, sanitize_url_for_log,
-    send_path_request_with_redirect_policy,
+    DIRECT_REQWEST_CLIENT, DownloadClients, DownloadRequest, DownloadRoute,
+    FetchSemaphore, NO_REDIRECT_REQWEST_CLIENT, ProxyPolicy, ResourceClass,
+    acquire_native_connection, fetch_retry_delay, infer_resource_class,
+    official_route, retry_after, sanitize_url_for_log,
 };
+use crate::ErrorKind;
+use crate::util::download::constants::FILE_TRANSFER_FIRST_BYTE_TIMEOUT;
+use crate::util::download::native_request::{
+    FileRedirectPolicy, send_path_request_with_redirect_policy,
+};
+use reqwest::Url;
+
+pub(super) fn add_starlight_direct_recovery_route(
+    routes: &mut Vec<DownloadRoute>,
+) {
+    let recovery_routes = routes
+        .iter()
+        .filter(|route| {
+            route.proxy == ProxyPolicy::System
+                && Url::parse(&route.url)
+                    .ok()
+                    .is_some_and(|url| is_starlight_file(&url))
+        })
+        .cloned()
+        .map(|mut route| {
+            route.proxy = ProxyPolicy::Direct;
+            route
+        })
+        .collect::<Vec<_>>();
+
+    for recovery in recovery_routes {
+        if !routes.iter().any(|route| {
+            route.url == recovery.url && route.proxy == recovery.proxy
+        }) {
+            routes.push(recovery);
+        }
+    }
+}
 
 pub(super) fn is_starlight_file(url: &Url) -> bool {
     url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
         && matches!(
             url.host_str(),
             Some("skin.starlight.cool" | "mod-download.starlight.cool")
@@ -75,8 +108,7 @@ async fn resolve_route(
 ) -> crate::Result<Option<Url>> {
     for attempt in 1..=3 {
         // Resource queue time does not consume the first-byte deadline.
-        let permit =
-            acquire_native_connection_with_pressure(route, semaphore).await?;
+        let permit = acquire_native_connection(route, semaphore).await?;
         let response = tokio::time::timeout(
             FILE_TRANSFER_FIRST_BYTE_TIMEOUT,
             send_path_request_with_redirect_policy(
@@ -85,8 +117,7 @@ async fn resolve_route(
                 None,
                 Some(0),
                 Some(0),
-                client,
-                client,
+                &DownloadClients::for_request(client, client),
                 None,
                 FileRedirectPolicy::StopAtContentPlatform,
             ),
@@ -262,20 +293,30 @@ mod tests {
     #[tokio::test]
     async fn external_redirects_reenter_platform_routing_without_credentials() {
         use crate::state::DownloadSourceMode;
-        for (target, expected, mirror) in [
+        for (redirect_url, target, expected, mirror) in [
             (
                 "https://mediafilez.forgecdn.net/files/1/2/mod.jar",
+                "https://mediafilez.forgecdn.net/files/1/2/mod.jar",
                 ResourceClass::CurseForge,
-                "https://mod.tianpao.top/files/1/2/mod.jar",
+                None,
+            ),
+            (
+                "https://edge.forgecdn.net/files/1/2/mod.jar",
+                "https://edge.forgecdn.net/files/1/2/mod.jar",
+                ResourceClass::CurseForge,
+                Some("https://mod.mcimirror.top/files/1/2/mod.jar"),
             ),
             (
                 "https://cdn-alt.modrinth.com/data/p/versions/v/mod.jar?download=1",
+                "https://cdn.modrinth.com/data/p/versions/v/mod.jar?download=1",
                 ResourceClass::Modrinth,
-                "https://mod.tianpao.top/data/p/versions/v/mod.jar?download=1",
+                Some(
+                    "https://mod.mcimirror.top/data/p/versions/v/mod.jar?download=1",
+                ),
             ),
         ] {
             let (base, handle) =
-                server(vec![redirect("/next"), redirect(target)]).await;
+                server(vec![redirect("/next"), redirect(redirect_url)]).await;
             let request = DownloadRequest::new(&base, ResourceClass::Modpack)
                 .with_header("Authorization", "Bearer test-only-secret")
                 .with_candidate_urls([
@@ -300,17 +341,28 @@ mod tests {
             assert_eq!(resolved.integrity.sha256.as_deref(), Some("hash"));
             assert_eq!(resolved.integrity.size, Some(42));
             assert!(!resolved.allow_http1_segmented_download);
-            for (mode, first) in [
-                (DownloadSourceMode::MirrorPreferred, mirror),
-                (DownloadSourceMode::OfficialPreferred, target),
-                (DownloadSourceMode::OfficialOnly, target),
+            // MCIM mirrors file payloads only as a fallback, including when
+            // the user prefers its metadata API.
+            for mode in [
+                DownloadSourceMode::MirrorPreferred,
+                DownloadSourceMode::OfficialPreferred,
+                DownloadSourceMode::OfficialOnly,
             ] {
                 let routes = super::super::resolve_download_routes_for(
                     &resolved.url,
                     resolved.resource,
                     mode,
                 );
-                assert_eq!(routes[0].url, first);
+                assert_eq!(routes[0].url, target);
+                if mode != DownloadSourceMode::OfficialOnly {
+                    assert_eq!(
+                        routes
+                            .iter()
+                            .find(|route| route.is_mirror)
+                            .map(|route| route.url.as_str()),
+                        mirror
+                    );
+                }
                 if mode == DownloadSourceMode::OfficialOnly {
                     assert_eq!(routes.len(), 1);
                 }
@@ -321,7 +373,18 @@ mod tests {
                 DownloadSourceMode::Auto,
             );
             assert!(automatic.iter().any(|route| route.url == target));
-            assert!(automatic.iter().any(|route| route.url == mirror));
+            assert_eq!(
+                automatic
+                    .iter()
+                    .find(|route| route.is_mirror)
+                    .map(|route| route.url.as_str()),
+                mirror
+            );
+            assert!(
+                automatic
+                    .iter()
+                    .all(|route| !route.url.contains("mod.tianpao.top"))
+            );
             let requests = handle.await.unwrap();
             assert_eq!(requests.len(), 2);
             for request in requests {
@@ -425,7 +488,7 @@ mod tests {
             super::super::FetchSemaphore(tokio::sync::Semaphore::new(0));
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(1),
-            super::super::download_to_path_inner(
+            super::super::transfer::download_to_path_inner(
                 request, &path, &semaphore, None,
             ),
         )
@@ -438,14 +501,16 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_honors_recorded_http1_fallback() {
-        let _guard = super::super::tests::H2_FALLBACK_TEST_LOCK.lock().unwrap();
+        let _guard = super::super::tests::fixtures::H2_FALLBACK_TEST_LOCK
+            .lock()
+            .unwrap();
         let (base, handle) = server(vec![
             "HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx".into(),
         ]).await;
         let request = DownloadRequest::new(&base, ResourceClass::Other);
         let route = official_route(&base, ResourceClass::Other);
         let authority = super::super::url_authority(&base).unwrap();
-        super::super::record_authority_h2_failure(&authority);
+        super::super::record_authority_h2_failure_for(&authority, route.proxy);
         let h2_only = reqwest::Client::builder()
             .no_proxy()
             .http2_prior_knowledge()

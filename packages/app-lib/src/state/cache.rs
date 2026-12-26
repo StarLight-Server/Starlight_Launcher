@@ -1,10 +1,14 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::curseforge::CurseForgeProject;
+use crate::state::store::cache::{Cache, CacheKey};
+use crate::state::store::{Collection as _, Handle};
 use crate::state::{
     CurseForgeProjectId, ModrinthProjectId, ModrinthVersionId, ProjectType,
 };
-use crate::util::fetch::{
-    FetchSemaphore, fetch_json, fetch_json_nonempty, sha1_async,
-};
+use crate::util::fetch::{FetchSemaphore, fetch_json, fetch_json_nonempty};
 use chrono::{DateTime, Utc};
 use dashmap::DashSet;
 use reqwest::Method;
@@ -16,6 +20,9 @@ use std::env;
 use std::fmt::Display;
 use std::hash::Hash;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::resources::cache::ResourceCache;
 
 // 1 day
 const DEFAULT_ID: &str = "0";
@@ -78,6 +85,17 @@ pub enum CacheValueType {
 }
 
 impl CacheValueType {
+    pub(crate) fn uses_resource_projection(self) -> bool {
+        matches!(
+            self,
+            Self::User
+                | Self::Team
+                | Self::Organization
+                | Self::Categories
+                | Self::FileHash
+        )
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             CacheValueType::Project => "project",
@@ -146,7 +164,12 @@ impl CacheValueType {
 
     pub fn expiry(&self) -> i64 {
         match self {
-            CacheValueType::LoaderManifest => BACKGROUND_REFRESH_THRESHOLD,
+            // Newly published game versions must become selectable without an
+            // app restart, so version manifests share the loader refresh window.
+            CacheValueType::LoaderManifest
+            | CacheValueType::MinecraftManifest
+            | CacheValueType::GameVersions
+            | CacheValueType::ProjectVersions => BACKGROUND_REFRESH_THRESHOLD,
             _ => PERMANENT_CACHE_SECONDS,
         }
     }
@@ -191,6 +214,17 @@ impl CacheValueType {
     }
 }
 
+fn resource_projection_type(kind: CacheValueType) -> String {
+    let endpoint = match kind {
+        CacheValueType::Team | CacheValueType::Organization => {
+            env!("MODRINTH_API_URL_V3")
+        }
+        _ => env!("MODRINTH_API_URL"),
+    };
+    let scope = crate::resources::providers::modrinth_cache_scope(endpoint);
+    format!("modrinth-v1:{scope}:{}", kind.as_str())
+}
+
 #[cfg(test)]
 mod loader_manifest_expiry_tests {
     use super::{
@@ -198,12 +232,63 @@ mod loader_manifest_expiry_tests {
     };
 
     #[test]
-    fn loader_manifests_expire_at_refresh_threshold() {
+    fn version_manifests_expire_at_refresh_threshold() {
         assert_eq!(
             CacheValueType::LoaderManifest.expiry(),
             BACKGROUND_REFRESH_THRESHOLD
         );
+        assert_eq!(
+            CacheValueType::MinecraftManifest.expiry(),
+            BACKGROUND_REFRESH_THRESHOLD
+        );
+        assert_eq!(
+            CacheValueType::GameVersions.expiry(),
+            BACKGROUND_REFRESH_THRESHOLD
+        );
+        assert_eq!(
+            CacheValueType::ProjectVersions.expiry(),
+            BACKGROUND_REFRESH_THRESHOLD
+        );
         assert_eq!(CacheValueType::Project.expiry(), PERMANENT_CACHE_SECONDS);
+    }
+}
+
+/// Expire rows written under a longer historical TTL when policy shrinks.
+fn cache_entry_expired(type_: CacheValueType, expires: i64, now: i64) -> bool {
+    expires <= now || expires.saturating_sub(now) > type_.expiry()
+}
+
+#[cfg(test)]
+mod cache_expiry_tests {
+    use super::{
+        BACKGROUND_REFRESH_THRESHOLD, CacheValueType, PERMANENT_CACHE_SECONDS,
+        cache_entry_expired,
+    };
+
+    #[test]
+    fn project_version_cache_rejects_legacy_permanent_expiry() {
+        let now = 1_000_000;
+
+        assert!(cache_entry_expired(
+            CacheValueType::ProjectVersions,
+            now + PERMANENT_CACHE_SECONDS,
+            now,
+        ));
+        assert!(!cache_entry_expired(
+            CacheValueType::ProjectVersions,
+            now + BACKGROUND_REFRESH_THRESHOLD,
+            now,
+        ));
+        assert!(!cache_entry_expired(
+            CacheValueType::Project,
+            now + PERMANENT_CACHE_SECONDS,
+            now,
+        ));
+        assert!(cache_entry_expired(
+            CacheValueType::ProjectVersions,
+            now - 1,
+            now,
+        ));
     }
 }
 
@@ -221,10 +306,11 @@ fn cache_read_failure(
         }
         _ => None,
     };
-    let remote_suffix = remote_error
-        .is_some()
-        .then_some("; remote replacement data was unavailable")
-        .unwrap_or_default();
+    let remote_suffix = if remote_error.is_some() {
+        "; remote replacement data was unavailable"
+    } else {
+        Default::default()
+    };
     crate::ErrorKind::CacheReadError {
         cache_type: cache_type.as_str().to_string(),
         message: format!("{cache_error}{remote_suffix}"),
@@ -233,6 +319,8 @@ fn cache_read_failure(
     .into()
 }
 
+/// The cache rows of `pool`, named the way the store names them.
+///
 /// Cached modpack file hashes for filtering content
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedModpackFiles {
@@ -364,7 +452,14 @@ pub enum ReleaseChannel {
 }
 
 impl ReleaseChannel {
-    pub fn key(self) -> &'static str {
+    pub(crate) const PERSISTED_KEYS: [&str; 4] = [
+        Self::Release.key(),
+        Self::Beta.key(),
+        Self::Alpha.key(),
+        "all",
+    ];
+
+    pub const fn key(self) -> &'static str {
         match self {
             Self::Release => "release",
             Self::Beta => "beta",
@@ -494,6 +589,7 @@ pub struct Project {
     pub id: String,
     pub slug: Option<String>,
     pub project_type: String,
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub team: String,
     pub organization: Option<String>,
     pub title: String,
@@ -527,6 +623,7 @@ pub struct Project {
     pub source_url: Option<String>,
     pub wiki_url: Option<String>,
     pub discord_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_donation_links")]
     pub donation_urls: Option<Vec<DonationLink>>,
     pub gallery: Vec<GalleryItem>,
     pub color: Option<u32>,
@@ -551,7 +648,7 @@ pub struct License {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GalleryItem {
     pub url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_optional_string")]
     pub raw_url: String,
     pub featured: bool,
     pub title: Option<String>,
@@ -578,6 +675,21 @@ mod gallery_item_tests {
 
         assert!(item.raw_url.is_empty());
     }
+
+    #[test]
+    fn accepts_redacted_or_missing_optional_gallery_urls() {
+        let item = serde_json::from_value::<GalleryItem>(serde_json::json!({
+            "url": "https://cdn.modrinth.com/data/project/image.png",
+            "raw_url": null,
+            "featured": false,
+            "title": null,
+            "description": null,
+            "created": "2026-07-20T00:00:00Z",
+            "ordering": 0
+        }))
+        .unwrap();
+        assert!(item.raw_url.is_empty());
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -585,6 +697,41 @@ pub struct DonationLink {
     pub id: String,
     pub platform: String,
     pub url: String,
+}
+
+fn deserialize_optional_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_donation_links<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<DonationLink>>, D::Error> {
+    #[derive(Deserialize)]
+    struct Link {
+        id: String,
+        platform: String,
+        url: Option<String>,
+    }
+    // Resource protocol projections redact credential-bearing URLs to null.
+    // Keep the valid project metadata without exposing unusable links.
+    Ok(
+        Option::<Vec<Link>>::deserialize(deserializer)?.map(|links| {
+            links
+                .into_iter()
+                .filter_map(|link| {
+                    link.url.filter(|url| !url.trim().is_empty()).map(|url| {
+                        DonationLink {
+                            id: link.id,
+                            platform: link.platform,
+                            url,
+                        }
+                    })
+                })
+                .collect()
+        }),
+    )
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
@@ -983,7 +1130,7 @@ macro_rules! impl_cache_methods {
         impl CachedEntry {
             $(
                 paste::paste! {
-                    #[tracing::instrument(skip(pool, fetch_semaphore))]
+                    #[tracing::instrument(skip_all, level = "info")]
                     pub async fn [<get_ $variant:snake>](
                         id: &str,
                         cache_behaviour: Option<CacheBehaviour>,
@@ -994,7 +1141,7 @@ macro_rules! impl_cache_methods {
                         Ok(Self::[<get_ $variant:snake _many>](&[id], cache_behaviour, pool, fetch_semaphore).await?.into_iter().next())
                     }
 
-                    #[tracing::instrument(skip(pool, fetch_semaphore))]
+                    #[tracing::instrument(skip_all, level = "info")]
                     pub async fn [<get_ $variant:snake _many>](
                         ids: &[&str],
                         cache_behaviour: Option<CacheBehaviour>,
@@ -1022,7 +1169,7 @@ macro_rules! impl_cache_method_singular {
         impl CachedEntry {
             $(
                 paste::paste! {
-                    #[tracing::instrument(skip(pool, fetch_semaphore))]
+                    #[tracing::instrument(skip_all, level = "info")]
                     pub async fn [<get_ $variant:snake>] (
                         cache_behaviour: Option<CacheBehaviour>,
                         pool: &SqlitePool,
@@ -1191,6 +1338,31 @@ impl CachedEntry {
             .collect())
     }
 
+    pub(crate) async fn get_version_many_with_service(
+        ids: &[ModrinthVersionId],
+        service: &std::sync::Arc<crate::resources::ResourceService>,
+    ) -> crate::Result<Vec<Version>> {
+        let keys = ids
+            .iter()
+            .map(ModrinthVersionId::as_str)
+            .collect::<Vec<_>>();
+        let entries = crate::resources::protocol::many(
+            service,
+            CacheValueType::Version,
+            &keys,
+            None,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await?;
+        Ok(entries
+            .into_iter()
+            .filter_map(|entry| match entry.data {
+                Some(CacheValue::Version(version)) => Some(version),
+                _ => None,
+            })
+            .collect())
+    }
+
     pub async fn get_version_v3(
         id: &ModrinthVersionId,
         cache_behaviour: Option<CacheBehaviour>,
@@ -1233,82 +1405,6 @@ impl CachedEntry {
                 _ => None,
             })
             .collect())
-    }
-}
-
-#[cfg(test)]
-mod curseforge_project_cache_tests {
-    use super::{CacheBehaviour, CacheValue, CachedEntry};
-    use crate::api::curseforge::CurseForgeProject;
-    use crate::state::CurseForgeProjectId;
-    use crate::util::fetch::FetchSemaphore;
-    use sqlx::sqlite::SqlitePoolOptions;
-    use tokio::sync::Semaphore;
-
-    #[tokio::test]
-    async fn expired_curseforge_metadata_remains_available_offline() {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::query(
-            "CREATE TABLE cache (
-                id TEXT NOT NULL,
-                data_type TEXT NOT NULL,
-                alias TEXT NULL,
-                data JSONB NULL,
-                expires INTEGER NOT NULL,
-                UNIQUE (data_type, alias),
-                PRIMARY KEY (id, data_type)
-            )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let project =
-            serde_json::from_value::<CurseForgeProject>(serde_json::json!({
-                "id": 42,
-                "gameId": 432,
-                "name": "Cached project",
-                "slug": "cached-project",
-                "links": {},
-                "summary": "Cached metadata",
-                "status": 4,
-                "downloadCount": 0,
-                "isFeatured": false,
-                "primaryCategoryId": 6,
-                "categories": [],
-                "classId": 6,
-                "authors": [],
-                "logo": null,
-                "screenshots": [],
-                "mainFileId": 0,
-                "latestFiles": [],
-                "latestFilesIndexes": [],
-                "dateCreated": "2026-01-01T00:00:00Z",
-                "dateModified": "2026-01-01T00:00:00Z",
-                "dateReleased": "2026-01-01T00:00:00Z",
-                "allowModDistribution": true,
-                "gamePopularityRank": 1,
-                "isAvailable": true
-            }))
-            .unwrap();
-        let mut entry = CacheValue::CurseForgeProject(project).get_entry();
-        entry.expires = 0;
-        CachedEntry::upsert_many(&[entry], &pool).await.unwrap();
-
-        let cached = CachedEntry::get_curseforge_project(
-            &CurseForgeProjectId::new(42).unwrap(),
-            Some(CacheBehaviour::CacheOnly),
-            &pool,
-            &FetchSemaphore(Semaphore::new(1)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        assert_eq!(cached.name, "Cached project");
     }
 }
 
@@ -1716,25 +1812,6 @@ mod fetched_cache_persistence_tests {
     }
 
     #[tokio::test]
-    async fn foreground_fetch_returns_values_when_cache_write_fails() {
-        let pool = create_pool(true).await;
-        make_pool_read_only(&pool).await;
-
-        let values = CachedEntry::get_many(
-            CacheValueType::CurseForgeProject,
-            &["not-a-numeric-project-id"],
-            Some(CacheBehaviour::Bypass),
-            &pool,
-            &FetchSemaphore(Semaphore::new(1)),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(values.len(), 1);
-        assert_eq!(values[0].id, "not-a-numeric-project-id");
-    }
-
-    #[tokio::test]
     async fn background_cache_write_failure_is_nonfatal() {
         let pool = create_pool(true).await;
         make_pool_read_only(&pool).await;
@@ -1770,7 +1847,7 @@ mod fetched_cache_persistence_tests {
         let pool = create_pool(false).await;
 
         let result = CachedEntry::get_many(
-            CacheValueType::CurseForgeProject,
+            CacheValueType::ReportTypes,
             &["missing"],
             Some(CacheBehaviour::CacheOnly),
             &pool,
@@ -1840,6 +1917,60 @@ impl_cache_method_singular!(
 );
 
 impl CachedEntry {
+    fn resource_cache_for(
+        pool: &SqlitePool,
+        kind: CacheValueType,
+    ) -> Option<Arc<ResourceCache>> {
+        if !kind.uses_resource_projection() {
+            return None;
+        }
+        let state = crate::State::get_if_initialized()?;
+        Arc::ptr_eq(
+            &pool.connect_options(),
+            &state.cache_pool().connect_options(),
+        )
+        .then(|| state.resource_cache().clone())
+    }
+
+    async fn persist_selected_cache_best_effort(
+        kind: CacheValueType,
+        entries: &[Self],
+        pool: &SqlitePool,
+        refresh_source: CacheRefreshSource,
+        projection: Option<&(Arc<ResourceCache>, i64)>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        if let Some((cache, generation)) = projection {
+            let write = async {
+                let rows = Self::batch_json(entries, true)?;
+                cache
+                    .update_projection(*generation, async |unit| {
+                        crate::state::store::cache::atom_write_many(unit, &rows)
+                            .await
+                    })
+                    .await
+            };
+            if let Err(error) = write.await {
+                Self::log_cache_write_failure(
+                    kind,
+                    entries.len(),
+                    refresh_source,
+                    &error,
+                );
+            }
+        } else {
+            Self::persist_fetched_cache_best_effort(
+                kind,
+                entries,
+                pool,
+                refresh_source,
+            )
+            .await;
+        }
+    }
+
     async fn persist_fetched_cache_best_effort(
         type_: CacheValueType,
         entries: &[Self],
@@ -1850,6 +1981,36 @@ impl CachedEntry {
             return;
         }
 
+        // SQLite only permits one writer. Fetched API cache data is
+        // reconstructible, so never let it enter the gaps between install
+        // database batches and delay the next content registration. Outside
+        // an active install, coordinate refreshes so SQLx does not start
+        // dozens of INSERT statements waiting on the same write lock.
+        // Standalone cache tests can run without global application state and
+        // simply use SQLite's normal locking.
+        let app_state = crate::State::get_if_initialized();
+        let _write_permit = match app_state.as_ref() {
+            Some(state) if !state.install_job_cancellations.is_empty() => {
+                tracing::debug!(
+                    cache_type = ?type_,
+                    entry_count = entries.len(),
+                    "Skipping cache persistence while an install is active"
+                );
+                return;
+            }
+            Some(state) => match state.install_db_semaphore.try_acquire() {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    tracing::debug!(
+                        cache_type = ?type_,
+                        entry_count = entries.len(),
+                        "Skipping cache refresh while database writer is busy"
+                    );
+                    return;
+                }
+            },
+            None => None,
+        };
         if let Err(error) = Self::upsert_many(entries, pool).await {
             Self::log_cache_write_failure(
                 type_,
@@ -1887,7 +2048,7 @@ impl CachedEntry {
         );
     }
 
-    #[tracing::instrument(skip(pool, fetch_semaphore))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn get(
         type_: CacheValueType,
         key: &str,
@@ -1907,7 +2068,7 @@ impl CachedEntry {
         .next())
     }
 
-    #[tracing::instrument(skip(pool, fetch_semaphore))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn get_many(
         type_: CacheValueType,
         keys: &[&str],
@@ -1919,6 +2080,33 @@ impl CachedEntry {
             return Ok(Vec::new());
         }
 
+        if crate::resources::protocol::owns(type_) {
+            let state = crate::State::get().await?;
+            let service = state
+                .resources()
+                .await
+                .map_err(crate::resources::protocol::error)?;
+            return crate::resources::protocol::many(
+                service,
+                type_,
+                keys,
+                cache_behaviour,
+                &tokio_util::sync::CancellationToken::new(),
+            )
+            .await;
+        }
+
+        let projection = match Self::resource_cache_for(pool, type_) {
+            Some(cache) => {
+                let generation = cache.generation().await;
+                Some((cache, generation))
+            }
+            None => None,
+        };
+        let selected_pool = match &projection {
+            Some((cache, _)) => cache.pool(),
+            None => Some(pool),
+        };
         let cache_behaviour = cache_behaviour.unwrap_or_default();
 
         let remaining_keys = DashSet::new();
@@ -1931,8 +2119,16 @@ impl CachedEntry {
         let background_refresh_keys = DashSet::new();
         let mut cache_read_error: Option<crate::Error> = None;
 
-        if cache_behaviour != CacheBehaviour::Bypass {
-            let type_str = type_.as_str();
+        if cache_behaviour != CacheBehaviour::Bypass
+            && let Some(pool) = selected_pool
+        {
+            let scoped_type;
+            let type_str: &str = if projection.is_some() {
+                scoped_type = resource_projection_type(type_);
+                &scoped_type
+            } else {
+                type_.as_str()
+            };
             let serialized_keys = serde_json::to_string(&keys)?;
             let alias_keys = if type_.case_sensitive_alias().unwrap_or(true) {
                 serialized_keys.clone()
@@ -1983,7 +2179,7 @@ impl CachedEntry {
                     None
                 };
 
-                if row.expires <= now {
+                if cache_entry_expired(type_, row.expires, now) {
                     if cache_behaviour == CacheBehaviour::MustRevalidate {
                         continue;
                     } else {
@@ -2034,7 +2230,11 @@ impl CachedEntry {
                     return_vals.push(Self {
                         id: row.id,
                         alias: row.alias,
-                        type_: CacheValueType::from_string(&row.data_type),
+                        type_: if projection.is_some() {
+                            type_
+                        } else {
+                            CacheValueType::from_string(&row.data_type)
+                        },
                         data: Some(data),
                         expires: row.expires,
                     });
@@ -2068,6 +2268,7 @@ impl CachedEntry {
                 remaining_keys.clone(),
                 fetch_semaphore,
                 pool,
+                cache_behaviour == CacheBehaviour::Bypass,
             )
             .await;
 
@@ -2103,11 +2304,12 @@ impl CachedEntry {
                     let entries =
                         values.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
 
-                    Self::persist_fetched_cache_best_effort(
+                    Self::persist_selected_cache_best_effort(
                         type_,
                         &entries,
                         pool,
                         CacheRefreshSource::Foreground,
+                        projection.as_ref(),
                     )
                     .await;
 
@@ -2145,18 +2347,20 @@ impl CachedEntry {
                         type_,
                         expired_keys,
                         &state.api_semaphore,
-                        &state.pool,
+                        state.cache_pool(),
+                        false,
                     )
                     .await?
                     .into_iter()
                     .map(|x| x.0)
                     .collect::<Vec<_>>();
 
-                    Self::persist_fetched_cache_best_effort(
+                    Self::persist_selected_cache_best_effort(
                         type_,
                         &values,
-                        &state.pool,
+                        state.cache_pool(),
                         CacheRefreshSource::Background,
+                        projection.as_ref(),
                     )
                     .await;
 
@@ -2183,6 +2387,7 @@ impl CachedEntry {
         keys: DashSet<impl Display + Eq + Hash + Serialize>,
         fetch_semaphore: &FetchSemaphore,
         pool: &SqlitePool,
+        force_refresh: bool,
     ) -> crate::Result<Vec<(Self, bool)>> {
         async fn fetch_many_batched<T: DeserializeOwned>(
             method: Method,
@@ -2191,7 +2396,7 @@ impl CachedEntry {
             uri_path: Option<&'static str>,
             keys: &DashSet<impl Display + Eq + Hash + Serialize>,
             fetch_semaphore: &FetchSemaphore,
-            pool: &SqlitePool,
+            _pool: &SqlitePool,
         ) -> crate::Result<Vec<T>> {
             const MAX_REQUEST_SIZE: usize = 800;
 
@@ -2213,7 +2418,6 @@ impl CachedEntry {
                     None,
                     uri_path,
                     fetch_semaphore,
-                    pool,
                 )
             }))
             .await?;
@@ -2293,7 +2497,6 @@ impl CachedEntry {
                             None,
                             $uri_path,
                             &fetch_semaphore,
-                            pool,
                         )
                         .await?,
                     )
@@ -2304,76 +2507,22 @@ impl CachedEntry {
         }
 
         Ok(match type_ {
-            CacheValueType::Project => {
-                fetch_original_values!(
-                    Project,
-                    env!("MODRINTH_API_URL"),
-                    "projects",
-                    Some("/v2/projects"),
-                    CacheValue::Project
+            CacheValueType::Project
+            | CacheValueType::ProjectV3
+            | CacheValueType::CurseForgeProject
+            | CacheValueType::Version
+            | CacheValueType::VersionV3
+            | CacheValueType::File
+            | CacheValueType::ProjectVersions
+            | CacheValueType::SearchResults
+            | CacheValueType::SearchResultsV3
+            | CacheValueType::FileUpdate => {
+                return Err(crate::ErrorKind::InputError(
+                    "resource queries must use ResourceService".into(),
                 )
+                .into());
             }
-            CacheValueType::ProjectV3 => {
-                fetch_original_values!(
-                    ProjectV3,
-                    env!("MODRINTH_API_URL_V3"),
-                    "projects",
-                    Some("/v3/projects"),
-                    CacheValue::ProjectV3
-                )
-            }
-            CacheValueType::CurseForgeProject => {
-                let project_ids = keys
-                    .iter()
-                    .filter_map(|key| key.to_string().parse::<u32>().ok())
-                    .collect::<Vec<_>>();
-                let mut projects =
-                    crate::api::curseforge::get_projects_uncached(project_ids)
-                        .await?
-                        .into_iter()
-                        .map(|project| (project.id, project))
-                        .collect::<HashMap<_, _>>();
 
-                keys.into_iter()
-                    .map(|key| {
-                        let key = key.to_string();
-                        match key
-                            .parse::<u32>()
-                            .ok()
-                            .and_then(|id| projects.remove(&id))
-                        {
-                            Some(project) => (
-                                CacheValue::CurseForgeProject(project)
-                                    .get_entry(),
-                                true,
-                            ),
-                            None => (
-                                CacheValueType::CurseForgeProject
-                                    .get_empty_entry(key),
-                                true,
-                            ),
-                        }
-                    })
-                    .collect()
-            }
-            CacheValueType::Version => {
-                fetch_original_values!(
-                    Version,
-                    env!("MODRINTH_API_URL"),
-                    "versions",
-                    Some("/v2/versions"),
-                    CacheValue::Version
-                )
-            }
-            CacheValueType::VersionV3 => {
-                fetch_original_values!(
-                    VersionV3,
-                    env!("MODRINTH_API_URL_V3"),
-                    "versions",
-                    Some("/v3/versions"),
-                    CacheValue::VersionV3
-                )
-            }
             CacheValueType::User => {
                 fetch_original_values!(
                     User,
@@ -2479,60 +2628,7 @@ impl CachedEntry {
 
                 values
             }
-            CacheValueType::File => {
-                let mut versions = fetch_json::<HashMap<String, Version>>(
-                    Method::POST,
-                    concat!(env!("MODRINTH_API_URL"), "version_files"),
-                    None,
-                    Some(serde_json::json!({
-                        "algorithm": "sha1",
-                        "hashes": &keys,
-                    })),
-                    Some("/v2/version_files"),
-                    fetch_semaphore,
-                    pool,
-                )
-                .await?;
 
-                let mut vals = Vec::new();
-
-                for key in keys {
-                    let hash = key.to_string();
-
-                    if let Some(version) = versions.remove(&hash) {
-                        let version_id = version.id.clone();
-                        let project_id = version.project_id.clone();
-                        vals.push((
-                            CacheValue::Version(version).get_entry(),
-                            false,
-                        ));
-
-                        vals.push((
-                            CacheValue::File(ModrinthHashMatch {
-                                hash,
-                                version_id,
-                                project_id,
-                            })
-                            .get_entry(),
-                            true,
-                        ))
-                    } else {
-                        vals.push((
-                            Self {
-                                id: hash,
-                                alias: None,
-                                type_: CacheValueType::File,
-                                data: None,
-                                expires: Utc::now().timestamp()
-                                    + CacheValueType::File.expiry(),
-                            },
-                            true,
-                        ))
-                    };
-                }
-
-                vals
-            }
             CacheValueType::LoaderManifest => {
                 let fetch_urls = keys
                     .iter()
@@ -2562,7 +2658,7 @@ impl CachedEntry {
                             game_version.as_deref(),
                             url,
                             fetch_semaphore,
-                            pool,
+                            force_refresh,
                         )
                     },
                 ))
@@ -2593,7 +2689,6 @@ impl CachedEntry {
                         None,
                         None,
                         fetch_semaphore,
-                        pool,
                     ),
                 )
                 .await;
@@ -2612,7 +2707,6 @@ impl CachedEntry {
                             None,
                             None,
                             fetch_semaphore,
-                            pool,
                         )
                         .await?
                     }
@@ -2628,7 +2722,6 @@ impl CachedEntry {
                             None,
                             None,
                             fetch_semaphore,
-                            pool,
                         )
                         .await?
                     }
@@ -2706,21 +2799,20 @@ impl CachedEntry {
                     }
                     if let Some((instance_path, _)) =
                         path.split_once('/').or_else(|| path.split_once('\\'))
+                        && !base_dirs.contains_key(instance_path)
                     {
-                        if !base_dirs.contains_key(instance_path) {
-                            let override_dir = crate::state::instances::adapters::sqlite::instance_rows::get_game_dir_override_by_path(
+                        let override_dir = crate::state::instances::adapters::sqlite::instance_rows::get_game_dir_override_by_path(
                                     instance_path,
                                     &state.pool,
                                 )
                                 .await?;
-                            base_dirs.insert(
-                                instance_path.to_string(),
-                                state.directories.resolve_game_dir(
-                                    instance_path,
-                                    override_dir.as_deref(),
-                                ),
-                            );
-                        }
+                        base_dirs.insert(
+                            instance_path.to_string(),
+                            state.directories.resolve_game_dir(
+                                instance_path,
+                                override_dir.as_deref(),
+                            ),
+                        );
                     }
                 }
 
@@ -2807,337 +2899,11 @@ impl CachedEntry {
 
                 results
             }
-            CacheValueType::FileUpdate => {
-                let mut vals = Vec::new();
 
-                // TODO: switch to update individual once back-end route exists
-                let mut filtered_keys: Vec<(
-                    (String, String, String),
-                    Vec<String>,
-                )> = Vec::new();
-                keys.iter().for_each(|x| {
-                    let string = x.key().to_string();
-                    let key = string.splitn(4, '-').collect::<Vec<_>>();
-
-                    let parsed_key = if key.len() == 4
-                        && matches!(
-                            key[2],
-                            "release" | "beta" | "alpha" | "all"
-                        ) {
-                        Some((key[0], key[1], key[2], key[3]))
-                    } else {
-                        let key = string.splitn(3, '-').collect::<Vec<_>>();
-                        if key.len() == 3 {
-                            Some((
-                                key[0],
-                                key[1],
-                                ReleaseChannel::Alpha.key(),
-                                key[2],
-                            ))
-                        } else {
-                            None
-                        }
-                    };
-
-                    if let Some((
-                        hash,
-                        loaders_key,
-                        channel_policy_key,
-                        game_version,
-                    )) = parsed_key
-                    {
-                        if let Some(values) =
-                            filtered_keys.iter_mut().find(|x| {
-                                x.0.0 == loaders_key
-                                    && x.0.1 == channel_policy_key
-                                    && x.0.2 == game_version
-                            })
-                        {
-                            values.1.push(hash.to_string());
-                        } else {
-                            filtered_keys.push((
-                                (
-                                    loaders_key.to_string(),
-                                    channel_policy_key.to_string(),
-                                    game_version.to_string(),
-                                ),
-                                vec![hash.to_string()],
-                            ))
-                        }
-                    } else {
-                        vals.push((
-                            CacheValueType::FileUpdate.get_empty_entry(string),
-                            true,
-                        ))
-                    }
-                });
-
-                let variations =
-                    futures::future::try_join_all(filtered_keys.iter().map(
-                        |((loaders_key, channel_policy_key, game_version), hashes)| async move {
-                            let channel_policy =
-                                ReleaseChannel::from_key(channel_policy_key);
-                            let mut remaining_hashes = hashes.clone();
-                            let mut found_versions = HashMap::new();
-
-                            for version_types in
-                                channel_policy.version_type_fallbacks()
-                            {
-                                if remaining_hashes.is_empty() {
-                                    break;
-                                }
-
-                                let variation = fetch_json::<
-                                    HashMap<String, Vec<Version>>,
-                                >(
-                                    Method::POST,
-                                    concat!(
-                                        env!("MODRINTH_API_URL"),
-                                        "version_files/update_many"
-                                    ),
-                                    None,
-                                    Some(serde_json::json!({
-                                        "algorithm": "sha1",
-                                        "hashes": remaining_hashes.clone(),
-                                        "loaders": loaders_key.split('+').collect::<Vec<_>>(),
-                                        "game_versions": [game_version],
-                                        "version_types": version_types
-                                    })),
-                                    Some("/v2/version_files/update_many"),
-                                    fetch_semaphore,
-                                    pool,
-                                )
-                                .await?;
-
-                                for (hash, versions) in variation {
-                                    found_versions.insert(hash, versions);
-                                }
-
-                                remaining_hashes = hashes
-                                    .iter()
-                                    .filter(|hash| {
-                                        !found_versions
-                                            .contains_key(hash.as_str())
-                                    })
-                                    .cloned()
-                                    .collect();
-                            }
-
-                            Ok::<HashMap<String, Vec<Version>>, crate::Error>(
-                                found_versions,
-                            )
-                        },
-                    ))
-                    .await?;
-
-                for (index, mut variation) in variations.into_iter().enumerate()
-                {
-                    let (
-                        (loaders_key, channel_policy_key, game_version),
-                        hashes,
-                    ) = &filtered_keys[index];
-                    for hash in hashes {
-                        let versions = variation.remove(hash);
-
-                        if let Some(versions) = versions {
-                            let mut emitted_update = false;
-
-                            for version in versions {
-                                let version_id = version.id.clone();
-                                let installed_file_present =
-                                    version.files.iter().any(|file| {
-                                        file.hashes.get("sha1").is_some_and(
-                                            |sha1| sha1 == hash.as_str(),
-                                        )
-                                    });
-
-                                vals.push((
-                                    CacheValue::Version(version).get_entry(),
-                                    false,
-                                ));
-
-                                if installed_file_present {
-                                    continue;
-                                }
-
-                                emitted_update = true;
-                                vals.push((
-                                    CacheValue::FileUpdate(CachedFileUpdate {
-                                        hash: hash.clone(),
-                                        game_version: game_version.clone(),
-                                        loaders: loaders_key
-                                            .split('+')
-                                            .map(|x| x.to_string())
-                                            .collect(),
-                                        channel_policy: channel_policy_key
-                                            .to_string(),
-                                        update_version_id: version_id,
-                                    })
-                                    .get_entry(),
-                                    true,
-                                ));
-                            }
-
-                            if !emitted_update {
-                                vals.push((
-                                    CacheValueType::FileUpdate
-                                        .get_empty_entry(format!(
-                                            "{hash}-{loaders_key}-{channel_policy_key}-{game_version}"
-                                        )),
-                                    true,
-                                ));
-                            }
-                        } else {
-                            vals.push((
-                                CacheValueType::FileUpdate.get_empty_entry(
-                                    format!(
-                                        "{hash}-{loaders_key}-{channel_policy_key}-{game_version}"
-                                    ),
-                                ),
-                                true,
-                            ))
-                        };
-                    }
-                }
-
-                vals
-            }
-            CacheValueType::SearchResults => {
-                let fetch_urls = keys
-                    .iter()
-                    .map(|x| {
-                        (
-                            x.key().to_string(),
-                            format!(
-                                "{}search{}",
-                                env!("MODRINTH_API_URL"),
-                                x.key()
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-
-                futures::future::try_join_all(fetch_urls.iter().map(
-                    |(_, url)| {
-                        fetch_json(
-                            Method::GET,
-                            url,
-                            None,
-                            None,
-                            Some("/v2/search"),
-                            fetch_semaphore,
-                            pool,
-                        )
-                    },
-                ))
-                .await?
-                .into_iter()
-                .enumerate()
-                .map(|(index, result)| {
-                    (
-                        CacheValue::SearchResults(SearchResults {
-                            search: fetch_urls[index].0.to_string(),
-                            result,
-                        })
-                        .get_entry(),
-                        true,
-                    )
-                })
-                .collect()
-            }
             CacheValueType::ModpackFiles => {
                 // ModpackFiles are only stored locally during modpack installation,
                 // not fetched from an external API
                 vec![]
-            }
-            CacheValueType::ProjectVersions => {
-                let mut values = vec![];
-
-                for key in keys {
-                    let project_id = key.to_string();
-                    let url = format!(
-                        "{}project/{}/version?include_changelog=false",
-                        env!("MODRINTH_API_URL"),
-                        project_id
-                    );
-
-                    match fetch_json::<Vec<Version>>(
-                        Method::GET,
-                        &url,
-                        None,
-                        None,
-                        Some("/v2/project/:id/version"),
-                        fetch_semaphore,
-                        pool,
-                    )
-                    .await
-                    {
-                        Ok(versions) => {
-                            values.push((
-                                CacheValue::ProjectVersions(
-                                    CachedProjectVersions {
-                                        project_id,
-                                        versions,
-                                    },
-                                )
-                                .get_entry(),
-                                true,
-                            ));
-                        }
-                        Err(e) => {
-                            tracing::warn!(
-                                "Failed to fetch versions for project {}: {:?}",
-                                project_id,
-                                e
-                            );
-                        }
-                    }
-                }
-
-                values
-            }
-            CacheValueType::SearchResultsV3 => {
-                let fetch_urls = keys
-                    .iter()
-                    .map(|x| {
-                        (
-                            x.key().to_string(),
-                            format!(
-                                "{}search{}",
-                                env!("MODRINTH_API_URL_V3"),
-                                x.key()
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-
-                futures::future::try_join_all(fetch_urls.iter().map(
-                    |(_, url)| {
-                        fetch_json(
-                            Method::GET,
-                            url,
-                            None,
-                            None,
-                            Some("/v3/search"),
-                            fetch_semaphore,
-                            pool,
-                        )
-                    },
-                ))
-                .await?
-                .into_iter()
-                .enumerate()
-                .map(|(index, result)| {
-                    (
-                        CacheValue::SearchResultsV3(SearchResultsV3 {
-                            search: fetch_urls[index].0.to_string(),
-                            result,
-                        })
-                        .get_entry(),
-                        true,
-                    )
-                })
-                .collect()
             }
         })
     }
@@ -3227,14 +2993,76 @@ impl CachedEntry {
         Ok(value)
     }
 
+    /// Writes entries outside any open unit. A cache is derived data, so a
+    /// failure here is logged rather than carried to a caller whose own
+    /// transaction has already committed.
+    pub(crate) async fn store_install_hashes(
+        cache: &ResourceCache,
+        generation: i64,
+        items: &[Self],
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let result = async {
+            let rows = Self::batch_json(items, true)?;
+            cache
+                .update_projection(generation, async |unit| {
+                    crate::state::store::cache::atom_write_many(unit, &rows)
+                        .await
+                })
+                .await
+        }
+        .await;
+        if let Err(error) = result {
+            tracing::warn!(
+                error = %error,
+                entry_count = items.len(),
+                "Failed to persist cache entries; continuing without them"
+            );
+        }
+    }
+
+    /// Drops entries outside any open unit. A hash entry is dropped before the
+    /// write that replaces it commits, so a run stopping between the two reads
+    /// a miss instead of the metadata of the file it replaced.
+    pub(crate) async fn invalidate_install_hashes(
+        cache: &ResourceCache,
+        items: &[Self],
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let result = cache
+            .update_projection(cache.generation().await, async |unit| {
+                for item in items {
+                    let key = CacheKey {
+                        data_type: resource_projection_type(item.type_),
+                        id: item.id.clone(),
+                    };
+                    Cache::atom_set(unit, &key, None).await?;
+                }
+                Ok(())
+            })
+            .await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "Install hash invalidation failed");
+        }
+    }
+
     pub(crate) async fn upsert_many(
         items: &[Self],
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        pool: &SqlitePool,
     ) -> crate::Result<()> {
         if items.is_empty() {
             return Ok(());
         }
+        let items = Self::batch_json(items, false)?;
+        let mut conn = pool.acquire().await?;
+        crate::state::store::cache::write_many(&mut conn, &items).await
+    }
 
+    fn batch_json(items: &[Self], projected: bool) -> crate::Result<String> {
         let mut last_id_positions = HashMap::new();
         let mut last_alias_positions = HashMap::new();
 
@@ -3272,33 +3100,18 @@ impl CachedEntry {
 
                 Ok(serde_json::json!({
                     "id": item.id,
-                    "data_type": item.type_.as_str(),
+                    "data_type": if projected {
+                        resource_projection_type(item.type_)
+                    } else {
+                        item.type_.as_str().to_string()
+                    },
                     "alias": item.alias,
                     "data": data,
                     "expires": item.expires,
                 }))
             })
             .collect::<crate::Result<Vec<_>>>()?;
-        let items = serde_json::to_string(&items)?;
-
-        sqlx::query(
-            "
-            INSERT OR REPLACE INTO cache (id, data_type, alias, data, expires)
-                SELECT
-                    json_extract(value, '$.id') AS id,
-                    json_extract(value, '$.data_type') AS data_type,
-                    json_extract(value, '$.alias') AS alias,
-                    json_extract(value, '$.data') AS data,
-                    json_extract(value, '$.expires') AS expires
-                FROM
-                    json_each($1)
-            ",
-        )
-        .bind(items)
-        .execute(exec)
-        .await?;
-
-        Ok(())
+        Ok(serde_json::to_string(&items)?)
     }
 
     pub async fn purge_cache_types(
@@ -3320,59 +3133,55 @@ impl CachedEntry {
         Ok(())
     }
 
-    /// Store modpack file hashes in cache
-    pub async fn cache_modpack_files(
+    pub(crate) async fn cache_modpack_files(
+        cache: &ResourceCache,
+        generation: i64,
         version_id: &str,
         file_hashes: Vec<String>,
         project_ids: Vec<String>,
-        pool: &SqlitePool,
     ) -> crate::Result<()> {
-        let data = CachedModpackFiles {
-            version_id: version_id.to_string(),
-            file_hashes,
-            project_ids,
-        };
-
-        let entry = CachedEntry {
-            id: version_id.to_string(),
-            alias: None,
-            expires: Utc::now().timestamp()
-                + CacheValueType::ModpackFiles.expiry(),
-            type_: CacheValueType::ModpackFiles,
-            data: Some(CacheValue::ModpackFiles(data)),
-        };
-
-        Self::upsert_many(&[entry], pool).await
+        crate::resources::packs::save_index_at(
+            cache,
+            &CachedModpackFiles {
+                version_id: version_id.into(),
+                file_hashes,
+                project_ids,
+            },
+            generation,
+        )
+        .await
+        .map_err(crate::resources::protocol::error)
     }
 
-    /// Get modpack file hashes from cache
-    pub async fn get_modpack_files(
+    pub(crate) async fn cache_modpack_files_best_effort(
+        cache: &ResourceCache,
+        generation: i64,
         version_id: &str,
-        pool: &SqlitePool,
-        fetch_semaphore: &FetchSemaphore,
-    ) -> crate::Result<Option<CachedModpackFiles>> {
-        let entry = Self::get(
-            CacheValueType::ModpackFiles,
+        file_hashes: Vec<String>,
+        project_ids: Vec<String>,
+    ) {
+        if let Err(error) = Self::cache_modpack_files(
+            cache,
+            generation,
             version_id,
-            None,
-            pool,
-            fetch_semaphore,
+            file_hashes,
+            project_ids,
         )
-        .await?;
-
-        if let Some(CachedEntry {
-            data: Some(CacheValue::ModpackFiles(files)),
-            ..
-        }) = entry
+        .await
         {
-            return Ok(Some(files));
+            tracing::warn!(%error, "Pack index cache write failed");
         }
+    }
 
-        Ok(None)
+    pub(crate) async fn get_modpack_files(
+        version_id: &str,
+        cache: &ResourceCache,
+    ) -> crate::Result<Option<CachedModpackFiles>> {
+        Ok(crate::resources::packs::index(cache, version_id).await)
     }
 
     /// Get versions for a project (without changelogs for fast loading)
-    #[tracing::instrument(skip(pool, fetch_semaphore))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn get_project_versions(
         project_id: &ModrinthProjectId,
         cache_behaviour: Option<CacheBehaviour>,
@@ -3400,75 +3209,11 @@ impl CachedEntry {
     }
 }
 
-pub async fn cache_file_hash(
-    bytes: bytes::Bytes,
-    instance_path: &str,
-    path: &str,
-    known_hash: Option<&str>,
-    project_type: Option<ProjectType>,
-    known_modrinth_file: Option<KnownModrinthFile<'_>>,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
-    let size = bytes.len();
-
-    let hash = if let Some(known_hash) = known_hash {
-        known_hash.to_string()
-    } else {
-        sha1_async(bytes).await?
-    };
-
-    cache_file_hash_metadata(
-        instance_path,
-        path,
-        size as u64,
-        hash,
-        project_type,
-        known_modrinth_file,
-        exec,
-    )
-    .await
-}
-
-pub async fn cache_file_hash_metadata(
-    instance_path: &str,
-    path: &str,
-    size: u64,
-    hash: String,
-    project_type: Option<ProjectType>,
-    known_modrinth_file: Option<KnownModrinthFile<'_>>,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
-    let (project_id, version_id) =
-        known_modrinth_file.map_or((None, None), |metadata| {
-            (
-                Some(metadata.project_id.to_string()),
-                Some(metadata.version_id.to_string()),
-            )
-        });
-
-    // Streamed extraction already computed these values, so avoid buffering the file just to cache them.
-    CachedEntry::upsert_many(
-        &[CacheValue::FileHash(CachedFileHash {
-            path: format!("{instance_path}/{path}"),
-            size,
-            hash,
-            project_type,
-            project_id,
-            version_id,
-        })
-        .get_entry()],
-        exec,
-    )
-    .await?;
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod game_version_cache_tests {
     use super::{
-        CacheBehaviour, CacheValue, CacheValueType, CachedEntry,
-        CachedProjectVersions, GameVersion,
+        CacheBehaviour, CacheValue, CachedEntry, CachedProjectVersions,
+        GameVersion,
     };
     use crate::util::fetch::FetchSemaphore;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -3526,39 +3271,6 @@ mod game_version_cache_tests {
         .execute(pool)
         .await
         .unwrap();
-    }
-
-    #[tokio::test]
-    async fn corrupt_curseforge_project_cache_is_typed_for_repair() {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        create_cache_table(&pool).await;
-        let semaphore = FetchSemaphore(Semaphore::new(1));
-        sqlx::query(
-            "INSERT INTO cache (id, data_type, alias, data, expires)
-             VALUES ('123', 'curseforge_project', NULL, '{\"invalid\":true}', 4102444800)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let error = CachedEntry::get_many(
-            CacheValueType::CurseForgeProject,
-            &["123"],
-            Some(CacheBehaviour::CacheOnly),
-            &pool,
-            &semaphore,
-        )
-        .await
-        .unwrap_err();
-        assert!(matches!(
-            error.raw.as_ref(),
-            crate::ErrorKind::CacheReadError { cache_type, .. }
-                if cache_type == "curseforge_project"
-        ));
     }
 
     #[tokio::test]

@@ -283,13 +283,13 @@ function statusLabel(status: TaskStatus): string {
 function statusClass(status: TaskStatus): string {
 	switch (status) {
 		case 'success':
-			return 'bg-green text-contrast'
+			return 'bg-green text-[var(--color-text-primary)]'
 		case 'error':
-			return 'bg-red text-contrast'
+			return 'bg-red text-[var(--color-text-primary)]'
 		case 'conflict':
-			return 'bg-yellow text-contrast'
+			return 'bg-[var(--color-yellow)] text-[var(--color-text-primary)]'
 		default:
-			return 'bg-button-bg text-secondary'
+			return 'bg-surface-4 text-[var(--color-text-tertiary)]'
 	}
 }
 </script>
@@ -298,10 +298,10 @@ function statusClass(status: TaskStatus): string {
 	<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="close">
 		<div class="flex max-h-[88vh] w-full max-w-2xl flex-col gap-4 overflow-y-auto rounded-xl bg-bg p-6">
 			<div class="flex items-start justify-between gap-3">
-				<h3 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h3>
+				<h3 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h3>
 				<button
 					type="button"
-					class="shrink-0 rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="shrink-0 rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="busy"
 					@click="close"
 				>
@@ -325,16 +325,16 @@ function statusClass(status: TaskStatus): string {
 					accept=".jar"
 					@change="onFileChange"
 				/>
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.dropHint) }}
 				</span>
-				<span class="text-xs text-secondary">
+				<span class="text-xs text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.dropSub, { size: MAX_MOD_SIZE_MB }) }}
 				</span>
 			</div>
 
 			<div v-if="ruleTags.length" class="flex flex-col gap-2">
-				<span class="text-xs font-semibold text-secondary">
+				<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.tagsLabel) }}
 				</span>
 				<div class="flex flex-wrap gap-2">
@@ -345,8 +345,8 @@ function statusClass(status: TaskStatus): string {
 						class="rounded-full px-3 py-1 text-xs font-semibold transition-colors"
 						:class="
 							selectedTagIds.has(tag.id)
-								? 'bg-brand text-contrast'
-								: 'bg-button-bg text-secondary hover:text-contrast'
+								? 'bg-brand text-[var(--color-text-primary)]'
+								: 'bg-surface-4 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]'
 						"
 						@click="toggleTag(tag.id)"
 					>
@@ -356,7 +356,7 @@ function statusClass(status: TaskStatus): string {
 			</div>
 
 			<div v-if="hasWork" class="flex flex-col gap-2">
-				<span class="text-xs font-semibold text-secondary">
+				<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.queue) }} ({{ finishedCount }}/{{ queue.length }})
 				</span>
 				<div class="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
@@ -365,10 +365,10 @@ function statusClass(status: TaskStatus): string {
 						:key="task.file.name + index"
 						class="flex flex-wrap items-center gap-2 rounded-lg bg-bg-raised px-3 py-2"
 					>
-						<span class="min-w-0 flex-1 truncate text-xs text-contrast">
+						<span class="min-w-0 flex-1 truncate text-xs text-[var(--color-text-primary)]">
 							{{ task.file.name }}
 						</span>
-						<span class="shrink-0 text-[10px] text-secondary">
+						<span class="shrink-0 text-[10px] text-[var(--color-text-tertiary)]">
 							{{ (task.file.size / 1024 / 1024).toFixed(2) }} MB
 						</span>
 						<span
@@ -379,7 +379,7 @@ function statusClass(status: TaskStatus): string {
 						</span>
 						<span
 							v-if="task.message"
-							class="w-full truncate text-[10px] text-secondary"
+							class="w-full truncate text-[10px] text-[var(--color-text-tertiary)]"
 							:title="task.message"
 						>
 							{{ task.message }}
@@ -390,7 +390,7 @@ function statusClass(status: TaskStatus): string {
 
 			<div
 				v-if="busy"
-				class="flex items-center gap-2 text-xs text-secondary"
+				class="flex items-center gap-2 text-xs text-[var(--color-text-tertiary)]"
 			>
 				<SpinnerIcon class="size-3.5 animate-spin" />
 				{{ formatMessage(messages.statusUploading) }}
@@ -399,7 +399,7 @@ function statusClass(status: TaskStatus): string {
 			<div class="flex justify-end gap-2 border-t border-solid border-surface-5 pt-3">
 				<button
 					type="button"
-					class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110 disabled:opacity-50"
+					class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="busy"
 					@click="close"
 				>
@@ -413,22 +413,22 @@ function statusClass(status: TaskStatus): string {
 			class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
 		>
 			<div class="flex w-full max-w-md flex-col gap-3 rounded-xl bg-bg p-6">
-				<h4 class="m-0 text-base font-bold text-contrast">
+				<h4 class="m-0 text-base font-bold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.nameConflictTitle) }}
 				</h4>
-				<p class="m-0 text-xs break-all text-secondary">{{ conflictTask.file.name }}</p>
-				<p class="m-0 text-xs text-secondary">{{ formatMessage(messages.nameConflictHint) }}</p>
+				<p class="m-0 text-xs break-all text-[var(--color-text-tertiary)]">{{ conflictTask.file.name }}</p>
+				<p class="m-0 text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.nameConflictHint) }}</p>
 				<div class="flex justify-end gap-2 pt-2">
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 						@click="resolveConflict(false)"
 					>
 						{{ formatMessage(messages.skip) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="resolveConflict(true)"
 					>
 						{{ formatMessage(messages.overwrite) }}

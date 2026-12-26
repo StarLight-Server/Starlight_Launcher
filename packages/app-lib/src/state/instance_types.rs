@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -279,7 +283,7 @@ impl ProjectType {
     }
 }
 
-impl From<ProjectType> for modrinth_content_management::ContentType {
+impl From<ProjectType> for content_management::ContentType {
     fn from(project_type: ProjectType) -> Self {
         match project_type {
             ProjectType::Mod => Self::Mod,

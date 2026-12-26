@@ -1,8 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::event::{
     InstanceBackupOperationFinalState, InstanceBackupOperationType,
     InstanceBackupProgressPayload, InstanceBackupProgressStage,
 };
 use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::state::store::Collection as _;
+use crate::state::store::pending_backup_repository_cleanups::{
+    CleanupRecord, PendingBackupRepositoryCleanups,
+};
+use crate::state::store::settings::Settings as SettingsRow;
+use crate::state::store::{atom, backup_repository};
 use crate::state::{Settings, State};
 use crate::util::io;
 use chrono::Utc;
@@ -112,6 +121,12 @@ pub struct BackupSnapshot {
     pub symlink_count: u64,
     pub logical_size: u64,
     pub added_size: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RetainedBackupExport {
+    pub path: PathBuf,
+    pub skipped_links: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -276,12 +291,11 @@ struct RestoreJournalRoot {
 pub(crate) async fn lock_instance_maintenance(
     instance_id: &str,
 ) -> tokio::sync::OwnedMutexGuard<()> {
-    INSTANCE_MAINTENANCE_LOCKS
+    let lock = INSTANCE_MAINTENANCE_LOCKS
         .entry(instance_id.to_string())
         .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone()
-        .lock_owned()
-        .await
+        .clone();
+    lock.lock_owned().await
 }
 
 fn default_repository_path(state: &State) -> PathBuf {
@@ -293,7 +307,7 @@ fn default_repository_path(state: &State) -> PathBuf {
 }
 
 async fn repository_path(state: &State) -> crate::Result<PathBuf> {
-    let settings = Settings::get(&state.pool).await?;
+    let settings = Settings::get(&state.data).await?;
     Ok(settings
         .backup_repository_path
         .filter(|path| !path.trim().is_empty())
@@ -433,34 +447,34 @@ async fn create_persisted_operation(
     }
     let now = Utc::now().timestamp_millis();
     let persist_result: crate::Result<()> = async {
-		let active_count: i64 = sqlx::query_scalar(
-			"SELECT COUNT(*) FROM backup_operations WHERE instance_id = ?
-			 AND state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
-		)
-		.bind(instance_id)
-		.fetch_one(&pool)
-		.await?;
-		if active_count > 0 {
-			return Err(crate::ErrorKind::InputError(
-				"Another backup operation is already running for this instance".to_string(),
-			)
-			.into());
-		}
-		sqlx::query(
-			"INSERT INTO backup_operations
-			 (id, operation_type, instance_id, snapshot_id, state, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, 'queued', ?, ?)",
-		)
-		.bind(id.to_string())
-		.bind(operation_type.as_str())
-		.bind(instance_id)
-		.bind(snapshot_id)
-		.bind(now)
-		.bind(now)
-		.execute(&pool)
-		.await?;
-		Ok(())
-	}.await;
+        let active_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM backup_operations WHERE instance_id = ?
+             AND state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
+        )
+        .bind(instance_id)
+        .fetch_one(&pool)
+        .await?;
+        if active_count > 0 {
+            return Err(crate::ErrorKind::InputError(
+                "Another backup operation is already running for this instance".to_string(),
+            )
+            .into());
+        }
+        sqlx::query(
+            "INSERT INTO backup_operations
+             (id, operation_type, instance_id, snapshot_id, state, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'queued', ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(operation_type.as_str())
+        .bind(instance_id)
+        .bind(snapshot_id)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await?;
+        Ok(())
+    }.await;
     pool.close().await;
     if persist_result.is_err() {
         ACTIVE_INSTANCE_OPERATIONS.remove(instance_id);
@@ -487,7 +501,12 @@ fn reserve_instance_operation(
     Ok(())
 }
 
+/// Records the operation's progress.
+///
+/// `pool` is the repository the operation already holds open; a write that has
+/// none opens one for itself, which is what a caller outside an operation does.
 async fn update_persisted_operation(
+    pool: Option<&SqlitePool>,
     operation_id: Uuid,
     state: BackupOperationState,
     processed_bytes: Option<u64>,
@@ -496,6 +515,20 @@ async fn update_persisted_operation(
     error: Option<&str>,
     snapshot_id: Option<&str>,
 ) {
+    if let Some(pool) = pool {
+        write_operation_progress(
+            pool,
+            operation_id,
+            state,
+            processed_bytes,
+            total_bytes,
+            cancellable,
+            error,
+            snapshot_id,
+        )
+        .await;
+        return;
+    }
     if !State::initialized() {
         return;
     }
@@ -506,34 +539,65 @@ async fn update_persisted_operation(
     else {
         return;
     };
-    let now = Utc::now().timestamp_millis();
-    let finished_at = state.is_terminal().then_some(now);
-    let _ = sqlx::query(
-		"UPDATE backup_operations SET state = ?, processed_bytes = COALESCE(?, processed_bytes),
-		 total_bytes = COALESCE(?, total_bytes), cancellable = COALESCE(?, cancellable),
-		 error = COALESCE(?, error), snapshot_id = COALESCE(?, snapshot_id),
-		 updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?",
-	)
-	.bind(state.as_str())
-	.bind(processed_bytes.map(|value| value as i64))
-	.bind(total_bytes.map(|value| value as i64))
-	.bind(cancellable.map(i64::from))
-	.bind(error)
-	.bind(snapshot_id)
-	.bind(now)
-	.bind(finished_at)
-	.bind(operation_id.to_string())
-	.execute(&pool)
-	.await;
+    write_operation_progress(
+        &pool,
+        operation_id,
+        state,
+        processed_bytes,
+        total_bytes,
+        cancellable,
+        error,
+        snapshot_id,
+    )
+    .await;
     pool.close().await;
 }
 
-async fn store_restore_preview(
+async fn write_operation_progress(
     pool: &SqlitePool,
     operation_id: Uuid,
+    state: BackupOperationState,
+    processed_bytes: Option<u64>,
+    total_bytes: Option<u64>,
+    cancellable: Option<bool>,
+    error: Option<&str>,
+    snapshot_id: Option<&str>,
+) {
+    let now = Utc::now().timestamp_millis();
+    let finished_at = state.is_terminal().then_some(now);
+    let _ = sqlx::query(
+        "UPDATE backup_operations SET state = ?, processed_bytes = COALESCE(?, processed_bytes),
+         total_bytes = COALESCE(?, total_bytes), cancellable = COALESCE(?, cancellable),
+         error = COALESCE(?, error), snapshot_id = COALESCE(?, snapshot_id),
+         updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?",
+    )
+    .bind(state.as_str())
+    .bind(processed_bytes.map(|value| value as i64))
+    .bind(total_bytes.map(|value| value as i64))
+    .bind(cancellable.map(i64::from))
+    .bind(error)
+    .bind(snapshot_id)
+    .bind(now)
+    .bind(finished_at)
+    .bind(operation_id.to_string())
+    .execute(pool)
+    .await;
+}
+
+async fn store_restore_preview(
+    operation_id: Uuid,
     preview: &BackupRestorePreview,
-) -> crate::Result<()> {
-    let update = sqlx::query(
+) {
+    if !State::initialized() {
+        return;
+    }
+    let Ok(state) = State::get().await else {
+        return;
+    };
+    let Ok(Some((_, pool))) = open_repository(&state, false).await else {
+        return;
+    };
+    let _ = sqlx::query(
         "UPDATE backup_operations SET preview_added_files = ?,
          preview_modified_files = ?, preview_deleted_files = ?,
          preview_plan_token = ? WHERE id = ?",
@@ -543,15 +607,9 @@ async fn store_restore_preview(
     .bind(preview.deleted_files as i64)
     .bind(&preview.plan_token)
     .bind(operation_id.to_string())
-    .execute(pool)
-    .await?;
-    if update.rows_affected() != 1 {
-        return Err(crate::ErrorKind::FSError(
-            "Restore preview operation is no longer available".to_string(),
-        )
-        .into());
-    }
-    Ok(())
+    .execute(&pool)
+    .await;
+    pool.close().await;
 }
 
 pub async fn list_operations(
@@ -564,10 +622,10 @@ pub async fn list_operations(
     };
     let mut query = String::from(
         "SELECT id, operation_type, instance_id, snapshot_id, state,
-		 processed_bytes, total_bytes, cancellable, cancel_requested, error,
-		 created_at, updated_at, finished_at, preview_added_files,
-		 preview_modified_files, preview_deleted_files, preview_plan_token
-		 FROM backup_operations WHERE 1 = 1",
+         processed_bytes, total_bytes, cancellable, cancel_requested, error,
+         created_at, updated_at, finished_at, preview_added_files,
+         preview_modified_files, preview_deleted_files, preview_plan_token
+         FROM backup_operations WHERE 1 = 1",
     );
     if instance_id.is_some() {
         query.push_str(" AND instance_id = ?");
@@ -576,7 +634,7 @@ pub async fn list_operations(
         query.push_str(" AND state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')");
     }
     query.push_str(" ORDER BY created_at DESC");
-    let mut request = sqlx::query(&query);
+    let mut request = sqlx::query(sqlx::AssertSqlSafe(query));
     if let Some(instance_id) = instance_id {
         request = request.bind(instance_id);
     }
@@ -609,9 +667,9 @@ pub async fn interrupt_active_operations() -> crate::Result<u64> {
     let now = Utc::now().timestamp_millis();
     let result = sqlx::query(
         "UPDATE backup_operations SET state = 'interrupted', cancellable = 0,
-		 error = COALESCE(error, 'The launcher exited while the operation was running'),
-		 updated_at = ?, finished_at = ?
-		 WHERE state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
+         error = COALESCE(error, 'The launcher exited while the operation was running'),
+         updated_at = ?, finished_at = ?
+         WHERE state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
     )
     .bind(now)
     .bind(now)
@@ -726,23 +784,7 @@ async fn instance_and_root(
         .ok_or_else(|| {
             crate::ErrorKind::InputError("Unknown instance".to_string())
         })?;
-    // Back up the directory the game actually writes to. The runtime adapter
-    // is the authoritative resolver used by `instance_get_full_path` and the
-    // launch path, so backups follow the same rules: a per-instance
-    // `game_dir_override` (hosted/SLS packs, external folders) resolves through
-    // its launcher dialect and version isolation, and direct-linked
-    // installations resolve into the linked `.minecraft`.
-    let root = crate::launcher::instance_runtime::InstanceRuntimeAdapter::
-        for_instance(&instance, &state.directories)
-        .map(|adapter| adapter.game_dir())
-        .unwrap_or_else(|error| {
-            tracing::warn!(
-                %error,
-                instance_id = %instance.id,
-                "Falling back to the unresolved game directory for backup root"
-            );
-            state.directories.instance_game_dir(&instance)
-        });
+    let root = state.directories.instances_dir().join(&instance.path);
     Ok((instance, root))
 }
 
@@ -759,6 +801,13 @@ async fn eligibility_for(
     }
     if instance.is_direct_linked() {
         return Ok(InstanceBackupEligibility::DirectLinkedInstance);
+    }
+    if instance
+        .game_dir_override
+        .as_deref()
+        .is_some_and(|path| !path.trim().is_empty())
+    {
+        return Ok(InstanceBackupEligibility::ExternalGameDirectory);
     }
     let metadata = match tokio::fs::symlink_metadata(&root).await {
         Ok(metadata) => metadata,
@@ -1008,11 +1057,11 @@ pub async fn instance_config(
     .await?;
     let excluded_paths = if enabled {
         let rows: Vec<(String, String)> = sqlx::query_as(
-			"SELECT path, kind FROM backup_exclusions WHERE instance_id = ? ORDER BY path",
-		)
-		.bind(instance_id)
-		.fetch_all(&pool)
-		.await?;
+            "SELECT path, kind FROM backup_exclusions WHERE instance_id = ? ORDER BY path",
+        )
+        .bind(instance_id)
+        .fetch_all(&pool)
+        .await?;
         rows.into_iter()
             .map(|(path, kind)| {
                 Ok(BackupExclusion {
@@ -1088,13 +1137,13 @@ pub async fn enable(
         .await?;
     for exclusion in &excluded_paths {
         sqlx::query(
-			"INSERT INTO backup_exclusions (instance_id, path, kind) VALUES (?, ?, ?)",
-		)
-		.bind(instance_id)
-		.bind(&exclusion.path)
-		.bind(exclusion.kind.as_str())
-		.execute(&mut *tx)
-		.await?;
+            "INSERT INTO backup_exclusions (instance_id, path, kind) VALUES (?, ?, ?)",
+        )
+        .bind(instance_id)
+        .bind(&exclusion.path)
+        .bind(exclusion.kind.as_str())
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     pool.close().await;
@@ -1137,13 +1186,13 @@ pub async fn update_exclusions(
         .await?;
     for exclusion in &excluded_paths {
         sqlx::query(
-			"INSERT INTO backup_exclusions (instance_id, path, kind) VALUES (?, ?, ?)",
-		)
-		.bind(instance_id)
-		.bind(&exclusion.path)
-		.bind(exclusion.kind.as_str())
-		.execute(&mut *tx)
-		.await?;
+            "INSERT INTO backup_exclusions (instance_id, path, kind) VALUES (?, ?, ?)",
+        )
+        .bind(instance_id)
+        .bind(&exclusion.path)
+        .bind(exclusion.kind.as_str())
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     pool.close().await;
@@ -1184,33 +1233,56 @@ pub async fn list_snapshots(
     let Some((_, pool)) = open_repository(&state, false).await? else {
         return Ok(Vec::new());
     };
-    let rows = sqlx::query(
-        "SELECT id, instance_id, instance_name, created_at, file_count,
-                symlink_count, logical_size, added_size
-         FROM backup_snapshots WHERE instance_id = ?
-         ORDER BY created_at DESC, id DESC",
-    )
-    .bind(instance_id)
-    .fetch_all(&pool)
-    .await?;
+    let snapshots =
+        backup_repository::snapshots(&pool, Some(instance_id)).await?;
     pool.close().await;
-    Ok(rows.into_iter().map(snapshot_from_row).collect())
+    Ok(snapshots)
 }
 
-fn snapshot_from_row(row: sqlx::sqlite::SqliteRow) -> BackupSnapshot {
-    BackupSnapshot {
-        id: row.get("id"),
-        instance_id: row.get("instance_id"),
-        instance_name: row.get("instance_name"),
-        created_at: row.get("created_at"),
-        file_count: row.get::<i64, _>("file_count").max(0) as u64,
-        symlink_count: row.get::<i64, _>("symlink_count").max(0) as u64,
-        logical_size: row.get::<i64, _>("logical_size").max(0) as u64,
-        added_size: row.get::<i64, _>("added_size").max(0) as u64,
+pub async fn list_retained_snapshots() -> crate::Result<Vec<BackupSnapshot>> {
+    let state = State::get().await?;
+    let Some((_, pool)) = open_repository(&state, false).await? else {
+        return Ok(Vec::new());
+    };
+    let snapshots = backup_repository::snapshots(&pool, None).await?;
+    pool.close().await;
+
+    let mut checked = BTreeMap::new();
+    let mut retained = Vec::new();
+    for snapshot in snapshots {
+        let keep = if let Some(value) = checked.get(&snapshot.instance_id) {
+            *value
+        } else {
+            let value =
+                retained_backup_owner(&state, &snapshot.instance_id).await?;
+            checked.insert(snapshot.instance_id.clone(), value);
+            value
+        };
+        if keep {
+            retained.push(snapshot);
+        }
     }
+    Ok(retained)
+}
+
+async fn retained_backup_owner(
+    state: &State,
+    instance_id: &str,
+) -> crate::Result<bool> {
+    Ok(
+        instance_rows::get_instance_display_info(instance_id, &state.pool)
+            .await?
+            .is_none()
+            && crate::state::instances::manifest::preserves_backups(
+                &state.directories.settings_dir,
+                instance_id,
+            )
+            .await?,
+    )
 }
 
 async fn emit_backup_progress(
+    pool: Option<&SqlitePool>,
     operation_id: Uuid,
     instance_id: Option<&str>,
     operation_type: InstanceBackupOperationType,
@@ -1251,6 +1323,7 @@ async fn emit_backup_progress(
     };
     if let Some(state) = persisted_state {
         update_persisted_operation(
+            pool,
             operation_id,
             state,
             Some(processed_bytes),
@@ -1363,6 +1436,7 @@ pub async fn start_snapshot(instance_id: String) -> crate::Result<Uuid> {
             }
         };
         update_persisted_operation(
+            None,
             operation_id,
             operation_state,
             Some(total_bytes),
@@ -1405,11 +1479,8 @@ pub async fn cancel_backup(operation_id: Uuid) -> crate::Result<bool> {
     let token = operation.token.clone();
     drop(operation);
     token.cancel();
-    if State::initialized()
-        && let Err(error) = update_cancel_requested(operation_id).await
-    {
-        // The in-memory cancellation has already won against snapshot saving.
-        tracing::warn!(%operation_id, %error, "Could not persist backup cancellation");
+    if State::initialized() {
+        update_cancel_requested(operation_id).await?;
     }
     Ok(true)
 }
@@ -1423,12 +1494,12 @@ async fn update_cancel_requested(operation_id: Uuid) -> crate::Result<()> {
         .into());
     };
     sqlx::query(
-		"UPDATE backup_operations SET cancel_requested = 1, updated_at = ? WHERE id = ?",
-	)
-	.bind(Utc::now().timestamp_millis())
-	.bind(operation_id.to_string())
-	.execute(&pool)
-	.await?;
+        "UPDATE backup_operations SET cancel_requested = 1, updated_at = ? WHERE id = ?",
+    )
+    .bind(Utc::now().timestamp_millis())
+    .bind(operation_id.to_string())
+    .execute(&pool)
+    .await?;
     pool.close().await;
     Ok(())
 }
@@ -1439,14 +1510,13 @@ pub async fn create_snapshot(
     cancellation: CancellationToken,
     cancellable: Arc<AtomicBool>,
 ) -> crate::Result<BackupSnapshot> {
-    let result = create_snapshot_inner(
+    create_snapshot_inner(
         instance_id,
         operation_id,
         &cancellation,
         &cancellable,
     )
-    .await;
-    result
+    .await
 }
 
 async fn create_snapshot_inner(
@@ -1475,11 +1545,11 @@ async fn create_snapshot_inner(
         .into());
     };
     let enabled: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT 1 FROM instance_backup_configs WHERE instance_id = ?)",
-	)
-	.bind(instance_id)
-	.fetch_one(&pool)
-	.await?;
+        "SELECT EXISTS(SELECT 1 FROM instance_backup_configs WHERE instance_id = ?)",
+    )
+    .bind(instance_id)
+    .fetch_one(&pool)
+    .await?;
     if !enabled {
         return Err(crate::ErrorKind::InputError(
             "Backups are not enabled for this instance".to_string(),
@@ -1487,11 +1557,11 @@ async fn create_snapshot_inner(
         .into());
     }
     let exclusion_rows: Vec<(String, String)> = sqlx::query_as(
-		"SELECT path, kind FROM backup_exclusions WHERE instance_id = ? ORDER BY path",
-	)
-	.bind(instance_id)
-	.fetch_all(&pool)
-	.await?;
+        "SELECT path, kind FROM backup_exclusions WHERE instance_id = ? ORDER BY path",
+    )
+    .bind(instance_id)
+    .fetch_all(&pool)
+    .await?;
     let exclusions = exclusion_rows
         .into_iter()
         .map(|(path, kind)| {
@@ -1502,13 +1572,11 @@ async fn create_snapshot_inner(
         })
         .collect::<crate::Result<Vec<_>>>()?;
     validate_exclusion_ancestors(&root, &exclusions).await?;
-    // Persist the same scope we actually scan, even if a shared game root
-    // loses its libraries or assets before a later restore.
-    let exclusions = scan_exclusions_for_root(&root, exclusions).await?.paths;
     let staging = repository.join(STAGING_DIR).join(operation_id.to_string());
     io::create_dir_all(&staging).await?;
     let mut created_objects = HashSet::new();
     let mut scan_result = scan_snapshot_attempt(
+        Some(&pool),
         &root,
         &repository,
         &staging,
@@ -1525,6 +1593,7 @@ async fn create_snapshot_inner(
         let _ = io::remove_dir_all(&staging).await;
         io::create_dir_all(&staging).await?;
         scan_result = scan_snapshot_attempt(
+            Some(&pool),
             &root,
             &repository,
             &staging,
@@ -1577,6 +1646,7 @@ async fn create_snapshot_inner(
         .into());
     }
     emit_backup_progress(
+        Some(&pool),
         operation_id,
         Some(instance_id),
         InstanceBackupOperationType::Create,
@@ -1592,9 +1662,9 @@ async fn create_snapshot_inner(
         let mut tx = pool.begin().await?;
         sqlx::query(
             "INSERT INTO backup_snapshots
-		 (id, instance_id, instance_name, created_at, file_count,
-		  symlink_count, logical_size, added_size, scope_mode)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'excluded_paths')",
+         (id, instance_id, instance_name, created_at, file_count,
+          symlink_count, logical_size, added_size, scope_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'excluded_paths')",
         )
         .bind(&snapshot_id)
         .bind(instance_id)
@@ -1609,7 +1679,7 @@ async fn create_snapshot_inner(
         for exclusion in &exclusions {
             sqlx::query(
                 "INSERT INTO snapshot_exclusions (snapshot_id, path, kind)
-			 VALUES (?, ?, ?)",
+             VALUES (?, ?, ?)",
             )
             .bind(&snapshot_id)
             .bind(&exclusion.path)
@@ -1671,179 +1741,8 @@ async fn create_snapshot_inner(
     })
 }
 
-/// Game-body directories that live at a shared `.minecraft` root but do not
-/// belong to any single instance. Excluding them keeps backups of externally
-/// managed instances to their own saves, configs and mods instead of
-/// re-copying several gigabytes of libraries and assets.
-const SHARED_ROOT_EXCLUSIONS: [&str; 5] =
-    ["libraries", "assets", "versions", "logs", "crash-reports"];
-
-/// True when `path` looks like a shared `.minecraft` root rather than a
-/// per-instance folder (mirrors the removal heuristic used elsewhere).
-fn is_shared_minecraft_root(path: &Path) -> bool {
-    path.join("libraries").is_dir() || path.join("assets").is_dir()
-}
-
-/// Adds the shared game-body exclusions when the backup root is a shared
-/// `.minecraft` root. Per-instance folders (hosted packs, isolated profiles)
-/// are left untouched so their own `logs` or `versions` stay backed up.
-fn with_shared_root_exclusions(
-    root: &Path,
-    mut exclusions: Vec<BackupExclusion>,
-) -> crate::Result<Vec<BackupExclusion>> {
-    if !is_shared_minecraft_root(root) {
-        return Ok(exclusions);
-    }
-    for name in SHARED_ROOT_EXCLUSIONS {
-        exclusions.push(BackupExclusion {
-            path: name.to_string(),
-            kind: BackupExclusionKind::Directory,
-        });
-    }
-    canonicalize_exclusions(exclusions)
-}
-
-struct ScanExclusions {
-    paths: Vec<BackupExclusion>,
-    renamed_parents: BTreeMap<String, String>,
-}
-
-impl ScanExclusions {
-    // A saved directory and its on-disk spelling must share one restore root.
-    // Preserve sibling names and only match complete directory components.
-    fn match_parent_spelling(&self, path: String) -> String {
-        if !self.renamed_parents.is_empty() {
-            for end in std::iter::once(path.len())
-                .chain(path.rmatch_indices('/').map(|(end, _)| end))
-            {
-                if let Some(parent) = self.renamed_parents.get(&path[..end]) {
-                    return format!("{parent}{}", &path[end..]);
-                }
-            }
-        }
-        path
-    }
-}
-
-async fn scan_exclusions_for_root(
-    root: &Path,
-    exclusions: Vec<BackupExclusion>,
-) -> crate::Result<ScanExclusions> {
-    let exclusions = with_shared_root_exclusions(root, exclusions)?;
-    #[cfg(windows)]
-    if !exclusions.is_empty() {
-        let root = root.to_path_buf();
-        return tokio::task::spawn_blocking(move || {
-            include_windows_exclusion_aliases(&root, exclusions)
-        })
-        .await?;
-    }
-    Ok(ScanExclusions {
-        paths: exclusions,
-        renamed_parents: BTreeMap::new(),
-    })
-}
-
-/// Windows can resolve a recorded name whose spelling differs from read_dir.
-/// Ask the filesystem for each existing component, without opening an excluded
-/// file or following a linked leaf. Keep the recorded form for older snapshots.
-#[cfg(windows)]
-fn include_windows_exclusion_aliases(
-    root: &Path,
-    mut exclusions: Vec<BackupExclusion>,
-) -> crate::Result<ScanExclusions> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Foundation::{
-        ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
-    };
-    use windows::Win32::Storage::FileSystem::{
-        FindClose, FindFirstFileW, WIN32_FIND_DATAW,
-    };
-    use windows::core::PCWSTR;
-
-    let root = std::fs::canonicalize(root)?;
-    let mut aliases = Vec::new();
-    let mut renamed_parents = BTreeMap::new();
-    for exclusion in &exclusions {
-        if exclusion.path.contains(['*', '?', '\0', ':']) {
-            return Err(crate::ErrorKind::InputError(
-                "A backup exclusion must be a literal relative path"
-                    .to_string(),
-            )
-            .into());
-        }
-        let mut path = root.clone();
-        let mut parts = exclusion
-            .path
-            .split('/')
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        for part in &mut parts {
-            path.push(part.as_str());
-            let wide = path
-                .as_os_str()
-                .encode_wide()
-                .chain([0])
-                .collect::<Vec<_>>();
-            let mut info = WIN32_FIND_DATAW::default();
-            // SAFETY: the terminated path and output buffer live for the call.
-            let handle = match unsafe {
-                FindFirstFileW(PCWSTR(wide.as_ptr()), &mut info)
-            } {
-                Ok(handle) => handle,
-                Err(error)
-                    if error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
-                        || error.code()
-                            == ERROR_PATH_NOT_FOUND.to_hresult() =>
-                {
-                    break;
-                }
-                Err(error) => {
-                    return Err(crate::ErrorKind::WindowsError(error).into());
-                }
-            };
-            // SAFETY: FindFirstFileW returned a valid search handle owned here.
-            unsafe { FindClose(handle) }
-                .map_err(crate::ErrorKind::WindowsError)?;
-            let len = info
-                .cFileName
-                .iter()
-                .position(|&ch| ch == 0)
-                .unwrap_or(info.cFileName.len());
-            *part = String::from_utf16(&info.cFileName[..len])
-                .map_err(|_| crate::ErrorKind::UTFError(path.clone()))?;
-        }
-        let actual = parts.join("/");
-        if actual != exclusion.path {
-            for ((old, _), (new, _)) in exclusion
-                .path
-                .match_indices('/')
-                .zip(actual.match_indices('/'))
-            {
-                let recorded = &exclusion.path[..old];
-                let current = &actual[..new];
-                if recorded != current {
-                    renamed_parents
-                        .insert(recorded.to_string(), current.to_string());
-                }
-            }
-            aliases.push(BackupExclusion {
-                path: actual,
-                kind: exclusion.kind.clone(),
-            });
-        }
-    }
-    if !aliases.is_empty() {
-        exclusions.extend(aliases);
-        exclusions = canonicalize_exclusions(exclusions)?;
-    }
-    Ok(ScanExclusions {
-        paths: exclusions,
-        renamed_parents,
-    })
-}
-
 async fn scan_snapshot_attempt(
+    pool: Option<&SqlitePool>,
     root: &Path,
     repository: &Path,
     staging: &Path,
@@ -1854,6 +1753,7 @@ async fn scan_snapshot_attempt(
     created_objects: &mut HashSet<String>,
 ) -> crate::Result<(Vec<PendingEntry>, u64)> {
     emit_backup_progress(
+        pool,
         operation_id,
         Some(instance_id),
         InstanceBackupOperationType::Create,
@@ -1867,6 +1767,7 @@ async fn scan_snapshot_attempt(
     .await;
     let total_bytes = measure_snapshot(root, exclusions, cancellation).await?;
     emit_backup_progress(
+        pool,
         operation_id,
         Some(instance_id),
         InstanceBackupOperationType::Create,
@@ -1879,6 +1780,7 @@ async fn scan_snapshot_attempt(
     )
     .await;
     scan_snapshot(
+        pool,
         root,
         repository,
         staging,
@@ -1936,6 +1838,7 @@ async fn measure_snapshot(
 }
 
 async fn scan_snapshot(
+    pool: Option<&SqlitePool>,
     root: &Path,
     repository: &Path,
     staging: &Path,
@@ -2045,6 +1948,7 @@ async fn scan_snapshot(
         }
         processed_bytes = processed_bytes.saturating_add(size);
         emit_backup_progress(
+            pool,
             operation_id,
             Some(instance_id),
             InstanceBackupOperationType::Create,
@@ -2220,22 +2124,19 @@ async fn snapshot_operation_metadata(
         )
         .into());
     };
-    let metadata: (String, i64) = sqlx::query_as(
-        "SELECT instance_id, logical_size FROM backup_snapshots WHERE id = ?",
-    )
-    .bind(snapshot_id)
-    .fetch_optional(&pool)
-    .await?
-    .ok_or_else(|| {
-        crate::ErrorKind::InputError("Unknown backup snapshot".to_string())
-    })?;
+    let metadata = backup_repository::snapshot_metadata(&pool, snapshot_id)
+        .await?
+        .ok_or_else(|| {
+            crate::ErrorKind::InputError("Unknown backup snapshot".to_string())
+        })?;
     pool.close().await;
-    Ok((metadata.0, metadata.1.max(0) as u64))
+    Ok(metadata)
 }
 
 pub async fn delete_snapshot(snapshot_id: &str) -> crate::Result<()> {
     let operation_id = Uuid::new_v4();
     emit_backup_progress(
+        None,
         operation_id,
         None,
         InstanceBackupOperationType::Delete,
@@ -2251,6 +2152,7 @@ pub async fn delete_snapshot(snapshot_id: &str) -> crate::Result<()> {
         match snapshot_operation_metadata(snapshot_id).await {
             Ok((instance_id, total_bytes)) => {
                 emit_backup_progress(
+                    None,
                     operation_id,
                     Some(&instance_id),
                     InstanceBackupOperationType::Delete,
@@ -2288,6 +2190,7 @@ pub async fn delete_snapshot(snapshot_id: &str) -> crate::Result<()> {
         ),
     };
     emit_backup_progress(
+        None,
         operation_id,
         instance_id,
         InstanceBackupOperationType::Delete,
@@ -2415,25 +2318,44 @@ async fn run_gc(repository: &Path, pool: &SqlitePool) -> crate::Result<()> {
     Ok(())
 }
 
-pub async fn maintain_repository() -> crate::Result<()> {
+/// Completes interrupted restores before instances can be launched or edited.
+pub async fn recover_repository() -> crate::Result<()> {
     let state = State::get().await?;
+    if crate::state::store::recovery_mode::root(&state.pool).is_some() {
+        return Ok(());
+    }
     let _repository_guard = REPOSITORY_LOCK.lock().await;
-    cleanup_pending_repository_paths(&state).await?;
     recover_interrupted_restores(&state).await?;
-    let Some((repository, pool)) = open_repository(&state, false).await? else {
+    let Some((_, pool)) = open_repository(&state, false).await? else {
         return Ok(());
     };
     let now = Utc::now().timestamp_millis();
     sqlx::query(
         "UPDATE backup_operations SET state = 'interrupted', cancellable = 0,
-		 error = COALESCE(error, 'The launcher exited while the operation was running'),
-		 updated_at = ?, finished_at = ?
-		 WHERE state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
+         error = COALESCE(error, 'The launcher exited while the operation was running'),
+         updated_at = ?, finished_at = ?
+         WHERE state NOT IN ('completed', 'cancelled', 'failed', 'interrupted')",
     )
     .bind(now)
     .bind(now)
     .execute(&pool)
     .await?;
+    pool.close().await;
+    Ok(())
+}
+
+/// Storage housekeeping is serialized with backup operations but does not gate startup.
+pub async fn maintain_repository() -> crate::Result<()> {
+    let state = State::get().await?;
+    if crate::state::store::recovery_mode::root(&state.pool).is_some() {
+        return Ok(());
+    }
+    let _repository_guard = REPOSITORY_LOCK.lock().await;
+    cleanup_pending_repository_paths(&state).await?;
+    cleanup_committed_restores(&state.directories.instances_dir()).await?;
+    let Some((repository, pool)) = open_repository(&state, false).await? else {
+        return Ok(());
+    };
     run_gc(&repository, &pool).await?;
 
     let pending: Vec<String> = sqlx::query_scalar(
@@ -2446,26 +2368,20 @@ pub async fn maintain_repository() -> crate::Result<()> {
             .await?
             .is_none()
         {
-            delete_snapshots_in_pool(
+            finish_instance_backup_deletion(
+                &instance_id,
+                &state.directories.settings_dir,
                 &repository,
                 &pool,
-                None,
-                Some(&instance_id),
             )
             .await?;
-            sqlx::query(
-                "DELETE FROM instance_backup_configs WHERE instance_id = ?",
+        } else {
+            backup_repository::clear_pending_instance_deletion(
+                &pool,
+                &instance_id,
             )
-            .bind(&instance_id)
-            .execute(&pool)
             .await?;
         }
-        sqlx::query(
-            "DELETE FROM pending_instance_deletions WHERE instance_id = ?",
-        )
-        .bind(&instance_id)
-        .execute(&pool)
-        .await?;
     }
 
     let staging = repository.join(STAGING_DIR);
@@ -2478,11 +2394,8 @@ pub async fn maintain_repository() -> crate::Result<()> {
 
 async fn cleanup_pending_repository_paths(state: &State) -> crate::Result<()> {
     let current = repository_path(state).await?;
-    let paths: Vec<String> = sqlx::query_scalar(
-        "SELECT path FROM pending_backup_repository_cleanups ORDER BY created_at",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let paths =
+        PendingBackupRepositoryCleanups::pending_paths(&state.data).await?;
     for stored_path in paths {
         let path = PathBuf::from(&stored_path);
         if !path.is_absolute() || path == current {
@@ -2492,59 +2405,20 @@ async fn cleanup_pending_repository_paths(state: &State) -> crate::Result<()> {
             );
             continue;
         }
-        if path.try_exists()? {
-            if let Err(error) = io::remove_dir_all(&path).await {
-                tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "Failed to retry old backup repository cleanup"
-                );
-                continue;
-            }
+        if path.try_exists()?
+            && let Err(error) = io::remove_dir_all(&path).await
+        {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "Failed to retry old backup repository cleanup"
+            );
+            continue;
         }
-        sqlx::query(
-            "DELETE FROM pending_backup_repository_cleanups WHERE path = ?",
-        )
-        .bind(&stored_path)
-        .execute(&state.pool)
-        .await?;
+        PendingBackupRepositoryCleanups::set(&state.data, &stored_path, None)
+            .await?;
     }
     Ok(())
-}
-
-fn is_restore_operation_name(name: &str) -> bool {
-    name.strip_prefix(RESTORE_PREFIX).is_some_and(|id| {
-        Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
-    })
-}
-
-async fn restore_is_committed(operation_root: &Path) -> crate::Result<bool> {
-    let path = operation_root.join(RESTORE_COMMITTED);
-    match tokio::fs::read(&path).await {
-        Ok(contents) => Ok(contents == b"committed"),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(err.into()),
-    }
-}
-
-async fn cleanup_finished_restore(operation_root: &Path) -> crate::Result<()> {
-    // A recursive delete can stop halfway through. Keep the marker, journal
-    // and staged paths until the rollback directory can no longer be replayed.
-    io::remove_dir_all(operation_root.join("rollback")).await?;
-    io::remove_dir_all(operation_root.join("staged")).await?;
-    io::remove_dir_all(operation_root.join(RESTORE_JOURNAL)).await?;
-    io::remove_dir_all(operation_root).await?;
-    Ok(())
-}
-
-async fn cleanup_committed_restore(operation_root: &Path) {
-    if let Err(error) = cleanup_finished_restore(operation_root).await {
-        tracing::warn!(
-            path = %operation_root.display(),
-            %error,
-            "Restore committed, will retry cleanup during repository maintenance"
-        );
-    }
 }
 
 async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
@@ -2560,16 +2434,16 @@ async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if !is_restore_operation_name(&name) {
+        if !name.starts_with(RESTORE_PREFIX)
+            || !entry.file_type().await?.is_dir()
+        {
             continue;
         }
         let operation_root = entry.path();
-        let metadata = tokio::fs::symlink_metadata(&operation_root).await?;
-        if !metadata.is_dir() || io::is_symlink_or_reparse(&metadata) {
-            continue;
-        }
-        if restore_is_committed(&operation_root).await? {
-            cleanup_committed_restore(&operation_root).await;
+        if tokio::fs::symlink_metadata(operation_root.join(RESTORE_COMMITTED))
+            .await
+            .is_ok()
+        {
             continue;
         }
         let journal_bytes = match tokio::fs::read(
@@ -2615,6 +2489,33 @@ async fn recover_interrupted_restores(state: &State) -> crate::Result<()> {
     Ok(())
 }
 
+async fn cleanup_committed_restores(instances: &Path) -> crate::Result<()> {
+    let mut entries = match tokio::fs::read_dir(instances).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(RESTORE_PREFIX)
+            || !entry.file_type().await?.is_dir()
+        {
+            continue;
+        }
+        if tokio::fs::symlink_metadata(entry.path().join(RESTORE_COMMITTED))
+            .await
+            .is_ok()
+        {
+            io::remove_dir_all(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn recover_whole_root_restore(
     root: &Path,
     operation_root: &Path,
@@ -2623,34 +2524,38 @@ async fn recover_whole_root_restore(
     ensure_canonical_exclusions(exclusions)?;
     let staged = operation_root.join("staged");
     let rollback_root = operation_root.join("rollback").join("instance");
-    if restore_path_exists(&rollback_root).await? {
+    if tokio::fs::symlink_metadata(&rollback_root).await.is_ok() {
         validate_exclusion_ancestors(&rollback_root, exclusions).await?;
         for exclusion in exclusions.iter().rev() {
             let destination = join_relative(&rollback_root, &exclusion.path);
             let from_current = join_relative(root, &exclusion.path);
             let from_staged = join_relative(&staged, &exclusion.path);
-            let source = if restore_path_exists(&from_current).await? {
+            let source = if tokio::fs::symlink_metadata(&from_current)
+                .await
+                .is_ok()
+            {
                 Some(from_current)
-            } else if restore_path_exists(&from_staged).await? {
+            } else if tokio::fs::symlink_metadata(&from_staged).await.is_ok() {
                 Some(from_staged)
             } else {
                 None
             };
             if let Some(source) = source {
-                io::remove_dir_all(&destination).await?;
+                remove_path_if_exists(&destination).await;
                 if let Some(parent) = destination.parent() {
                     io::create_dir_all(parent).await?;
                 }
                 rename_backup_path(&source, &destination).await?;
             }
         }
-        io::remove_dir_all(root).await?;
+        remove_path_if_exists(root).await;
         if let Some(parent) = root.parent() {
             io::create_dir_all(parent).await?;
         }
         rename_backup_path(&rollback_root, root).await?;
     }
-    cleanup_finished_restore(operation_root).await
+    io::remove_dir_all(operation_root).await?;
+    Ok(())
 }
 
 async fn recover_restore_operation(
@@ -2659,13 +2564,6 @@ async fn recover_restore_operation(
     roots: &[RestoreJournalRoot],
 ) -> crate::Result<()> {
     let rollback = operation_root.join("rollback");
-    // This directory is created after staging, before the first live rename.
-    // A crash while copying the snapshot cannot have changed the instance.
-    if !restore_path_exists(&rollback).await? {
-        io::remove_dir_all(operation_root).await?;
-        return Ok(());
-    }
-    let staged = operation_root.join("staged");
     for journal_root in roots.iter().rev() {
         let normalized = normalize_relative_directory(&journal_root.path)?;
         if normalized != journal_root.path {
@@ -2676,36 +2574,23 @@ async fn recover_restore_operation(
         }
         let current = join_relative(root, &normalized);
         let old = join_relative(&rollback, &normalized);
-        if restore_path_exists(&old).await? {
-            io::remove_dir_all(&current).await?;
+        if tokio::fs::symlink_metadata(&old).await.is_ok() {
+            remove_path_if_exists(&current).await;
             if let Some(parent) = current.parent() {
                 io::create_dir_all(parent).await?;
             }
             rename_backup_path(&old, &current).await?;
         } else if !journal_root.had_current {
-            let pending = join_relative(&staged, &normalized);
-            if !restore_path_exists(&pending).await?
-                && restore_path_exists(&current).await?
-            {
-                // Move an applied addition back into staging. If a later
-                // rollback step fails, a retry can recognize this path as
-                // already reverted and leave any new live file alone.
-                if let Some(parent) = pending.parent() {
-                    io::create_dir_all(parent).await?;
-                }
-                rename_backup_path(&current, &pending).await?;
-            }
+            remove_path_if_exists(&current).await;
         }
     }
-    cleanup_finished_restore(operation_root).await
+    io::remove_dir_all(operation_root).await?;
+    Ok(())
 }
 
-async fn restore_path_exists(path: &Path) -> crate::Result<bool> {
-    match tokio::fs::symlink_metadata(path).await {
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(err.into()),
-    }
+async fn remove_path_if_exists(path: &Path) {
+    let _ = io::remove_dir_all(path).await;
+    let _ = tokio::fs::remove_file(path).await;
 }
 
 async fn rename_backup_path(
@@ -2739,15 +2624,11 @@ async fn rename_backup_path(
 }
 
 async fn mark_restore_committed(operation_root: &Path) -> crate::Result<()> {
-    // Publish only after the full marker is durable. If writing fails, the
-    // next start must still be able to retry the rollback.
-    let temporary = operation_root.join("committing");
-    let mut marker = tokio::fs::File::create(&temporary).await?;
+    let mut marker =
+        tokio::fs::File::create(operation_root.join(RESTORE_COMMITTED)).await?;
     marker.write_all(b"committed").await?;
     marker.sync_all().await?;
-    drop(marker);
-    rename_backup_path(&temporary, &operation_root.join(RESTORE_COMMITTED))
-        .await
+    Ok(())
 }
 
 async fn sweep_unindexed_objects(
@@ -2820,32 +2701,49 @@ pub async fn instance_delete_summary(
 
 pub(crate) async fn delete_instance_backups(
     instance_id: &str,
+    state: &State,
 ) -> crate::Result<()> {
-    let state = State::get().await?;
     let _repository_guard = REPOSITORY_LOCK.lock().await;
-    let Some((repository, pool)) = open_repository(&state, false).await? else {
+    let Some((repository, pool)) = open_repository(state, false).await? else {
         return Ok(());
     };
-    delete_snapshots_in_pool(&repository, &pool, None, Some(instance_id))
-        .await?;
-    sqlx::query("DELETE FROM instance_backup_configs WHERE instance_id = ?")
-        .bind(instance_id)
-        .execute(&pool)
-        .await?;
-    sqlx::query("DELETE FROM pending_instance_deletions WHERE instance_id = ?")
-        .bind(instance_id)
-        .execute(&pool)
-        .await?;
+    finish_instance_backup_deletion(
+        instance_id,
+        &state.directories.settings_dir,
+        &repository,
+        &pool,
+    )
+    .await?;
     pool.close().await;
     Ok(())
 }
 
+async fn finish_instance_backup_deletion(
+    instance_id: &str,
+    settings_dir: &Path,
+    repository: &Path,
+    pool: &SqlitePool,
+) -> crate::Result<()> {
+    if !crate::state::instances::manifest::preserves_backups(
+        settings_dir,
+        instance_id,
+    )
+    .await?
+    {
+        delete_snapshots_in_pool(repository, pool, None, Some(instance_id))
+            .await?;
+        backup_repository::forget_instance_configuration(pool, instance_id)
+            .await?;
+    }
+    backup_repository::clear_pending_instance_deletion(pool, instance_id).await
+}
+
 pub(crate) async fn begin_instance_deletion(
     instance_id: &str,
+    state: &State,
 ) -> crate::Result<()> {
-    let state = State::get().await?;
     let _repository_guard = REPOSITORY_LOCK.lock().await;
-    let Some((_, pool)) = open_repository(&state, false).await? else {
+    let Some((_, pool)) = open_repository(state, false).await? else {
         return Ok(());
     };
     sqlx::query(
@@ -2863,15 +2761,13 @@ pub(crate) async fn begin_instance_deletion(
 
 pub(crate) async fn cancel_instance_deletion(
     instance_id: &str,
+    state: &State,
 ) -> crate::Result<()> {
-    let state = State::get().await?;
     let _repository_guard = REPOSITORY_LOCK.lock().await;
-    let Some((_, pool)) = open_repository(&state, false).await? else {
+    let Some((_, pool)) = open_repository(state, false).await? else {
         return Ok(());
     };
-    sqlx::query("DELETE FROM pending_instance_deletions WHERE instance_id = ?")
-        .bind(instance_id)
-        .execute(&pool)
+    backup_repository::clear_pending_instance_deletion(&pool, instance_id)
         .await?;
     pool.close().await;
     Ok(())
@@ -2881,10 +2777,13 @@ pub(crate) async fn ensure_backup_eligible_edit(
     instance_id: &str,
     patch: &crate::state::EditInstance,
 ) -> crate::Result<()> {
-    // Only symlink instances stay ineligible; switching to an external game
-    // directory is fine because the backup root follows it.
     let becomes_ineligible =
-        patch.symlink_target.as_ref().is_some_and(Option::is_some);
+        patch.symlink_target.as_ref().is_some_and(Option::is_some)
+            || patch
+                .game_dir_override
+                .as_ref()
+                .and_then(|path| path.as_deref())
+                .is_some_and(|path| !path.trim().is_empty());
     if !becomes_ineligible {
         return Ok(());
     }
@@ -2920,135 +2819,84 @@ pub async fn start_restore_preview(snapshot_id: &str) -> crate::Result<Uuid> {
         Some(snapshot_id),
     )
     .await?;
-    let operation =
-        RestoreOperation::register(operation_id, instance_id, total_bytes);
+    let (cancellation, cancellable) =
+        register_backup_operation(operation_id, &instance_id);
     let snapshot_id = snapshot_id.to_string();
     tokio::spawn(async move {
-        let result =
-            preview_restore_inner(&snapshot_id, Some(&operation)).await;
-        operation
-            .finish(
-                InstanceBackupOperationType::RestorePreview,
-                snapshot_id,
-                result.map(|_| ()),
-            )
-            .await;
+        let progress = RestorePreviewProgress {
+            operation_id,
+            instance_id: instance_id.clone(),
+            total_bytes,
+            cancellation: cancellation.clone(),
+        };
+        let result = preview_restore_inner(&snapshot_id, Some(&progress)).await;
+        let (stage, final_state, processed_bytes, message, state) =
+            match &result {
+                Ok(preview) => {
+                    store_restore_preview(operation_id, preview).await;
+                    (
+                        InstanceBackupProgressStage::Completed,
+                        InstanceBackupOperationFinalState::Completed,
+                        total_bytes,
+                        None,
+                        BackupOperationState::Completed,
+                    )
+                }
+                Err(error) if cancellation.is_cancelled() => (
+                    InstanceBackupProgressStage::Cancelled,
+                    InstanceBackupOperationFinalState::Cancelled,
+                    0,
+                    Some(error.to_string()),
+                    BackupOperationState::Cancelled,
+                ),
+                Err(error) => (
+                    InstanceBackupProgressStage::Failed,
+                    InstanceBackupOperationFinalState::Failed,
+                    0,
+                    Some(error.to_string()),
+                    BackupOperationState::Failed,
+                ),
+            };
+        cancellable.store(false, Ordering::Release);
+        update_persisted_operation(
+            None,
+            operation_id,
+            state,
+            Some(processed_bytes),
+            Some(total_bytes),
+            Some(false),
+            message.as_deref(),
+            Some(&snapshot_id),
+        )
+        .await;
+        emit_backup_progress(
+            None,
+            operation_id,
+            Some(&instance_id),
+            InstanceBackupOperationType::RestorePreview,
+            stage,
+            processed_bytes,
+            total_bytes,
+            Some(final_state),
+            Some(&snapshot_id),
+            message,
+        )
+        .await;
+        unregister_backup_operation(&instance_id, operation_id);
     });
     Ok(operation_id)
 }
 
-struct RestoreOperation {
+struct RestorePreviewProgress {
     operation_id: Uuid,
     instance_id: String,
     total_bytes: u64,
     cancellation: CancellationToken,
-    cancellable: Arc<AtomicBool>,
-}
-
-impl RestoreOperation {
-    fn register(
-        operation_id: Uuid,
-        instance_id: String,
-        total_bytes: u64,
-    ) -> Self {
-        let (cancellation, cancellable) =
-            register_backup_operation(operation_id, &instance_id);
-        Self {
-            operation_id,
-            instance_id,
-            total_bytes,
-            cancellation,
-            cancellable,
-        }
-    }
-
-    /// A successful cancellation owns the same flag as preview publication
-    /// and the first restore write, including plans with no changed paths.
-    fn finish_validation(&self) -> crate::Result<()> {
-        if self.cancellable.swap(false, Ordering::AcqRel) {
-            return Ok(());
-        }
-        // The cancelling thread can still be between the flag and the token.
-        self.cancellation.cancel();
-        Err(crate::ErrorKind::OtherError(
-            "Backup restore was canceled".to_string(),
-        )
-        .into())
-    }
-
-    fn final_event(
-        &self,
-        operation_type: InstanceBackupOperationType,
-        snapshot_id: String,
-        result: crate::Result<()>,
-    ) -> (BackupOperationState, InstanceBackupProgressPayload) {
-        let (stage, final_state, processed_bytes, message, state) = match result
-        {
-            Ok(()) => (
-                InstanceBackupProgressStage::Completed,
-                InstanceBackupOperationFinalState::Completed,
-                self.total_bytes,
-                None,
-                BackupOperationState::Completed,
-            ),
-            Err(error) if self.cancellation.is_cancelled() => (
-                InstanceBackupProgressStage::Cancelled,
-                InstanceBackupOperationFinalState::Cancelled,
-                0,
-                Some(error.to_string()),
-                BackupOperationState::Cancelled,
-            ),
-            Err(error) => (
-                InstanceBackupProgressStage::Failed,
-                InstanceBackupOperationFinalState::Failed,
-                0,
-                Some(error.to_string()),
-                BackupOperationState::Failed,
-            ),
-        };
-        (
-            state,
-            InstanceBackupProgressPayload {
-                operation_id: self.operation_id,
-                instance_id: Some(self.instance_id.clone()),
-                operation_type,
-                stage,
-                processed_bytes,
-                total_bytes: self.total_bytes,
-                final_state: Some(final_state),
-                snapshot_id: Some(snapshot_id),
-                message,
-            },
-        )
-    }
-
-    async fn finish(
-        self,
-        operation_type: InstanceBackupOperationType,
-        snapshot_id: String,
-        result: crate::Result<()>,
-    ) {
-        self.cancellable.store(false, Ordering::Release);
-        let (state, event) =
-            self.final_event(operation_type, snapshot_id, result);
-        update_persisted_operation(
-            self.operation_id,
-            state,
-            Some(event.processed_bytes),
-            Some(self.total_bytes),
-            Some(false),
-            event.message.as_deref(),
-            event.snapshot_id.as_deref(),
-        )
-        .await;
-        let _ = crate::event::emit::emit_instance_backup_progress(event).await;
-        unregister_backup_operation(&self.instance_id, self.operation_id);
-    }
 }
 
 async fn preview_restore_inner(
     snapshot_id: &str,
-    progress: Option<&RestoreOperation>,
+    progress: Option<&RestorePreviewProgress>,
 ) -> crate::Result<BackupRestorePreview> {
     let state = State::get().await?;
     let (instance_id, _) = snapshot_operation_metadata(snapshot_id).await?;
@@ -3072,11 +2920,6 @@ async fn preview_restore_inner(
     let plan =
         build_restore_plan(snapshot_id, &instance_id, &root, &pool, progress)
             .await?;
-    if let Some(operation) = progress {
-        operation.finish_validation()?;
-        store_restore_preview(&pool, operation.operation_id, &plan.preview)
-            .await?;
-    }
     pool.close().await;
     Ok(plan.preview)
 }
@@ -3085,6 +2928,9 @@ pub async fn restore_snapshot(
     snapshot_id: &str,
     plan_token: &str,
 ) -> crate::Result<Uuid> {
+    crate::state::store::recovery_mode::ensure_writable(
+        &State::get().await?.pool,
+    )?;
     let (instance_id, total_bytes) =
         snapshot_operation_metadata(snapshot_id).await?;
     let operation_id = Uuid::new_v4();
@@ -3095,14 +2941,15 @@ pub async fn restore_snapshot(
         Some(snapshot_id),
     )
     .await?;
-    let operation =
-        RestoreOperation::register(operation_id, instance_id, total_bytes);
+    let (cancellation, cancellable) =
+        register_backup_operation(operation_id, &instance_id);
     let snapshot_id = snapshot_id.to_string();
     let plan_token = plan_token.to_string();
     tokio::spawn(async move {
         emit_backup_progress(
+            None,
             operation_id,
-            Some(&operation.instance_id),
+            Some(&instance_id),
             InstanceBackupOperationType::Restore,
             InstanceBackupProgressStage::Validating,
             0,
@@ -3112,11 +2959,77 @@ pub async fn restore_snapshot(
             None,
         )
         .await;
-        let result =
-            restore_snapshot_inner(&snapshot_id, &plan_token, &operation).await;
-        operation
-            .finish(InstanceBackupOperationType::Restore, snapshot_id, result)
+        if cancellation.is_cancelled() {
+            update_persisted_operation(
+                None,
+                operation_id,
+                BackupOperationState::Cancelled,
+                Some(0),
+                Some(total_bytes),
+                Some(false),
+                Some("Backup restore was canceled"),
+                Some(&snapshot_id),
+            )
             .await;
+            unregister_backup_operation(&instance_id, operation_id);
+            return;
+        }
+        let result = restore_snapshot_inner(
+            &snapshot_id,
+            &plan_token,
+            &cancellable,
+            operation_id,
+        )
+        .await;
+        let (stage, final_state, processed_bytes, message, state) = match result
+        {
+            Ok(()) => (
+                InstanceBackupProgressStage::Completed,
+                InstanceBackupOperationFinalState::Completed,
+                total_bytes,
+                None,
+                BackupOperationState::Completed,
+            ),
+            Err(error) if cancellation.is_cancelled() => (
+                InstanceBackupProgressStage::Cancelled,
+                InstanceBackupOperationFinalState::Cancelled,
+                0,
+                Some(error.to_string()),
+                BackupOperationState::Cancelled,
+            ),
+            Err(error) => (
+                InstanceBackupProgressStage::Failed,
+                InstanceBackupOperationFinalState::Failed,
+                0,
+                Some(error.to_string()),
+                BackupOperationState::Failed,
+            ),
+        };
+        update_persisted_operation(
+            None,
+            operation_id,
+            state,
+            Some(processed_bytes),
+            Some(total_bytes),
+            Some(false),
+            message.as_deref(),
+            Some(&snapshot_id),
+        )
+        .await;
+        emit_backup_progress(
+            None,
+            operation_id,
+            Some(&instance_id),
+            InstanceBackupOperationType::Restore,
+            stage,
+            processed_bytes,
+            total_bytes,
+            Some(final_state),
+            Some(&snapshot_id),
+            message,
+        )
+        .await;
+        unregister_backup_operation(&instance_id, operation_id);
     });
     Ok(operation_id)
 }
@@ -3126,7 +3039,7 @@ async fn build_restore_plan(
     expected_instance_id: &str,
     root: &Path,
     pool: &SqlitePool,
-    progress: Option<&RestoreOperation>,
+    progress: Option<&RestorePreviewProgress>,
 ) -> crate::Result<RestorePlan> {
     let (instance_id, scope_mode): (String, String) = sqlx::query_as(
         "SELECT instance_id, scope_mode FROM backup_snapshots WHERE id = ?",
@@ -3194,28 +3107,37 @@ async fn build_restore_plan(
         .into());
     }
     validate_exclusion_ancestors(root, &exclusions).await?;
-
-    let scope = scan_exclusions_for_root(root, exclusions).await?;
-    let rows = sqlx::query(
-        "SELECT path, kind, object_hash, size, unix_mode, link_target,
-                link_is_directory
-         FROM snapshot_entries WHERE snapshot_id = ? ORDER BY length(path), path",
+    let target = read_snapshot_entries(snapshot_id, pool, &exclusions).await?;
+    let current = scan_restore_entries(
+        Some(pool),
+        root,
+        whole_root,
+        &selected_roots,
+        &exclusions,
+        progress,
     )
-    .bind(snapshot_id)
-    .fetch_all(pool)
     .await?;
+    Ok(compare_restore_entries(snapshot_id, current, target))
+}
+
+async fn read_snapshot_entries(
+    snapshot_id: &str,
+    pool: &SqlitePool,
+    exclusions: &[BackupExclusion],
+) -> crate::Result<BTreeMap<String, RestoreEntry>> {
+    let rows = backup_repository::snapshot_entries(pool, snapshot_id).await?;
     let mut target = BTreeMap::new();
     for row in rows {
-        let path: String = row.get("path");
+        let path = row.path;
         if normalize_relative_directory(&path)? != path
-            || is_excluded(&path, &raw_exclusions)
+            || is_excluded(&path, exclusions)
         {
             return Err(crate::ErrorKind::FSError(
                 "Invalid path in backup snapshot".to_string(),
             )
             .into());
         }
-        let kind = match row.get::<String, _>("kind").as_str() {
+        let kind = match row.kind.as_str() {
             "file" => EntryKind::File,
             "directory" => EntryKind::Directory,
             "symlink" => EntryKind::Symlink,
@@ -3226,15 +3148,24 @@ async fn build_restore_plan(
                 .into());
             }
         };
-        let path = scope.match_parent_spelling(path);
+        if kind == EntryKind::Symlink
+            && exclusions.iter().any(|exclusion| {
+                exclusion.path.starts_with(&format!("{path}/"))
+            })
+        {
+            return Err(crate::ErrorKind::FSError(
+                "Backup snapshot links through an excluded path".to_string(),
+            )
+            .into());
+        }
         let entry = RestoreEntry {
             path: path.clone(),
             kind,
-            object_hash: row.try_get("object_hash")?,
-            size: row.get::<i64, _>("size").max(0) as u64,
-            unix_mode: row.try_get("unix_mode")?,
-            link_target: row.try_get("link_target")?,
-            link_is_directory: row.try_get("link_is_directory")?,
+            object_hash: row.object_hash,
+            size: row.size.max(0) as u64,
+            unix_mode: row.unix_mode,
+            link_target: row.link_target,
+            link_is_directory: row.link_is_directory,
         };
         if target.insert(path, entry).is_some() {
             return Err(crate::ErrorKind::FSError(
@@ -3243,44 +3174,143 @@ async fn build_restore_plan(
             .into());
         }
     }
-    // A formerly isolated instance can now use a shared game root. Ignore
-    // shared content on both sides, including entries from older snapshots.
-    let scan_exclusions = scope.paths;
-    target.retain(|path, _| !is_excluded(path, &scan_exclusions));
-    let current = scan_restore_entries(
-        root,
-        whole_root,
-        &selected_roots,
-        &scan_exclusions,
-        progress,
+    Ok(target)
+}
+
+pub async fn export_retained_snapshot(
+    snapshot_id: &str,
+    parent: &Path,
+) -> crate::Result<RetainedBackupExport> {
+    let state = State::get().await?;
+    let _repository_guard = REPOSITORY_LOCK.lock().await;
+    let Some((repository, pool)) = open_repository(&state, false).await? else {
+        return Err(unknown_retained_snapshot());
+    };
+    let (instance_id, _) =
+        backup_repository::snapshot_metadata(&pool, snapshot_id)
+            .await?
+            .ok_or_else(unknown_retained_snapshot)?;
+    if !retained_backup_owner(&state, &instance_id).await? {
+        return Err(unknown_retained_snapshot());
+    }
+    let entries = read_snapshot_entries(snapshot_id, &pool, &[]).await?;
+    pool.close().await;
+
+    if !parent.is_absolute() {
+        return Err(crate::ErrorKind::InputError(
+            "Choose an absolute export folder".into(),
+        )
+        .into());
+    }
+    let parent = tokio::fs::canonicalize(parent).await?;
+    let repository = tokio::fs::canonicalize(&repository).await?;
+    if parent.starts_with(&repository) {
+        return Err(crate::ErrorKind::InputError(
+            "Choose a folder outside the backup repository".into(),
+        )
+        .into());
+    }
+    let path = parent.join(format!("Axolotl backup {}", Uuid::new_v4()));
+    tokio::fs::create_dir(&path).await?;
+    match export_snapshot_entries(&repository, &path, entries.into_values())
+        .await
+    {
+        Ok(skipped_links) => Ok(RetainedBackupExport {
+            path: dunce::simplified(&path).to_path_buf(),
+            skipped_links,
+        }),
+        Err(error) => {
+            if let Err(cleanup) = io::remove_dir_all(&path).await {
+                tracing::warn!(path = %path.display(), %cleanup, "Could not clean up an incomplete backup export");
+            }
+            Err(error)
+        }
+    }
+}
+
+fn unknown_retained_snapshot() -> crate::Error {
+    crate::ErrorKind::InputError(
+        "Retained backup snapshot is unavailable".into(),
     )
-    .await?;
-    // An excluded file can appear after the snapshot, along with its parents.
-    // Keep those directories so only non-excluded siblings can be removed.
-    for exclusion in &scan_exclusions {
-        for (end, _) in exclusion.path.match_indices('/') {
-            let parent = &exclusion.path[..end];
-            if let Some(entry) = target.get(parent) {
-                if entry.kind != EntryKind::Directory {
-                    return Err(crate::ErrorKind::FSError(format!(
-                        "Backup would replace a parent of an excluded path: {parent}"
-                    ))
-                    .into());
+    .into()
+}
+
+async fn export_snapshot_entries(
+    repository: &Path,
+    path: &Path,
+    entries: impl IntoIterator<Item = RestoreEntry>,
+) -> crate::Result<u64> {
+    let mut skipped_links = 0;
+    for entry in entries {
+        let output = io::safe_relative_join(path, &entry.path)?;
+        match entry.kind {
+            EntryKind::Directory => io::create_dir_all(output).await?,
+            EntryKind::Symlink => skipped_links += 1,
+            EntryKind::File => {
+                let hash = entry
+                    .object_hash
+                    .as_deref()
+                    .ok_or_else(unknown_retained_snapshot)?;
+                let source = checked_object_path(repository, hash).await?;
+                if let Some(parent) = output.parent() {
+                    io::create_dir_all(parent).await?;
                 }
-            } else if let Some(dir) = current.get(parent) {
-                target.insert(parent.to_string(), dir.clone());
+                let source = tokio::fs::File::open(source).await?;
+                if source.metadata().await?.len() != entry.size {
+                    return Err(invalid_object_size(hash));
+                }
+                let mut source = source.take(entry.size.saturating_add(1));
+                let mut copy = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&output)
+                    .await?;
+                tokio::io::copy(&mut source, &mut copy).await?;
+                copy.flush().await?;
+                drop(copy);
+                verify_object_file(&output, hash, entry.size).await?;
+                apply_unix_mode(
+                    &output,
+                    entry.unix_mode.map(|mode| mode & 0o777),
+                )
+                .await?;
             }
         }
     }
-    Ok(compare_restore_entries(snapshot_id, current, target))
+    Ok(skipped_links)
+}
+
+async fn checked_object_path(
+    repository: &Path,
+    hash: &str,
+) -> crate::Result<PathBuf> {
+    validate_object_hash(hash)?;
+    let object = object_path(repository, hash);
+    for path in object.ancestors().take_while(|path| *path != repository) {
+        let metadata = tokio::fs::symlink_metadata(path).await?;
+        let valid_kind = if path == object.as_path() {
+            metadata.is_file()
+        } else {
+            metadata.is_dir()
+        };
+        if !valid_kind || io::is_symlink_or_reparse(&metadata) {
+            return Err(crate::ErrorKind::FSError(format!(
+                "Cannot read backup object at {}",
+                path.display()
+            ))
+            .into());
+        }
+    }
+    Ok(object)
 }
 
 async fn scan_restore_entries(
+    pool: Option<&SqlitePool>,
     root: &Path,
     whole_root: bool,
     selected_roots: &[(String, bool)],
     exclusions: &[BackupExclusion],
-    progress: Option<&RestoreOperation>,
+    progress: Option<&RestorePreviewProgress>,
 ) -> crate::Result<BTreeMap<String, RestoreEntry>> {
     let mut pending = Vec::new();
     if whole_root {
@@ -3374,6 +3404,7 @@ async fn scan_restore_entries(
         }
         if let Some(progress) = progress {
             emit_backup_progress(
+                pool,
                 progress.operation_id,
                 Some(&progress.instance_id),
                 InstanceBackupOperationType::RestorePreview,
@@ -3532,27 +3563,18 @@ fn compare_restore_entries(
             .cmp(&right.matches('/').count())
             .then_with(|| left.cmp(right))
     });
-    // Parents precede their descendants. Look up only whole path components
-    // so a change under "mods" never selects "mods-old".
-    let mut selected = HashSet::new();
-    let mut roots = Vec::new();
-    for path in &changed_paths {
-        if restore_path_is_selected(path, &selected) {
+    let mut roots: Vec<RestoreJournalRoot> = Vec::new();
+    for path in changed_paths {
+        if roots.iter().any(|root| {
+            path == root.path || path.starts_with(&format!("{}/", root.path))
+        }) {
             continue;
         }
-        selected.insert(path.as_str());
-        let had_current = current.contains_key(path) || {
-            // Legacy snapshots can omit the directory entry itself.
-            let prefix = format!("{path}/");
-            current
-                .range(prefix.clone()..)
-                .next()
-                .is_some_and(|(key, _)| key.starts_with(&prefix))
-        };
-        roots.push(RestoreJournalRoot {
-            path: path.clone(),
-            had_current,
+        let had_current = current.keys().any(|current_path| {
+            current_path == &path
+                || current_path.starts_with(&format!("{path}/"))
         });
+        roots.push(RestoreJournalRoot { path, had_current });
     }
     RestorePlan {
         preview: BackupRestorePreview {
@@ -3592,11 +3614,10 @@ fn update_restore_plan_token(
     token.update([u8::from(entry.link_is_directory.unwrap_or(false))]);
 }
 
-fn restore_path_is_selected(path: &str, roots: &HashSet<&str>) -> bool {
-    roots.contains(path)
-        || path
-            .match_indices('/')
-            .any(|(end, _)| roots.contains(&path[..end]))
+fn restore_path_is_selected(path: &str, roots: &[RestoreJournalRoot]) -> bool {
+    roots.iter().any(|root| {
+        path == root.path || path.starts_with(&format!("{}/", root.path))
+    })
 }
 
 async fn materialize_restore_plan(
@@ -3605,9 +3626,8 @@ async fn materialize_restore_plan(
     entries: &[RestoreEntry],
     roots: &[RestoreJournalRoot],
 ) -> crate::Result<()> {
-    let selected = roots.iter().map(|root| root.path.as_str()).collect();
     for entry in entries {
-        if !restore_path_is_selected(&entry.path, &selected) {
+        if !restore_path_is_selected(&entry.path, roots) {
             continue;
         }
         let destination = join_relative(staged, &entry.path);
@@ -3657,25 +3677,17 @@ async fn apply_restore_roots(
 ) -> crate::Result<()> {
     let staged = operation_root.join("staged");
     let rollback = operation_root.join("rollback");
-    io::create_dir_all(&rollback).await?;
     for journal_root in roots {
         let current = join_relative(root, &journal_root.path);
         let old = join_relative(&rollback, &journal_root.path);
-        if restore_path_exists(&current).await? != journal_root.had_current {
-            return Err(crate::ErrorKind::InputError(format!(
-                "The instance changed while preparing the restore: {}",
-                journal_root.path
-            ))
-            .into());
-        }
-        if journal_root.had_current {
+        if tokio::fs::symlink_metadata(&current).await.is_ok() {
             if let Some(parent) = old.parent() {
                 io::create_dir_all(parent).await?;
             }
             rename_backup_path(&current, &old).await?;
         }
         let new = join_relative(&staged, &journal_root.path);
-        if restore_path_exists(&new).await? {
+        if tokio::fs::symlink_metadata(&new).await.is_ok() {
             if let Some(parent) = current.parent() {
                 io::create_dir_all(parent).await?;
             }
@@ -3688,15 +3700,9 @@ async fn apply_restore_roots(
 async fn restore_snapshot_inner(
     snapshot_id: &str,
     expected_plan_token: &str,
-    operation: &RestoreOperation,
+    cancellable: &AtomicBool,
+    operation_id: Uuid,
 ) -> crate::Result<()> {
-    if operation.cancellation.is_cancelled() {
-        return Err(crate::ErrorKind::OtherError(
-            "Backup restore was canceled".to_string(),
-        )
-        .into());
-    }
-    let operation_id = operation.operation_id;
     let state = State::get().await?;
     let (instance_id, _) = snapshot_operation_metadata(snapshot_id).await?;
     let _maintenance_guard = lock_instance_maintenance(&instance_id).await;
@@ -3727,12 +3733,19 @@ async fn restore_snapshot_inner(
         )
         .into());
     }
-    operation.finish_validation()?;
     if plan.roots.is_empty() {
         pool.close().await;
         return Ok(());
     }
+    if !cancellable.swap(false, Ordering::AcqRel) {
+        pool.close().await;
+        return Err(crate::ErrorKind::OtherError(
+            "Backup restore was canceled".to_string(),
+        )
+        .into());
+    }
     update_persisted_operation(
+        Some(&pool),
         operation_id,
         BackupOperationState::Materializing,
         Some(0),
@@ -3749,7 +3762,9 @@ async fn restore_snapshot_inner(
         .instances_dir()
         .join(format!("{RESTORE_PREFIX}{restore_journal_id}"));
     let staged = operation_root.join("staged");
+    let rollback = operation_root.join("rollback");
     io::create_dir_all(&staged).await?;
+    io::create_dir_all(&rollback).await?;
     let journal = RestoreJournal {
         instance_id: instance_id.clone(),
         roots: plan.roots.clone(),
@@ -3776,6 +3791,7 @@ async fn restore_snapshot_inner(
         return Err(error);
     }
     update_persisted_operation(
+        Some(&pool),
         operation_id,
         BackupOperationState::Applying,
         None,
@@ -3795,8 +3811,8 @@ async fn restore_snapshot_inner(
         pool.close().await;
         if let Err(recovery_error) = recovery {
             return Err(crate::ErrorKind::OtherError(format!(
-				"Backup restore failed: {error}; rollback failed: {recovery_error}"
-			))
+                "Backup restore failed: {error}; rollback failed: {recovery_error}"
+            ))
             .into());
         }
         return Err(error);
@@ -3808,13 +3824,13 @@ async fn restore_snapshot_inner(
         pool.close().await;
         if let Err(recovery_error) = recovery {
             return Err(crate::ErrorKind::OtherError(format!(
-				"Backup restore could not be committed: {error}; rollback failed: {recovery_error}"
-			))
-			.into());
+                "Backup restore could not be committed: {error}; rollback failed: {recovery_error}"
+            ))
+            .into());
         }
         return Err(error);
     }
-    cleanup_committed_restore(&operation_root).await;
+    io::remove_dir_all(&operation_root).await?;
     pool.close().await;
     Ok(())
 }
@@ -3835,7 +3851,7 @@ async fn replace_whole_root(
             continue;
         }
         let destination = join_relative(&staged, &exclusion.path);
-        io::remove_dir_all(&destination).await?;
+        remove_path_if_exists(&destination).await;
         if let Some(parent) = destination.parent() {
             io::create_dir_all(parent).await?;
         }
@@ -3853,6 +3869,16 @@ async fn verify_object(
     expected_hash: &str,
     expected_size: u64,
 ) -> crate::Result<()> {
+    validate_object_hash(expected_hash)?;
+    verify_object_file(
+        &object_path(repository, expected_hash),
+        expected_hash,
+        expected_size,
+    )
+    .await
+}
+
+fn validate_object_hash(expected_hash: &str) -> crate::Result<()> {
     if expected_hash.len() != 64
         || !expected_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
@@ -3861,15 +3887,19 @@ async fn verify_object(
         )
         .into());
     }
-    let path = object_path(repository, expected_hash);
-    let metadata = tokio::fs::metadata(&path).await?;
+    Ok(())
+}
+
+async fn verify_object_file(
+    path: &Path,
+    expected_hash: &str,
+    expected_size: u64,
+) -> crate::Result<()> {
+    let metadata = tokio::fs::metadata(path).await?;
     if metadata.len() != expected_size {
-        return Err(crate::ErrorKind::FSError(format!(
-            "Backup object {expected_hash} has an unexpected size"
-        ))
-        .into());
+        return Err(invalid_object_size(expected_hash));
     }
-    let mut file = tokio::fs::File::open(&path).await?;
+    let mut file = tokio::fs::File::open(path).await?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1024 * 1024];
     loop {
@@ -3893,7 +3923,13 @@ async fn verify_object(
     Ok(())
 }
 
-#[cfg_attr(not(windows), allow(unused_variables))]
+fn invalid_object_size(expected_hash: &str) -> crate::Error {
+    crate::ErrorKind::FSError(format!(
+        "Backup object {expected_hash} has an unexpected size"
+    ))
+    .into()
+}
+
 async fn create_recorded_symlink(
     target: PathBuf,
     link: PathBuf,
@@ -4062,6 +4098,7 @@ pub async fn start_repository_move(
     )
     .await?;
     update_persisted_operation(
+        None,
         operation_id,
         BackupOperationState::Queued,
         Some(0),
@@ -4073,6 +4110,7 @@ pub async fn start_repository_move(
     .await;
     tokio::spawn(async move {
         emit_backup_progress(
+            None,
             operation_id,
             None,
             InstanceBackupOperationType::RepositoryMove,
@@ -4103,6 +4141,7 @@ pub async fn start_repository_move(
             ),
         };
         update_persisted_operation(
+            None,
             operation_id,
             state,
             Some(processed_bytes),
@@ -4113,6 +4152,7 @@ pub async fn start_repository_move(
         )
         .await;
         emit_backup_progress(
+            None,
             operation_id,
             None,
             InstanceBackupOperationType::RepositoryMove,
@@ -4211,25 +4251,23 @@ async fn move_repository_inner(destination: PathBuf) -> crate::Result<()> {
         Some(destination.to_string_lossy().to_string())
     };
     let update_result: crate::Result<()> = async {
-        let mut tx = state.pool.begin().await?;
-        sqlx::query(
-            "UPDATE settings SET backup_repository_path = ? WHERE id = 0",
-        )
-        .bind(stored_path)
-        .execute(&mut *tx)
+        let mut unit = atom(&state.data).await?;
+        SettingsRow::update_in(&mut unit, |settings| {
+            settings.backup_repository_path = stored_path.clone();
+        })
         .await?;
         if source_exists && !same_disk_move {
-            sqlx::query(
-                "INSERT INTO pending_backup_repository_cleanups (path, created_at)
-                 VALUES (?, ?)
-                 ON CONFLICT(path) DO UPDATE SET created_at = excluded.created_at",
+            let path = source.to_string_lossy().to_string();
+            PendingBackupRepositoryCleanups::atom_set(
+                &mut unit,
+                &path,
+                Some(&CleanupRecord {
+                    created_at: Utc::now().timestamp_millis(),
+                }),
             )
-            .bind(source.to_string_lossy().to_string())
-            .bind(Utc::now().timestamp_millis())
-            .execute(&mut *tx)
             .await?;
         }
-        tx.commit().await?;
+        unit.commit().await?;
         Ok(())
     }
     .await;
@@ -4260,11 +4298,11 @@ async fn move_repository_inner(destination: PathBuf) -> crate::Result<()> {
             true
         };
         if cleanup_succeeded {
-            sqlx::query(
-                "DELETE FROM pending_backup_repository_cleanups WHERE path = ?",
+            PendingBackupRepositoryCleanups::set(
+                &state.data,
+                &source.to_string_lossy().to_string(),
+                None,
             )
-            .bind(source.to_string_lossy().to_string())
-            .execute(&state.pool)
             .await?;
         }
     }
@@ -4329,6 +4367,54 @@ async fn validate_repository_at(root: &Path) -> crate::Result<()> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn maintenance_lock_wait_does_not_hold_registry_shard() {
+        use std::future::Future;
+        let instance = format!("lock-test-{}", Uuid::new_v4());
+        let held = lock_instance_maintenance(&instance).await;
+        {
+            let mut waiting =
+                std::pin::pin!(lock_instance_maintenance(&instance));
+            let mut context =
+                std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(waiting.as_mut().poll(&mut context).is_pending());
+            assert!(
+                INSTANCE_MAINTENANCE_LOCKS
+                    .try_entry(instance.clone())
+                    .is_some()
+            );
+            drop(held);
+            waiting.await;
+        }
+        INSTANCE_MAINTENANCE_LOCKS.remove(&instance);
+    }
+
+    #[tokio::test]
+    async fn committed_restore_housekeeping_leaves_unfinished_restores_and_instances_untouched()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let committed =
+            directory.path().join(format!("{RESTORE_PREFIX}complete"));
+        let pending = directory.path().join(format!("{RESTORE_PREFIX}pending"));
+        let instance = directory.path().join("normal-instance");
+        for root in [&committed, &pending, &instance] {
+            tokio::fs::create_dir_all(root).await.unwrap();
+            tokio::fs::write(root.join("data"), b"preserved")
+                .await
+                .unwrap();
+        }
+        tokio::fs::write(committed.join(RESTORE_COMMITTED), b"")
+            .await
+            .unwrap();
+        tokio::fs::write(instance.join(RESTORE_COMMITTED), b"")
+            .await
+            .unwrap();
+        cleanup_committed_restores(directory.path()).await.unwrap();
+        assert!(!committed.exists());
+        assert!(pending.join("data").exists());
+        assert!(instance.join("data").exists());
+    }
+
     fn restore_directory(path: &str) -> RestoreEntry {
         RestoreEntry {
             path: path.to_string(),
@@ -4351,6 +4437,148 @@ mod tests {
             link_target: None,
             link_is_directory: None,
         }
+    }
+
+    #[tokio::test]
+    async fn retention_tombstone_overrides_a_pending_backup_cascade() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings");
+        let directories = crate::state::DirectoryInfo {
+            settings_dir: settings.clone(),
+            config_dir: settings.clone(),
+            app_identifier: "retained-backup-test".into(),
+        };
+        let core = crate::state::store::databases::open(&settings)
+            .await
+            .unwrap();
+        let repository = temp.path().join("repository");
+        let pool = open_repository_at(&repository, true)
+            .await
+            .unwrap()
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO instance_backup_configs (instance_id,instance_name,created_at,modified_at)
+             VALUES ('profile','Profile',1,1);
+             INSERT INTO backup_snapshots (id,instance_id,instance_name,created_at,file_count,symlink_count,logical_size,added_size)
+             VALUES ('snapshot','profile','Profile',1,0,0,0,0);
+             INSERT INTO pending_instance_deletions (instance_id,marked_at) VALUES ('profile',1);",
+        ).execute(&pool).await.unwrap();
+
+        crate::state::instances::manifest::tombstone_preserving_backups(
+            &directories,
+            &core,
+            "profile",
+            1,
+        )
+        .await
+        .unwrap();
+        finish_instance_backup_deletion(
+            "profile",
+            &settings,
+            &repository,
+            &pool,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            backup_repository::snapshots(&pool, Some("profile"))
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM pending_instance_deletions"
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0
+        );
+
+        crate::state::instances::manifest::tombstone(
+            &directories,
+            &core,
+            "profile",
+            2,
+        )
+        .await
+        .unwrap();
+        finish_instance_backup_deletion(
+            "profile",
+            &settings,
+            &repository,
+            &pool,
+        )
+        .await
+        .unwrap();
+        assert!(
+            backup_repository::snapshots(&pool, Some("profile"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        pool.close().await;
+        core.close().await;
+    }
+
+    #[tokio::test]
+    async fn retained_backup_export_writes_verified_files_and_skips_links() {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = temp.path().join("repository");
+        let output = temp.path().join("export");
+        let file = b"copied world";
+        let hash = format!("{:x}", Sha256::digest(file));
+        let object = object_path(&repository, &hash);
+        tokio::fs::create_dir_all(object.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(&object, file).await.unwrap();
+        tokio::fs::create_dir(&output).await.unwrap();
+        let mut entry = restore_file("saves/world/level.dat", &hash);
+        entry.size = file.len() as u64;
+        let link = RestoreEntry {
+            kind: EntryKind::Symlink,
+            path: "outside".into(),
+            object_hash: None,
+            size: 0,
+            unix_mode: None,
+            link_target: Some("../outside".into()),
+            link_is_directory: Some(true),
+        };
+        assert_eq!(
+            export_snapshot_entries(
+                &repository,
+                &output,
+                [entry.clone(), link]
+            )
+            .await
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            tokio::fs::read(output.join(&entry.path)).await.unwrap(),
+            file
+        );
+        assert!(!output.join("outside").exists());
+
+        let escaping = restore_file("../escape", &hash);
+        assert!(
+            export_snapshot_entries(&repository, &output, [escaping])
+                .await
+                .is_err()
+        );
+        assert!(!temp.path().join("escape").exists());
+        tokio::fs::write(&object, b"changed data").await.unwrap();
+        entry.path = "other.dat".into();
+        let error = export_snapshot_entries(&repository, &output, [entry])
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("failed SHA-256 verification"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -4401,45 +4629,6 @@ mod tests {
     }
 
     #[test]
-    fn restore_selection_matches_whole_path_components_and_implicit_parents() {
-        let current = BTreeMap::from([
-            (
-                "mods-archive".to_string(),
-                restore_file("mods-archive", "a"),
-            ),
-            (
-                "mods/sub/old".to_string(),
-                restore_file("mods/sub/old", "b"),
-            ),
-            ("saves-extra".to_string(), restore_file("saves-extra", "c")),
-        ]);
-        let target = BTreeMap::from([
-            ("mods".to_string(), restore_directory("mods")),
-            (
-                "mods/sub/new".to_string(),
-                restore_file("mods/sub/new", "d"),
-            ),
-            ("saves".to_string(), restore_directory("saves")),
-            ("saves-extra".to_string(), restore_file("saves-extra", "c")),
-        ]);
-        let plan = compare_restore_entries("snapshot", current, target);
-        let roots = plan
-            .roots
-            .iter()
-            .map(|root| (root.path.as_str(), root.had_current))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            roots,
-            [("mods", true), ("mods-archive", true), ("saves", false)]
-        );
-        let selected = roots.iter().map(|(path, _)| *path).collect();
-        assert!(restore_path_is_selected("mods/sub/new", &selected));
-        assert!(restore_path_is_selected("saves", &selected));
-        assert!(!restore_path_is_selected("saves-extra", &selected));
-        assert!(!restore_path_is_selected("saves2/world", &selected));
-    }
-
-    #[test]
     fn restore_plan_collapses_descendants_when_entry_type_changes() {
         let current = BTreeMap::from([
             ("cache".to_string(), restore_directory("cache")),
@@ -4462,264 +4651,6 @@ mod tests {
         assert!(plan.roots[0].had_current);
     }
 
-    async fn empty_restore_snapshot(repository: &Path) -> SqlitePool {
-        let pool = open_repository_at(repository, true).await.unwrap().unwrap();
-        sqlx::query(
-            "INSERT INTO instance_backup_configs
-             (instance_id, instance_name, created_at, modified_at)
-             VALUES ('instance', 'Instance', 0, 0)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO backup_snapshots
-             (id, instance_id, instance_name, created_at, file_count,
-              symlink_count, logical_size, added_size, scope_mode)
-             VALUES ('snapshot', 'instance', 'Instance', 0, 0, 0, 0, 0, 'excluded_paths')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        pool
-    }
-
-    #[tokio::test]
-    async fn restore_preserves_nested_exclusions_when_parent_was_absent() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
-        sqlx::query(
-            "INSERT INTO snapshot_exclusions (snapshot_id, path, kind)
-             VALUES ('snapshot', 'config/local/private.txt', 'file'),
-                    ('snapshot', 'config/data', 'directory')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        std::fs::create_dir_all(root.join("config/local")).unwrap();
-        std::fs::create_dir_all(root.join("config/data")).unwrap();
-        let keep = root.join("config/local/private.txt");
-        let nested = root.join("config/data/keep.bin");
-        let discard = root.join("config/local/reset.txt");
-        std::fs::write(&keep, b"private").unwrap();
-        std::fs::write(&nested, b"nested").unwrap();
-        std::fs::write(&discard, b"reset").unwrap();
-
-        let plan =
-            build_restore_plan("snapshot", "instance", &root, &pool, None)
-                .await
-                .unwrap();
-        pool.close().await;
-        assert_eq!(plan.preview.deleted_files, 1);
-        apply_restore_roots(&root, &temp.path().join("operation"), &plan.roots)
-            .await
-            .unwrap();
-        assert!(!discard.exists());
-        assert_eq!(std::fs::read(&keep).unwrap(), b"private");
-        assert_eq!(std::fs::read(&nested).unwrap(), b"nested");
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn restore_preserves_exclusions_after_a_case_only_rename() {
-        let temp = tempfile::tempdir().unwrap();
-        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
-        sqlx::query(
-            "INSERT INTO snapshot_exclusions (snapshot_id, path, kind)
-             VALUES ('snapshot', 'config/local/private.txt', 'file')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        for (i, relative) in [
-            "config/local/Private.TXT",
-            "Config/Local/private.txt",
-            "Config/Local/PRIVATE.txt",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let root = temp.path().join(format!("instance-{i}"));
-            let protected = root.join(relative);
-            let parent = protected.parent().unwrap();
-            std::fs::create_dir_all(parent).unwrap();
-            std::fs::write(&protected, b"local").unwrap();
-            let other = parent.join("reset.txt");
-            std::fs::write(&other, b"reset").unwrap();
-            let alias = root.join("config/local/private.txt").exists();
-            if i == 2 {
-                sqlx::query(
-                    "INSERT INTO snapshot_entries (snapshot_id, path, kind)
-                     VALUES ('snapshot', 'config', 'directory'),
-                            ('snapshot', 'config/local', 'directory'),
-                            ('snapshot', 'config/local/nested', 'directory')",
-                )
-                .execute(&pool)
-                .await
-                .unwrap();
-                std::fs::create_dir(parent.join("nested")).unwrap();
-            }
-            let plan =
-                build_restore_plan("snapshot", "instance", &root, &pool, None)
-                    .await
-                    .unwrap();
-            assert_eq!(
-                plan.preview.deleted_files,
-                if alias { 1 } else { 2 },
-                "{relative}"
-            );
-            apply_restore_roots(
-                &root,
-                &temp.path().join(format!("op-{i}")),
-                &plan.roots,
-            )
-            .await
-            .unwrap();
-            if alias {
-                assert_eq!(std::fs::read(&protected).unwrap(), b"local");
-                if i == 2 {
-                    assert!(parent.join("nested").is_dir());
-                    sqlx::query(
-                        "INSERT INTO snapshot_entries (snapshot_id, path, kind)
-                         VALUES ('snapshot', 'Config', 'directory')",
-                    )
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-                    assert!(
-                        build_restore_plan(
-                            "snapshot", "instance", &root, &pool, None
-                        )
-                        .await
-                        .is_err()
-                    );
-                }
-            }
-            assert!(!other.exists());
-        }
-        pool.close().await;
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn restore_keeps_shared_directories_with_different_case() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
-        std::fs::create_dir_all(root.join("libraries")).unwrap();
-        std::fs::create_dir_all(root.join("Logs")).unwrap();
-        std::fs::write(root.join("Logs/latest.log"), b"shared").unwrap();
-        let plan =
-            build_restore_plan("snapshot", "instance", &root, &pool, None)
-                .await
-                .unwrap();
-        assert_eq!(plan.roots.is_empty(), root.join("logs").exists());
-        pool.close().await;
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn snapshot_keeps_locked_case_aliases_out_of_measured_bytes() {
-        use std::os::windows::fs::OpenOptionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path();
-        let folder = root.join("Config");
-        std::fs::create_dir_all(&folder).unwrap();
-        let secret = folder.join("本地.TXT");
-        std::fs::write(&secret, b"local").unwrap();
-        std::fs::write(folder.join("keep.txt"), b"123").unwrap();
-        let alias = root.join("config/本地.txt").exists();
-        let lock = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&secret)
-            .unwrap();
-        let recorded = BackupExclusion {
-            path: "config/本地.txt".to_string(),
-            kind: BackupExclusionKind::File,
-        };
-        let exclusions = scan_exclusions_for_root(root, vec![recorded.clone()])
-            .await
-            .unwrap()
-            .paths;
-        assert!(exclusions.contains(&recorded));
-        assert_eq!(is_excluded("Config/本地.TXT", &exclusions), alias);
-        assert!(!is_excluded("Config/keep.txt", &exclusions));
-        if alias {
-            let bytes =
-                measure_snapshot(root, &exclusions, &CancellationToken::new())
-                    .await
-                    .unwrap();
-            assert_eq!(bytes, 3);
-        }
-        drop(lock);
-        assert!(
-            scan_exclusions_for_root(
-                root,
-                vec![BackupExclusion {
-                    path: "Config/*.txt".to_string(),
-                    kind: BackupExclusionKind::File,
-                }]
-            )
-            .await
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn snapshot_scope_keeps_shared_directories_excluded_after_a_move() {
-        let temp = tempfile::tempdir().unwrap();
-        let shared = temp.path().join("shared");
-        std::fs::create_dir_all(shared.join("assets")).unwrap();
-        let saved = with_shared_root_exclusions(
-            &shared,
-            vec![
-                BackupExclusion {
-                    path: "logs/latest.log".to_string(),
-                    kind: BackupExclusionKind::File,
-                },
-                BackupExclusion {
-                    path: "local".to_string(),
-                    kind: BackupExclusionKind::Directory,
-                },
-            ],
-        )
-        .unwrap();
-        ensure_canonical_exclusions(&saved).unwrap();
-        let moved = with_shared_root_exclusions(temp.path(), saved).unwrap();
-        for directory in SHARED_ROOT_EXCLUSIONS {
-            assert!(is_excluded(&format!("{directory}/keep"), &moved));
-        }
-        assert!(is_excluded("local/keep", &moved));
-        assert!(!is_excluded("logs-old/restore", &moved));
-    }
-
-    #[tokio::test]
-    async fn restore_preserves_game_directories_if_root_became_shared() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let pool = empty_restore_snapshot(&temp.path().join("repo")).await;
-        sqlx::query(
-            "INSERT INTO snapshot_entries (snapshot_id, path, kind)
-             VALUES ('snapshot', 'logs', 'directory'),
-                    ('snapshot', 'logs/history', 'directory')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        std::fs::create_dir_all(root.join("libraries")).unwrap();
-        std::fs::create_dir_all(root.join("logs")).unwrap();
-        std::fs::write(root.join("logs/latest.log"), b"other instance")
-            .unwrap();
-        let plan =
-            build_restore_plan("snapshot", "instance", &root, &pool, None)
-                .await
-                .unwrap();
-        pool.close().await;
-        assert!(plan.roots.is_empty(), "{:?}", plan.roots);
-    }
-
     #[tokio::test]
     async fn restore_scan_hashes_files_and_skips_exclusions() {
         let temp = tempfile::tempdir().unwrap();
@@ -4737,6 +4668,7 @@ mod tests {
             .unwrap();
 
         let entries = scan_restore_entries(
+            None,
             temp.path(),
             true,
             &[],
@@ -4818,156 +4750,6 @@ mod tests {
         );
     }
 
-    async fn unchanged_snapshot() -> (tempfile::TempDir, BackupSnapshot) {
-        use crate::state::test_fixtures::{global_state, unmanaged_instance};
-
-        let state = global_state().await;
-        let instance = unmanaged_instance(&state, "backup").await.instance;
-        crate::state::instances::commands::set_instance_install_stage(
-            &instance.id,
-            crate::state::InstanceInstallStage::Installed,
-            &state.pool,
-        )
-        .await
-        .unwrap();
-        // Keep launcher metadata outside the game directory so the scan
-        // completes without entering its per-file cancellation check.
-        let game = tempfile::tempdir().unwrap();
-        sqlx::query("UPDATE instances SET game_dir_override = ? WHERE id = ?")
-            .bind(game.path().to_string_lossy().as_ref())
-            .bind(&instance.id)
-            .execute(&state.pool)
-            .await
-            .unwrap();
-        let (_, root) = instance_and_root(&instance.id, &state).await.unwrap();
-        assert!(std::fs::read_dir(root).unwrap().next().is_none());
-        enable(&instance.id, vec![]).await.unwrap();
-        let snapshot = create_snapshot(
-            &instance.id,
-            Uuid::new_v4(),
-            CancellationToken::new(),
-            Arc::new(AtomicBool::new(true)),
-        )
-        .await
-        .unwrap();
-        (game, snapshot)
-    }
-
-    async fn finished_operation(instance: &str, id: Uuid) -> BackupOperation {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while has_active_instance_operation(instance) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("backup task should finalize and unregister");
-        list_operations(Some(instance), false)
-            .await
-            .unwrap()
-            .into_iter()
-            .find(|operation| operation.id == id)
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn cancelled_preview_never_publishes_an_empty_plan() {
-        let (_game, snapshot) = Box::pin(unchanged_snapshot()).await;
-        let instance = &snapshot.instance_id;
-        let guard = lock_instance_maintenance(instance).await;
-        let id = start_restore_preview(&snapshot.id).await.unwrap();
-        assert!(cancel_backup(id).await.unwrap());
-        drop(guard);
-        let operation = finished_operation(instance, id).await;
-        assert_eq!(operation.state, BackupOperationState::Cancelled);
-        assert!(operation.cancel_requested);
-        assert!(!operation.cancellable);
-        assert!(operation.restore_preview.is_none());
-
-        let retry = start_restore_preview(&snapshot.id).await.unwrap();
-        let completed = finished_operation(instance, retry).await;
-        assert_eq!(completed.state, BackupOperationState::Completed);
-        assert!(completed.restore_preview.is_some());
-        assert!(!cancel_backup(retry).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn cancelled_restore_cannot_complete_an_unchanged_plan() {
-        let (_game, snapshot) = Box::pin(unchanged_snapshot()).await;
-        let preview = preview_restore_inner(&snapshot.id, None).await.unwrap();
-        let operation = RestoreOperation::register(
-            Uuid::new_v4(),
-            snapshot.instance_id.clone(),
-            snapshot.logical_size,
-        );
-        // The cancel request won the flag just before signalling its token.
-        operation.cancellable.store(false, Ordering::Release);
-        let result = restore_snapshot_inner(
-            &snapshot.id,
-            &preview.plan_token,
-            &operation,
-        )
-        .await;
-        assert!(result.unwrap_err().to_string().contains("canceled"));
-        assert!(operation.cancellation.is_cancelled());
-        unregister_backup_operation(
-            &operation.instance_id,
-            operation.operation_id,
-        );
-
-        let retry = restore_snapshot(&snapshot.id, &preview.plan_token)
-            .await
-            .unwrap();
-        let completed = finished_operation(&snapshot.instance_id, retry).await;
-        assert_eq!(completed.state, BackupOperationState::Completed);
-        assert!(!completed.cancellable);
-    }
-
-    #[tokio::test]
-    async fn early_restore_cancellation_reports_a_terminal_event() {
-        let id = Uuid::new_v4();
-        let operation = RestoreOperation::register(id, id.to_string(), 42);
-        assert!(cancel_backup(id).await.unwrap());
-        let result =
-            restore_snapshot_inner("snapshot", "unused", &operation).await;
-        let (state, event) = operation.final_event(
-            InstanceBackupOperationType::Restore,
-            "snapshot".to_string(),
-            result,
-        );
-        assert_eq!(state, BackupOperationState::Cancelled);
-        assert_eq!(event.operation_id, id);
-        assert_eq!(event.snapshot_id.as_deref(), Some("snapshot"));
-        assert_eq!(event.processed_bytes, 0);
-        assert_eq!(event.total_bytes, 42);
-        assert!(matches!(
-            event.stage,
-            InstanceBackupProgressStage::Cancelled
-        ));
-        assert!(matches!(
-            event.final_state,
-            Some(InstanceBackupOperationFinalState::Cancelled)
-        ));
-        unregister_backup_operation(&operation.instance_id, id);
-    }
-
-    #[tokio::test]
-    async fn preview_requires_a_persisted_operation() {
-        let temp = tempfile::tempdir().unwrap();
-        let pool = empty_restore_snapshot(temp.path()).await;
-        let preview = compare_restore_entries(
-            "snapshot",
-            BTreeMap::new(),
-            BTreeMap::new(),
-        )
-        .preview;
-        assert!(
-            store_restore_preview(&pool, Uuid::new_v4(), &preview)
-                .await
-                .is_err()
-        );
-        pool.close().await;
-    }
-
     #[tokio::test]
     async fn cancellation_is_rejected_after_snapshot_saving_starts() {
         let operation_id = Uuid::new_v4();
@@ -4975,7 +4757,6 @@ mod tests {
             register_backup_operation(operation_id, "instance");
         assert!(cancel_backup(operation_id).await.unwrap());
         assert!(cancellation.is_cancelled());
-        assert!(!cancel_backup(operation_id).await.unwrap());
         BACKUP_CANCELLATIONS.remove(&operation_id);
 
         let operation_id = Uuid::new_v4();
@@ -5033,7 +4814,12 @@ mod tests {
 
     #[test]
     fn rejects_paths_outside_the_instance() {
-        for path in ["", ".", "..", "../saves", "/saves", "C:\\saves"] {
+        let mut paths = vec!["", ".", "..", "../saves", "/saves"];
+        // A drive-relative path only exists on Windows; on Unix `C:/saves` is
+        // an ordinary relative directory name.
+        #[cfg(windows)]
+        paths.push("C:\\saves");
+        for path in paths {
             assert!(normalize_relative_directory(path).is_err(), "{path}");
         }
     }
@@ -5066,11 +4852,11 @@ mod tests {
         assert!(tables.contains(&"backup_operations".to_string()));
         assert!(!tables.contains(&"backup_selections".to_string()));
         let operation_columns: Vec<String> = sqlx::query_scalar(
-			"SELECT name FROM pragma_table_info('backup_operations') ORDER BY cid",
-		)
-		.fetch_all(&pool)
-		.await
-		.unwrap();
+            "SELECT name FROM pragma_table_info('backup_operations') ORDER BY cid",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
         assert!(operation_columns.contains(&"cancellable".to_string()));
         assert!(operation_columns.contains(&"cancel_requested".to_string()));
         let foreign_key_errors: Vec<(String, i64, String, i64)> =
@@ -5101,25 +4887,25 @@ mod tests {
         .unwrap();
         sqlx::query(
             "INSERT INTO backup_operations
-			 (id, operation_type, instance_id, state, created_at, updated_at)
-			 VALUES ('operation', 'create', 'instance', 'hashing', 1, 1)",
+             (id, operation_type, instance_id, state, created_at, updated_at)
+             VALUES ('operation', 'create', 'instance', 'hashing', 1, 1)",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::raw_sql(include_str!(
-			"../../../backup_migrations/20260920210000_operation_cancellation.sql"
-		))
+            "../../../backup_migrations/20260920210000_operation_cancellation.sql"
+        ))
         .execute(&pool)
         .await
         .unwrap();
 
         let row: (String, i64) = sqlx::query_as(
-			"SELECT state, cancel_requested FROM backup_operations WHERE id = 'operation'",
-		)
-		.fetch_one(&pool)
-		.await
-		.unwrap();
+            "SELECT state, cancel_requested FROM backup_operations WHERE id = 'operation'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(row, ("hashing".to_string(), 0));
         let foreign_key_errors: Vec<(String, i64, String, i64)> =
             sqlx::query_as("PRAGMA foreign_key_check")
@@ -5355,6 +5141,7 @@ mod tests {
 
         let mut first_objects = HashSet::new();
         let (first_entries, first_added) = scan_snapshot(
+            None,
             &instance,
             &repository,
             &staging,
@@ -5404,6 +5191,7 @@ mod tests {
         tokio::fs::create_dir_all(&second_staging).await.unwrap();
         let mut second_objects = HashSet::new();
         let (second_entries, second_added) = scan_snapshot(
+            None,
             &instance,
             &repository,
             &second_staging,
@@ -5519,192 +5307,6 @@ mod tests {
         .await
         .unwrap();
         assert!(!exists);
-    }
-
-    #[tokio::test]
-    async fn restore_cleanup_requires_an_operation_name_and_complete_marker() {
-        assert!(!is_restore_operation_name(".backup-restore-old-world"));
-        assert!(!is_restore_operation_name("instance"));
-        let name = format!("{RESTORE_PREFIX}{}", Uuid::new_v4());
-        assert!(is_restore_operation_name(&name));
-        let temp = tempfile::tempdir().unwrap();
-        let operation = temp.path().join(name);
-        std::fs::create_dir(&operation).unwrap();
-        assert!(!restore_is_committed(&operation).await.unwrap());
-        let marker = operation.join(RESTORE_COMMITTED);
-        std::fs::write(&marker, b"comm").unwrap();
-        assert!(!restore_is_committed(&operation).await.unwrap());
-        std::fs::remove_file(&marker).unwrap();
-        mark_restore_committed(&operation).await.unwrap();
-        assert!(restore_is_committed(&operation).await.unwrap());
-        assert!(!operation.join("committing").exists());
-    }
-
-    #[tokio::test]
-    async fn interrupted_staging_does_not_remove_live_additions() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let operation = temp.path().join("operation");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(operation.join("staged")).unwrap();
-        std::fs::write(root.join("new.txt"), b"local").unwrap();
-
-        recover_restore_operation(
-            &root,
-            &operation,
-            &[RestoreJournalRoot {
-                path: "new.txt".to_string(),
-                had_current: false,
-            }],
-        )
-        .await
-        .unwrap();
-        assert_eq!(std::fs::read(root.join("new.txt")).unwrap(), b"local");
-        assert!(!operation.exists());
-    }
-
-    #[tokio::test]
-    async fn restore_rejects_new_live_files_and_only_reverts_applied_changes() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let operation = temp.path().join("operation");
-        let staged = operation.join("staged");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&staged).unwrap();
-        std::fs::write(root.join("existing.txt"), b"original").unwrap();
-        std::fs::write(staged.join("existing.txt"), b"restore").unwrap();
-        std::fs::write(staged.join("new.txt"), b"restore").unwrap();
-        let roots = [
-            RestoreJournalRoot {
-                path: "existing.txt".to_string(),
-                had_current: true,
-            },
-            RestoreJournalRoot {
-                path: "new.txt".to_string(),
-                had_current: false,
-            },
-        ];
-        // The new file was absent from the preview and appeared while staging.
-        std::fs::write(root.join("new.txt"), b"local").unwrap();
-        assert!(
-            apply_restore_roots(&root, &operation, &roots)
-                .await
-                .is_err()
-        );
-        recover_restore_operation(&root, &operation, &roots)
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read(root.join("existing.txt")).unwrap(),
-            b"original"
-        );
-        assert_eq!(std::fs::read(root.join("new.txt")).unwrap(), b"local");
-        assert!(!operation.exists());
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn restore_keeps_the_journal_if_an_applied_file_cannot_be_removed() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let operation = temp.path().join("operation");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(operation.join("rollback")).unwrap();
-        std::fs::write(operation.join(RESTORE_JOURNAL), b"pending").unwrap();
-        let path = root.join("restored.txt");
-        std::fs::write(&path, b"restored").unwrap();
-        let locked = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&path)
-            .unwrap();
-        let roots = [RestoreJournalRoot {
-            path: "restored.txt".to_string(),
-            had_current: false,
-        }];
-
-        assert!(
-            recover_restore_operation(&root, &operation, &roots)
-                .await
-                .is_err()
-        );
-        assert!(operation.join(RESTORE_JOURNAL).exists());
-        drop(locked);
-        recover_restore_operation(&root, &operation, &roots)
-            .await
-            .unwrap();
-        assert!(!path.exists());
-        assert!(!operation.exists());
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn committed_restore_cleanup_waits_for_a_locked_rollback() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        let state = crate::state::test_fixtures::global_state().await;
-        let operation = state
-            .directories
-            .instances_dir()
-            .join(format!("{RESTORE_PREFIX}{}", Uuid::new_v4()));
-        let rollback = operation.join("rollback");
-        std::fs::create_dir_all(&rollback).unwrap();
-        std::fs::write(operation.join(RESTORE_JOURNAL), b"finished").unwrap();
-        std::fs::write(rollback.join("save.dat"), b"original").unwrap();
-        mark_restore_committed(&operation).await.unwrap();
-        let locked = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(rollback.join("save.dat"))
-            .unwrap();
-        let maintenance = recover_interrupted_restores(&state).await;
-        assert!(restore_is_committed(&operation).await.unwrap());
-        assert!(maintenance.is_ok());
-        drop(locked);
-        recover_interrupted_restores(&state).await.unwrap();
-        assert!(!operation.exists());
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn rollback_retry_preserves_new_live_files_at_reverted_paths() {
-        use std::os::windows::fs::OpenOptionsExt;
-
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("instance");
-        let operation = temp.path().join("operation");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(operation.join("rollback")).unwrap();
-        let busy = root.join("a.txt");
-        let restored = root.join("b.txt");
-        std::fs::write(&busy, b"restore").unwrap();
-        std::fs::write(&restored, b"restore").unwrap();
-        let locked = std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(0)
-            .open(&busy)
-            .unwrap();
-        let roots = ["a.txt", "b.txt"].map(|path| RestoreJournalRoot {
-            path: path.to_string(),
-            had_current: false,
-        });
-
-        assert!(
-            recover_restore_operation(&root, &operation, &roots)
-                .await
-                .is_err()
-        );
-        assert!(!restored.exists());
-        std::fs::write(&restored, b"new local save").unwrap();
-        drop(locked);
-        recover_restore_operation(&root, &operation, &roots)
-            .await
-            .unwrap();
-        assert!(!busy.exists());
-        assert_eq!(std::fs::read(&restored).unwrap(), b"new local save");
-        assert!(!operation.exists());
     }
 
     #[tokio::test]

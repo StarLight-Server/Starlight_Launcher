@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -118,9 +122,7 @@ pub async fn import_gdlauncher(
     let state = State::get().await?;
     finish_import(
         instance_id,
-        Some(gdlauncher_instance_folder),
-        None,
-        false,
+        gdlauncher_instance_folder,
         &state.io_semaphore,
         reporter,
         details,

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::State;
 use crate::util::fetch::INSECURE_REQWEST_CLIENT;
 use bytes::Bytes;
@@ -176,7 +179,7 @@ fn validated_download_url(value: &str) -> crate::Result<reqwest::Url> {
     Ok(url)
 }
 
-async fn connector_get<T>(url: &str) -> crate::Result<T>
+pub(crate) async fn connector_get<T>(url: &str) -> crate::Result<T>
 where
     T: for<'de> Deserialize<'de>,
 {

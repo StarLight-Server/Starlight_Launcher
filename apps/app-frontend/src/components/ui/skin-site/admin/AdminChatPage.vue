@@ -789,14 +789,14 @@ onBeforeUnmount(() => {
 	<div class="flex w-full flex-col gap-4">
 		<div class="flex flex-wrap items-end justify-between gap-3">
 			<div>
-				<h2 class="m-0 text-xl font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
-				<p class="m-0 mt-1 max-w-xl text-sm text-secondary">
+				<h2 class="m-0 text-xl font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
+				<p class="m-0 mt-1 max-w-xl text-sm text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.subtitle) }}
 				</p>
 			</div>
 			<button
 				type="button"
-				class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+				class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="openCreate"
 			>
 				{{ formatMessage(messages.createRoom) }}
@@ -814,28 +814,28 @@ onBeforeUnmount(() => {
 						? 'bg-green'
 						: voiceRuntime.state === 'FAILED'
 							? 'bg-red'
-							: 'bg-yellow'
+							: 'bg-[var(--color-yellow)]'
 				"
 			></span>
 			<div class="min-w-0 flex-1">
-				<p class="m-0 text-sm font-semibold text-contrast">
+				<p class="m-0 text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.voiceRuntimeTitle) }}
 				</p>
-				<p class="m-0 truncate text-xs text-secondary">
+				<p class="m-0 truncate text-xs text-[var(--color-text-tertiary)]">
 					{{ voiceRuntimeLabel }} · LiveKit {{ voiceRuntime.version }}
 					<span v-if="voiceRuntime.progress != null"> · {{ voiceRuntime.progress }}%</span>
 				</p>
 			</div>
 			<button
 				type="button"
-				class="rounded-lg bg-button-bg px-3 py-1.5 text-xs font-semibold text-contrast hover:brightness-110"
+				class="rounded-lg bg-surface-4 px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="openVoiceLogs"
 			>
 				{{ formatMessage(messages.voiceLogs) }}
 			</button>
 			<button
 				type="button"
-				class="rounded-lg bg-button-bg px-3 py-1.5 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="rounded-lg bg-surface-4 px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="voiceConfigLoading"
 				@click="openVoiceConfig"
 			>
@@ -844,7 +844,7 @@ onBeforeUnmount(() => {
 			<button
 				v-if="voiceRuntime.state === 'FAILED' || voiceRuntime.state === 'UNSUPPORTED_PLATFORM'"
 				type="button"
-				class="rounded-lg bg-yellow/20 px-3 py-1.5 text-xs font-semibold text-yellow hover:brightness-110 disabled:opacity-50"
+				class="rounded-lg bg-yellow/20 px-3 py-1.5 text-xs font-semibold text-[var(--color-yellow)] hover:brightness-110 disabled:opacity-50"
 				:disabled="runtimeRetrying || voiceRuntime.state === 'UNSUPPORTED_PLATFORM'"
 				@click="retryVoiceRuntime"
 			>
@@ -854,20 +854,20 @@ onBeforeUnmount(() => {
 
 		<div
 			v-if="loading"
-			class="flex min-h-48 items-center justify-center gap-2 text-sm text-secondary"
+			class="flex min-h-48 items-center justify-center gap-2 text-sm text-[var(--color-text-tertiary)]"
 		>
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
 		<p
 			v-else-if="failed"
-			class="m-0 rounded-lg border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-secondary"
+			class="m-0 rounded-lg border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]"
 		>
 			{{ formatMessage(messages.failed) }}
 		</p>
 		<p
 			v-else-if="!rooms.length"
-			class="m-0 rounded-lg border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-secondary"
+			class="m-0 rounded-lg border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]"
 		>
 			{{ formatMessage(messages.empty) }}
 		</p>
@@ -886,13 +886,13 @@ onBeforeUnmount(() => {
 					/>
 					<div class="min-w-0 flex-1">
 						<div class="flex flex-wrap items-center gap-2">
-							<h3 class="m-0 truncate text-base font-bold text-contrast">{{ room.name }}</h3>
+							<h3 class="m-0 truncate text-base font-bold text-[var(--color-text-primary)]">{{ room.name }}</h3>
 							<span
 								class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
 								:class="
 									room.visibility === 'PUBLIC'
-										? 'bg-brand text-contrast'
-										: 'bg-button-bg text-secondary'
+										? 'bg-brand text-[var(--color-text-primary)]'
+										: 'bg-surface-4 text-[var(--color-text-tertiary)]'
 								"
 							>
 								{{
@@ -903,7 +903,7 @@ onBeforeUnmount(() => {
 							</span>
 							<span
 								v-if="room.kind === 'SETTLEMENT'"
-								class="rounded-full bg-yellow/20 px-2 py-0.5 text-[10px] font-semibold text-yellow"
+								class="rounded-full bg-yellow/20 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-yellow)]"
 							>
 								{{ formatMessage(messages.kindSettlement) }}
 							</span>
@@ -916,11 +916,11 @@ onBeforeUnmount(() => {
 						</div>
 						<p
 							v-if="room.description"
-							class="m-0 mt-1 line-clamp-2 text-xs whitespace-pre-wrap text-secondary"
+							class="m-0 mt-1 line-clamp-2 text-xs whitespace-pre-wrap text-[var(--color-text-tertiary)]"
 						>
 							{{ room.description }}
 						</p>
-						<p class="m-0 mt-1 text-[11px] text-secondary">
+						<p class="m-0 mt-1 text-[11px] text-[var(--color-text-tertiary)]">
 							{{ formatDateTime(room.createdAt) }}
 						</p>
 					</div>
@@ -930,28 +930,28 @@ onBeforeUnmount(() => {
 					<span
 						v-for="perm in room.prerequisitePermissions"
 						:key="perm"
-						class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-secondary"
+						class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-[var(--color-text-tertiary)]"
 					>
 						{{ perm }}
 					</span>
 					<button
 						v-if="room.kind === 'SETTLEMENT'"
 						type="button"
-						class="rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openOwner(room)"
 					>
 						{{ formatMessage(messages.ownerTitle) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openManager(room)"
 					>
 						{{ formatMessage(messages.managers) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openAudit(room)"
 					>
 						{{ formatMessage(messages.audit) }}
@@ -959,14 +959,14 @@ onBeforeUnmount(() => {
 					<button
 						v-if="room.voiceEnabled"
 						type="button"
-						class="rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openCapacity(room)"
 					>
 						{{ formatMessage(messages.voiceCapacity) }}
 					</button>
 					<button
 						type="button"
-						class="ml-auto rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="ml-auto rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openEdit(room)"
 					>
 						{{ formatMessage(messages.edit) }}
@@ -991,52 +991,52 @@ onBeforeUnmount(() => {
 			<div
 				class="flex max-h-[88vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-xl bg-bg p-6"
 			>
-				<h3 class="m-0 text-lg font-bold text-contrast">{{ editorTitle }}</h3>
+				<h3 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ editorTitle }}</h3>
 
 				<label class="flex flex-col gap-1">
-					<span class="text-xs font-semibold text-secondary">
+					<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.name) }}
 					</span>
 					<input
 						v-model="form.name"
 						type="text"
 						maxlength="80"
-						class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+						class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 				</label>
 
 				<label class="flex flex-col gap-1">
-					<span class="text-xs font-semibold text-secondary">
+					<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.description) }}
 					</span>
 					<textarea
 						v-model="form.description"
 						rows="3"
 						maxlength="500"
-						class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+						class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					></textarea>
 				</label>
 
 				<div class="grid gap-3 sm:grid-cols-2">
 					<label class="flex flex-col gap-1">
-						<span class="text-xs font-semibold text-secondary">
+						<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 							{{ formatMessage(messages.visibility) }}
 						</span>
 						<select
 							v-model="form.visibility"
-							class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+							class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 						>
 							<option value="PUBLIC">{{ formatMessage(messages.visibilityPublic) }}</option>
 							<option value="PRIVATE">{{ formatMessage(messages.visibilityPrivate) }}</option>
 						</select>
 					</label>
 					<label v-if="!editingRoom" class="flex flex-col gap-1">
-						<span class="text-xs font-semibold text-secondary">
+						<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 							{{ formatMessage(messages.kind) }}
 						</span>
 						<select
 							v-model="form.kind"
-							class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+							class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 						>
 							<option value="STANDARD">{{ formatMessage(messages.kindStandard) }}</option>
 							<option value="SETTLEMENT">{{ formatMessage(messages.kindSettlement) }}</option>
@@ -1056,29 +1056,29 @@ onBeforeUnmount(() => {
 				<div class="flex flex-col gap-2 rounded-lg border border-solid border-surface-5 p-3">
 					<div class="flex flex-wrap items-end gap-3">
 						<label class="flex flex-col gap-1">
-							<span class="text-xs font-semibold text-secondary">
+							<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 								{{ formatMessage(messages.prerequisiteMode) }}
 							</span>
 							<select
 								v-model="form.prerequisiteMode"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							>
 								<option value="ANY">{{ formatMessage(messages.prerequisiteAny) }}</option>
 								<option value="ALL">{{ formatMessage(messages.prerequisiteAll) }}</option>
 							</select>
 						</label>
 						<label class="flex flex-1 flex-col gap-1">
-							<span class="text-xs font-semibold text-secondary">
+							<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 								{{ formatMessage(messages.prerequisitePermissions) }}
 							</span>
 							<input
 								v-model="form.prerequisitePermissions"
 								type="text"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							/>
 						</label>
 					</div>
-					<p class="m-0 text-[11px] text-secondary">
+					<p class="m-0 text-[11px] text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.prerequisiteHint) }}
 					</p>
 				</div>
@@ -1086,7 +1086,7 @@ onBeforeUnmount(() => {
 				<div class="flex justify-end gap-2 border-t border-solid border-surface-5 pt-3">
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110 disabled:opacity-50"
+						class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="saving"
 						@click="closeEditor"
 					>
@@ -1094,7 +1094,7 @@ onBeforeUnmount(() => {
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="saving || !form.name.trim() || avatarUploading"
 						@click="submit"
 					>
@@ -1112,10 +1112,10 @@ onBeforeUnmount(() => {
 			<div
 				class="flex max-h-[88vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-xl bg-bg p-6"
 			>
-				<h3 class="m-0 text-lg font-bold text-contrast">
+				<h3 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.managerTitle) }} · {{ managerRoom.name }}
 				</h3>
-				<p class="m-0 text-xs text-secondary">{{ formatMessage(messages.managerHint) }}</p>
+				<p class="m-0 text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.managerHint) }}</p>
 				<ChatUserPicker
 					v-model="managerUser"
 					:room-id="managerRoom.id"
@@ -1124,7 +1124,7 @@ onBeforeUnmount(() => {
 				<div class="flex justify-end gap-2 border-t border-solid border-surface-5 pt-3">
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 						@click="closeManager"
 					>
 						{{ formatMessage(messages.cancel) }}
@@ -1139,7 +1139,7 @@ onBeforeUnmount(() => {
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!managerUser || managerGranting"
 						@click="grantManager(true)"
 					>
@@ -1157,11 +1157,11 @@ onBeforeUnmount(() => {
 			<div
 				class="flex max-h-[88vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-xl bg-bg p-6"
 			>
-				<h3 class="m-0 text-lg font-bold text-contrast">
+				<h3 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.ownerTitle) }} · {{ ownerRoom.name }}
 				</h3>
-				<p class="m-0 text-xs text-secondary">{{ formatMessage(messages.ownerHint) }}</p>
-				<p class="m-0 text-xs text-secondary">
+				<p class="m-0 text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.ownerHint) }}</p>
+				<p class="m-0 text-xs text-[var(--color-text-tertiary)]">
 					{{
 						ownerRoom.settlementOwnerName
 							? formatMessage(messages.ownerCurrent, { name: ownerRoom.settlementOwnerName })
@@ -1176,14 +1176,14 @@ onBeforeUnmount(() => {
 				<div class="flex justify-end gap-2 border-t border-solid border-surface-5 pt-3">
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 						@click="closeOwner"
 					>
 						{{ formatMessage(messages.cancel) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!ownerUser || ownerSaving"
 						@click="assignOwner"
 					>
@@ -1201,19 +1201,19 @@ onBeforeUnmount(() => {
 			<div
 				class="flex max-h-[88vh] w-full max-w-2xl flex-col gap-3 overflow-y-auto rounded-xl bg-bg p-6"
 			>
-				<h3 class="m-0 text-lg font-bold text-contrast">
+				<h3 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.auditTitle) }} · {{ auditRoom.name }}
 				</h3>
 				<div
 					v-if="auditLoading"
-					class="flex min-h-32 items-center justify-center gap-2 text-sm text-secondary"
+					class="flex min-h-32 items-center justify-center gap-2 text-sm text-[var(--color-text-tertiary)]"
 				>
 					<SpinnerIcon class="size-4 animate-spin" />
 					{{ formatMessage(messages.loading) }}
 				</div>
 				<p
 					v-else-if="!auditItems.length"
-					class="m-0 rounded-lg bg-bg-raised p-3 text-xs text-secondary"
+					class="m-0 rounded-lg bg-bg-raised p-3 text-xs text-[var(--color-text-tertiary)]"
 				>
 					{{ formatMessage(messages.auditEmpty) }}
 				</p>
@@ -1223,15 +1223,15 @@ onBeforeUnmount(() => {
 						:key="entry.id"
 						class="flex flex-wrap items-center gap-2 rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2"
 					>
-						<span class="text-xs font-semibold text-contrast">{{ auditLabel(entry.action) }}</span>
-						<span class="text-[11px] text-secondary">{{ auditActor(entry.actorName) }}</span>
+						<span class="text-xs font-semibold text-[var(--color-text-primary)]">{{ auditLabel(entry.action) }}</span>
+						<span class="text-[11px] text-[var(--color-text-tertiary)]">{{ auditActor(entry.actorName) }}</span>
 						<span
 							v-if="entry.target"
-							class="text-[11px] text-secondary"
+							class="text-[11px] text-[var(--color-text-tertiary)]"
 						>
 							{{ formatMessage(messages.auditTarget, { name: entry.target }) }}
 						</span>
-						<span class="ml-auto text-[10px] text-secondary">
+						<span class="ml-auto text-[10px] text-[var(--color-text-tertiary)]">
 							{{ formatDateTime(entry.createdAt) }}
 						</span>
 					</div>
@@ -1239,7 +1239,7 @@ onBeforeUnmount(() => {
 				<div class="flex justify-end border-t border-solid border-surface-5 pt-3">
 					<button
 						type="button"
-						class="rounded-lg bg-button-bg px-4 py-2 text-sm font-semibold text-secondary hover:brightness-110"
+						class="rounded-lg bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 						@click="closeAudit"
 					>
 						{{ formatMessage(messages.close) }}

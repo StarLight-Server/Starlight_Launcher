@@ -124,15 +124,15 @@ defineExpose({ show })
 	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="reset">
 		<div class="flex flex-col gap-4">
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.username) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.username) }}</span>
 				<StyledInput v-model="username" type="text" autocomplete="username" />
-				<span class="text-xs text-secondary">{{ formatMessage(messages.usernameHint) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.usernameHint) }}</span>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.password) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.password) }}</span>
 				<StyledInput v-model="password" type="password" autocomplete="current-password" />
-				<span class="text-xs text-secondary">{{ formatMessage(messages.passwordHint) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.passwordHint) }}</span>
 			</label>
 			<div class="flex justify-between text-sm">
 				<button type="button" class="text-brand hover:underline" @click="openRegister">
@@ -148,14 +148,14 @@ defineExpose({ show })
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full px-4 py-2 text-secondary hover:bg-button-bg"
+					class="rounded-full px-4 py-2 text-[var(--color-text-tertiary)] hover:bg-surface-4"
 					@click="cancel"
 				>
 					{{ formatMessage(commonMessages.cancelButton) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 font-semibold text-contrast disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSubmit"
 					@click="beginSignIn"
 				>

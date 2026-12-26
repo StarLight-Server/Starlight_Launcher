@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::events::InstallProgressReporter;
 use super::model::{
     DownloadItemStatus, InstallJobEventKind, InstallJobSnapshot,
@@ -6,6 +9,8 @@ use super::model::{
 };
 use super::{runner, store};
 use crate::State;
+use crate::util::download::constants::DOWNLOAD_SCAN_CACHE_TTL;
+use crate::util::download::constants::DOWNLOAD_STABILITY_WINDOW;
 use crate::util::fetch::{
     ContentValidation, DownloadRequest, Integrity, ResourceClass,
     download_to_path, verify_file,
@@ -18,11 +23,10 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::{Duration, Instant, SystemTime};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{Instant, SystemTime};
 use uuid::Uuid;
-
-const DOWNLOAD_STABILITY_WINDOW: Duration = Duration::from_secs(2);
-const DOWNLOAD_SCAN_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
 static DOWNLOAD_SCAN_CACHE: LazyLock<Mutex<DownloadsScanCache>> =
     LazyLock::new(|| Mutex::new(DownloadsScanCache::default()));
@@ -137,7 +141,7 @@ pub async fn list_missing_modpack_files(
 ) -> crate::Result<MissingModpackContentView> {
     let state = State::get().await?;
     let job = waiting_job(job_id, &state).await?;
-    Ok(missing_content_view(&job.state)?)
+    missing_content_view(&job.state)
 }
 
 pub async fn scan_missing_modpack_files(
@@ -206,9 +210,11 @@ async fn scan_missing_modpack_files_in_at(
     let mut checked_candidates = 0;
     let mut errors = Vec::new();
     let groups = group_candidates_by_item(candidates.stable);
-    let _permit = state.install_job_semaphore.acquire().await?;
+    // No slot means the job finished or started canceling meanwhile: then
+    // nothing is imported and the scan reports the job as it now stands.
+    let slot = runner::recovery_execution_slot(&state, job_id).await?;
     let current = store::get_required(job_id, &state).await?;
-    if current.status == InstallJobStatus::WaitingForUser {
+    if slot.is_some() && current.status == InstallJobStatus::WaitingForUser {
         let concurrency = crate::util::download::task_concurrency_limit(&state)
             .unwrap_or_else(|| groups.len().max(1));
         let results =
@@ -560,7 +566,7 @@ fn candidate_file_identity(path: &Path) -> Option<CandidateFileIdentity> {
     unsafe {
         GetFileInformationByHandle(
             HANDLE(file.as_raw_handle()),
-            &mut information,
+            &raw mut information,
         )
         .ok()?;
     }
@@ -694,7 +700,12 @@ pub async fn retry_missing_modpack_file(
     item_id: String,
 ) -> crate::Result<InstallJobSnapshot> {
     let state = State::get().await?;
-    let _permit = state.install_job_semaphore.acquire().await?;
+    let Some(_slot) = runner::recovery_execution_slot(&state, job_id).await?
+    else {
+        // The job finished or started canceling while this waited; answer
+        // with its current state instead of recovering anything.
+        return Ok(store::get_required(job_id, &state).await?.snapshot());
+    };
     let current = store::get_required(job_id, &state).await?;
     if missing_item_is_resolved(&current, &item_id)? {
         return Ok(current.snapshot());
@@ -742,7 +753,6 @@ pub async fn retry_missing_modpack_file(
             ),
         &target,
         &state.download_semaphore,
-        &state.pool,
         None,
     )
     .await;
@@ -784,7 +794,12 @@ pub async fn import_missing_modpack_file(
     selected_file_path: PathBuf,
 ) -> crate::Result<InstallJobSnapshot> {
     let state = State::get().await?;
-    let _permit = state.install_job_semaphore.acquire().await?;
+    let Some(_slot) = runner::recovery_execution_slot(&state, job_id).await?
+    else {
+        // The job finished or started canceling while this waited; answer
+        // with its current state instead of recovering anything.
+        return Ok(store::get_required(job_id, &state).await?.snapshot());
+    };
     let current = store::get_required(job_id, &state).await?;
     if missing_item_is_resolved(&current, &item_id)? {
         return Ok(current.snapshot());
@@ -903,9 +918,16 @@ pub(crate) fn browser_download_urls(downloads: &[String]) -> Vec<String> {
             {
                 return None;
             }
-            Some(url.to_string())
+            crate::util::download::retired_sources::normalize(download)
+                .ok()
+                .map(|url| url.into_owned())
         })
-        .collect()
+        .fold(Vec::new(), |mut urls, url| {
+            if !urls.contains(&url) {
+                urls.push(url);
+            }
+            urls
+        })
 }
 
 fn missing_content_view(
@@ -933,7 +955,7 @@ fn missing_content_view(
                 expected_size: file.expected_size,
                 status: item.status,
                 last_error: item.error.clone(),
-                browser_urls: file.browser_urls.clone(),
+                browser_urls: browser_download_urls(&file.browser_urls),
                 attempt: item.attempt,
                 max_attempts: item.max_attempts,
             })
@@ -1284,6 +1306,37 @@ mod tests {
     }
 
     #[test]
+    fn browser_urls_migrate_saved_retired_links_and_deduplicate_them() {
+        let suffix = "/data/%e9%87%91/file+name%2B.jar?download=1#file";
+        let urls = browser_download_urls(&[
+            format!("https://cdn-alt.modrinth.com{suffix}"),
+            format!("https://cdn.modrinth.com{suffix}"),
+            "https://cdn-alt.modrinth.com/file.jar?token=secret".into(),
+        ]);
+        assert_eq!(urls, vec![format!("https://cdn.modrinth.com{suffix}")]);
+    }
+
+    #[test]
+    fn tianpao_browser_urls_restore_known_paths_and_filter_unknown_paths() {
+        let urls = browser_download_urls(&[
+            "https://mod.tianpao.top/data/file.jar".into(),
+            "https://cdn.modrinth.com/data/file.jar".into(),
+            "https://mod.tianpao.top/files/1/2/file.jar".into(),
+            "https://mod.tianpao.top/media/attachments/icon.png".into(),
+            "https://mod.tianpao.top/unknown".into(),
+            "https://mod.tianpao.top/data/file.jar?token=secret".into(),
+        ]);
+        assert_eq!(
+            urls,
+            vec![
+                "https://cdn.modrinth.com/data/file.jar",
+                "https://edge.forgecdn.net/files/1/2/file.jar",
+                "https://media.forgecdn.net/attachments/icon.png"
+            ]
+        );
+    }
+
+    #[test]
     fn last_recovered_file_is_the_auto_resume_trigger() {
         let file = MissingModpackFileState {
             item_id: "mods/only.bin".to_string(),
@@ -1293,7 +1346,9 @@ mod tests {
             sha1: Some(Sha1::from(b"required").hexdigest()),
             sha512: None,
             download_urls: vec!["https://cdn.example/only.bin".to_string()],
-            browser_urls: vec!["https://cdn.example/only.bin".to_string()],
+            browser_urls: vec![
+                "https://cdn-alt.modrinth.com/data/only.bin".to_string(),
+            ],
             validate_as_jar: false,
         };
         let mut job_state =
@@ -1316,6 +1371,13 @@ mod tests {
             version_id: None,
         });
         assert!(!all_missing_content_resolved(&job_state).unwrap());
+        let restored: InstallJobState =
+            serde_json::from_str(&serde_json::to_string(&job_state).unwrap())
+                .unwrap();
+        assert_eq!(
+            missing_content_view(&restored).unwrap().files[0].browser_urls,
+            vec!["https://cdn.modrinth.com/data/only.bin"]
+        );
 
         job_state.record_event(InstallJobEventKind::ContentFileRecovered {
             path: file.item_id,
@@ -1423,7 +1485,7 @@ mod tests {
             &CandidateStamp {
                 size: 9,
                 modified: stamp.modified,
-                identity: stamp.identity.clone(),
+                identity: stamp.identity,
             }
         ));
     }
@@ -1470,14 +1532,22 @@ mod tests {
             original_stamp.clone(),
         );
 
-        tokio::fs::remove_file(&path).await.unwrap();
-        crate::util::io::write(&path, b"correct!").await.unwrap();
+        // Replace through a second file instead of delete-then-create: tmpfs
+        // hands the released inode straight back, which would make the
+        // replacement byte-, time- and identity-identical to the original and
+        // turn this into a test of nothing. Both files exist together, so the
+        // new one is guaranteed to carry a different identity.
+        let replacement = directory.path().join("replacement.bin");
+        crate::util::io::write(&replacement, b"correct!")
+            .await
+            .unwrap();
         std::fs::File::options()
             .write(true)
-            .open(&path)
+            .open(&replacement)
             .unwrap()
             .set_modified(original_modified)
             .unwrap();
+        crate::util::io::atomically_replace_file(&replacement, &path).unwrap();
 
         let replacement = collect_download_candidates(
             job_id,
@@ -1517,6 +1587,7 @@ mod tests {
                     path: PathBuf::from("test.mrpack"),
                 },
                 post_install_edit: None,
+                game_dir_override: None,
             });
         job_state.record_event(InstallJobEventKind::ContentFileQueued {
             path: "mods/resolved.bin".to_string(),
@@ -1590,15 +1661,6 @@ mod tests {
     #[cfg(not(feature = "tauri"))]
     #[tokio::test]
     async fn import_api_trusts_persisted_job_context_and_keeps_other_missing_files_waiting()
-     {
-        Box::pin(
-            run_import_api_trusts_persisted_job_context_and_keeps_other_missing_files_waiting(),
-        )
-        .await;
-    }
-
-    #[cfg(not(feature = "tauri"))]
-    async fn run_import_api_trusts_persisted_job_context_and_keeps_other_missing_files_waiting()
      {
         crate::event::EventState::init().await.unwrap();
         let root = tempfile::tempdir().unwrap().keep();
@@ -1715,14 +1777,14 @@ mod tests {
         crate::util::io::write(&selected, first_bytes)
             .await
             .unwrap();
-        // Keep the repeated import futures out of this large debug test frame.
-        let import_selected = |id, item| {
-            Box::pin(import_missing_modpack_file(id, item, selected.clone()))
-        };
         assert!(
-            import_selected(queued_job_id, first.item_id.clone())
-                .await
-                .is_err()
+            import_missing_modpack_file(
+                queued_job_id,
+                first.item_id.clone(),
+                selected.clone(),
+            )
+            .await
+            .is_err()
         );
         let mut resolved_queued_state = job_state.clone();
         resolved_queued_state.record_event(
@@ -1741,20 +1803,46 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            import_selected(resolved_queued_job_id, first.item_id.clone())
-                .await
-                .is_ok()
+            import_missing_modpack_file(
+                resolved_queued_job_id,
+                first.item_id.clone(),
+                selected.clone(),
+            )
+            .await
+            .is_ok()
         );
         assert!(
-            import_selected(job_id, "mods/not-in-job.bin".to_string())
-                .await
-                .is_err()
+            import_missing_modpack_file(
+                job_id,
+                "mods/not-in-job.bin".to_string(),
+                selected.clone(),
+            )
+            .await
+            .is_err()
         );
         assert!(
-            import_selected(job_id, "../outside.bin".to_string())
-                .await
-                .is_err()
+            import_missing_modpack_file(
+                job_id,
+                "../outside.bin".to_string(),
+                selected.clone(),
+            )
+            .await
+            .is_err()
         );
+
+        // These status-validation probes are no longer active tasks. The
+        // resumed waiting task must own the instance by itself.
+        for probe in [queued_job_id, resolved_queued_job_id] {
+            let record = store::get_required(probe, &state).await.unwrap();
+            store::update_status(
+                probe,
+                InstallJobStatus::Canceled,
+                &record.state,
+                &state,
+            )
+            .await
+            .unwrap();
+        }
 
         let target = instance_base.join(&first.target_path);
         crate::util::io::create_dir_all(target.parent().unwrap())
@@ -1785,19 +1873,20 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(observed.pending, 1);
-        let scan = Box::pin(scan_missing_modpack_files_in_at(
-            job_id,
-            &race_downloads,
-            first_seen + DOWNLOAD_STABILITY_WINDOW,
-        ));
-        let manual = Box::pin(import_missing_modpack_file(
-            job_id,
-            first.item_id.clone(),
-            selected,
-        ));
-        let (scan_result, manual_result) = tokio::join!(scan, manual);
+        let (scan_result, manual_result) = tokio::join!(
+            scan_missing_modpack_files_in_at(
+                job_id,
+                &race_downloads,
+                first_seen + DOWNLOAD_STABILITY_WINDOW,
+            ),
+            import_missing_modpack_file(
+                job_id,
+                first.item_id.clone(),
+                selected,
+            )
+        );
         let scan_result = scan_result.unwrap();
-        assert!(manual_result.is_ok());
+        assert!(manual_result.is_ok(), "{manual_result:?}");
         assert!(
             scan_result.imported_item_ids.is_empty()
                 || scan_result.imported_item_ids == vec![first.item_id.clone()]
@@ -1838,26 +1927,6 @@ mod tests {
             .is_ok()
         );
 
-        Box::pin(check_remaining_download(
-            job_id,
-            &state,
-            &root,
-            &instance_base,
-            &second,
-            second_bytes,
-        ))
-        .await;
-    }
-
-    #[cfg(not(feature = "tauri"))]
-    async fn check_remaining_download(
-        job_id: Uuid,
-        state: &State,
-        root: &Path,
-        instance_base: &Path,
-        second: &MissingModpackFileState,
-        second_bytes: &[u8],
-    ) {
         let second_target = instance_base.join(&second.target_path);
         crate::util::io::write(&second_target, b"keep-this-bad-target")
             .await
@@ -1888,18 +1957,20 @@ mod tests {
         .await
         .unwrap();
         let first_seen = Instant::now();
-        let scan_at = |step: u32| {
-            Box::pin(scan_missing_modpack_files_in_at(
-                job_id,
-                &downloads,
-                first_seen + DOWNLOAD_STABILITY_WINDOW * step,
-            ))
-        };
-        let first_scan = scan_at(0).await.unwrap();
+        let first_scan =
+            scan_missing_modpack_files_in_at(job_id, &downloads, first_seen)
+                .await
+                .unwrap();
         assert!(first_scan.imported_item_ids.is_empty());
         assert_eq!(first_scan.pending_candidates, 1);
 
-        let wrong_size_scan = scan_at(1).await.unwrap();
+        let wrong_size_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW,
+        )
+        .await
+        .unwrap();
         assert!(wrong_size_scan.imported_item_ids.is_empty());
         assert_eq!(
             wrong_size_scan.mismatched_item_ids,
@@ -1930,15 +2001,33 @@ mod tests {
             .unwrap()
             .modified()
             .unwrap();
-        let hash_candidate_scan = scan_at(2).await.unwrap();
+        let hash_candidate_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 2,
+        )
+        .await
+        .unwrap();
         assert_eq!(hash_candidate_scan.pending_candidates, 1);
         assert_eq!(hash_candidate_scan.checked_candidates, 0);
 
-        let wrong_scan = scan_at(3).await.unwrap();
+        let wrong_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 3,
+        )
+        .await
+        .unwrap();
         assert_eq!(wrong_scan.checked_candidates, 1);
         assert_eq!(wrong_scan.rejected_item_ids, vec![second.item_id.clone()]);
 
-        let unchanged_scan = scan_at(4).await.unwrap();
+        let unchanged_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 4,
+        )
+        .await
+        .unwrap();
         assert_eq!(unchanged_scan.checked_candidates, 0);
         assert_eq!(
             unchanged_scan.rejected_item_ids,
@@ -1948,7 +2037,13 @@ mod tests {
         tokio::fs::remove_file(downloads.join("two.bin"))
             .await
             .unwrap();
-        let disappeared_scan = scan_at(5).await.unwrap();
+        let disappeared_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 5,
+        )
+        .await
+        .unwrap();
         assert!(disappeared_scan.rejected_item_ids.is_empty());
 
         crate::util::io::write(&downloads.join("two.bin"), second_bytes)
@@ -1960,12 +2055,24 @@ mod tests {
             .unwrap()
             .set_modified(rejected_modified)
             .unwrap();
-        let new_candidate_scan = scan_at(6).await.unwrap();
+        let new_candidate_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 6,
+        )
+        .await
+        .unwrap();
         assert!(new_candidate_scan.imported_item_ids.is_empty());
         assert_eq!(new_candidate_scan.pending_candidates, 1);
         assert_eq!(new_candidate_scan.checked_candidates, 0);
 
-        let completed_scan = scan_at(7).await.unwrap();
+        let completed_scan = scan_missing_modpack_files_in_at(
+            job_id,
+            &downloads,
+            first_seen + DOWNLOAD_STABILITY_WINDOW * 7,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             completed_scan.imported_item_ids,
             vec![second.item_id.clone()]
@@ -1980,7 +2087,7 @@ mod tests {
             crate::util::io::read(&second_target).await.unwrap(),
             second_bytes
         );
-        let resumed = store::get_required(job_id, state).await.unwrap();
+        let resumed = store::get_required(job_id, &state).await.unwrap();
         assert_eq!(
             resumed
                 .state

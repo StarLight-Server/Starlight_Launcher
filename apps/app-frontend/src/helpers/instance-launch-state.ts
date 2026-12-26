@@ -1,20 +1,26 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { reactive } from 'vue'
 
-const pending = reactive(new Map<string, Promise<unknown>>())
+const startedAt = reactive(new Map<string, number>())
+const launches = new Map<string, Promise<unknown>>()
 
-export function isInstanceLaunching(instanceId: string) {
-	return pending.has(instanceId)
+export function instanceLaunchStartedAt(instanceId: string): number | undefined {
+    return startedAt.get(instanceId)
 }
 
-/** Coalesce repeated clicks for one launch without blocking other instances. */
-export function launchOnce<T>(instanceId: string, launch: () => Promise<T>): Promise<T> {
-	const existing = pending.get(instanceId)
-	if (existing) return existing as Promise<T>
-	const task = Promise.resolve()
-		.then(launch)
-		.finally(() => {
-			pending.delete(instanceId)
-		})
-	pending.set(instanceId, task)
-	return task
+export function trackInstanceLaunch<T>(instanceId: string, launch: () => Promise<T>): Promise<T> {
+    const existing = launches.get(instanceId)
+    if (existing) return existing as Promise<T>
+
+    startedAt.set(instanceId, Date.now())
+    const pending = Promise.resolve()
+        .then(launch)
+        .finally(() => {
+            launches.delete(instanceId)
+            startedAt.delete(instanceId)
+        })
+    launches.set(instanceId, pending)
+    return pending
 }

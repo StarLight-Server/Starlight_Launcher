@@ -86,6 +86,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "ของตกแต่งดั้งเดิม"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "เลือกตัวเลือก"
   },
@@ -149,32 +158,17 @@
   "app.browse.server-instance-content-warning": {
     "message": "การเพิ่มเนื้อหาอาจทำให้ใช้งานร่วมกันไม่ได้เมื่อเข้าร่วมเซิร์ฟเวอร์ เนื้อหาที่เพิ่มเข้ามาจะหายไปเมื่อคุณอัปเดตอินสแตนซ์ของเซิร์ฟเวอร์"
   },
-  "app.browse.server.installing": {
-    "message": "กำลังติดตั้ง"
-  },
   "app.content-install.no-compatible-versions": {
     "message": "ไม่มีเวอร์ชันที่เข้ากันได้ {compatibilityLabel} โปรดเลือกเวอร์ชันที่จะติดตั้ง ไฟล์ที่จำเป็นจะไม่ถูกติดตั้งโดยอัตโนมัติ"
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "กรอกคำอธิบายมอดแพ็ก.."
   },
   "app.export-modal.export-button": {
     "message": "ส่งออก"
   },
-  "app.export-modal.header": {
-    "message": "ส่งออกแพ็กม็อด"
-  },
   "app.export-modal.modpack-name-label": {
-    "message": "ชื่อแพ็กม็อด"
-  },
-  "app.export-modal.modpack-name-placeholder": {
     "message": "ชื่อแพ็กม็อด"
   },
   "app.export-modal.version-number-label": {
     "message": "หมายเลขเวอร์ชัน"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "ข้อมูลทั้งหมดที่ถูกเก็บไว้ในโปรแกรมจะถูกลบออกอย่างถาวร รวมถึงโลก การตั้งค่า และเนื้อหาอื่นที่ติดตั้งไว้ทั้งหมด"
@@ -245,42 +239,6 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "ค้าหาโลกทั้งหมด {count} โลก"
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "เนื้อหาที่จำเป็น"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "ติดตั้งเพื่อเล่น"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "ติดตั้ง"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, other {# ม็อด}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "มอดแพ็กที่จำเป็น"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "เซิร์ฟเวอร์ดังกล่าวจำเป็นต้องใช้ม็อดเพื่อเล่น โปรดติดตั้งและตั้งค่าไฟล์อื่นใดที่จำเป็นจาก Modrinth ก่อน จากนั้นถึงจะสามารถเข้าเล่นเซิร์ฟเวอร์ได้"
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "โปรแกรมที่มีร่วมกัน"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "เซิร์ฟเวอร์ของโปรแกรมที่มีร่วมกัน"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "ดูเนื้อหา"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "อัปเดตเพื่อเล่น"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "จำเป็นต้องอัปเดต"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "จำเป็นต้องอัปเดตเพื่อเล่น {name} กรุณาอัปเดตเป็นเวอร์ชันล่าสุดเพื่อเปิดเกม"
-  },
   "app.project.install-button.already-installed": {
     "message": "โปรเจคนี้ถูกติดตั้งแล้ว"
   },
@@ -290,11 +248,86 @@
   "app.project.install-context.install-content-to-instance": {
     "message": "ติดตั้งเนื้อหาลงสู่อินสแตนซ์"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "โหมดนักพัฒนาเปิดอยู่"
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "ดาวน์โหลดเวอร์ชัน {version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.add-button": {
     "message": "เพิ่มสกิน"
@@ -422,17 +455,20 @@
   "app.skins.section.tiny-takeover": {
     "message": "Tiny Takeover"
   },
+  "app.skins.sign-in.axolotl-alt": {
+    "message": "Starlight Launcher"
+  },
   "app.skins.sign-in.button": {
     "message": "ลงชื่อเข้าใช้"
   },
   "app.skins.sign-in.description": {
     "message": "โปรดลงชื่อเข้าใช้บัญชี Minecraft ของคุณเพื่อใช้งานฟีเจอร์จัดการสกินของ Starlight Launcher"
   },
-  "app.skins.sign-in.axolotl-alt": {
-    "message": "Starlight Launcher"
-  },
   "app.skins.sign-in.title": {
     "message": "โปรดลงชื่อเข้าใช้"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "ดาวน์โหลด Starlight Launcherv{version} สำเร็จแล้ว เปิดโปรแกรมใหม่อีกครั้งเพื่ออัปเดตตอนนี้ หรือจะรออัปเดตอัตโนมัติ ซึ่งจะเกิดขึ้นเมื่อคุณกดปิดโปรแกรม Starlight Launcher"
@@ -475,69 +511,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} ออนไลน์"
-  },
-  "friends.action.add-friend": {
-    "message": "เพิ่มเพื่อน"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "คำขอเป็นเพื่อน {count} {count, plural, other {คน}}"
-  },
-  "friends.add-friend.submit": {
-    "message": "ส่งคำขอเป็นเพื่อน"
-  },
-  "friends.add-friend.title": {
-    "message": "กำลังเพิ่มเพื่อน"
-  },
-  "friends.add-friend.username.description": {
-    "message": "มันอาจแตกต่างจากชื่อในเกม Minecraft ของพวกเขา!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "กรอกชื่อผู้ใช้ Modrinth..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "เพื่อนของคุณมีชื่อผู้ใช้ Modrinth ว่าอะไร?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>เพิ่มเพื่อน</link> เพื่อเห็นว่าพวกเขากำลังเล่นอะไรอยู่!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "ยกเลิกคำขอ"
-  },
-  "friends.friend.remove-friend": {
-    "message": "ลบเพื่อน"
-  },
-  "friends.friend.request-sent": {
-    "message": "ส่งคำขอเป็นเพื่อนแล้ว"
-  },
-  "friends.friend.view-profile": {
-    "message": "ดูโปรไฟล์"
-  },
-  "friends.heading": {
-    "message": "เพื่อน"
-  },
-  "friends.heading.active": {
-    "message": "ออนไลน์"
-  },
-  "friends.heading.offline": {
-    "message": "ออฟไลน์"
-  },
-  "friends.heading.online": {
-    "message": "ออนไลน์"
-  },
-  "friends.heading.pending": {
-    "message": "กําลังดำเนินการ"
-  },
-  "friends.no-friends-match": {
-    "message": "ไม่มีรายชื่อเพื่อนที่ตรงกับ \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "ค้นหาเพื่อน"
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>ล็อกอินเข้าบัญชี Modrinth</link> เพื่อเพิ่มเพื่อนและเห็นว่าพวกเขากำลังเล่นอะไรอยู่!"
   },
   "instance.add-server.add-and-play": {
     "message": "เพิ่มและเล่นทันที"
@@ -760,6 +733,9 @@
   },
   "minecraft-account.select-account": {
     "message": "เลือกบัญชี"
+  },
+  "minecraft-account.sign-in": {
+    "message": "ลงชื่อเข้าใช้ Minecraft"
   },
   "search.filter.locked.instance": {
     "message": "โปรแกรมเป็นผู้กำหนด"

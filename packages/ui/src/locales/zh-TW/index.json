@@ -51,7 +51,7 @@
     "defaultMessage": "你選取的專案尚未安裝"
   },
   "browse.view-prefix": {
-    "defaultMessage": "檢視模式："
+    "defaultMessage": "檢視模式"
   },
   "button.accept": {
     "defaultMessage": "接受"
@@ -181,9 +181,6 @@
   },
   "button.reset": {
     "defaultMessage": "重設"
-  },
-  "button.reset-server": {
-    "defaultMessage": "重設伺服器"
   },
   "button.retry": {
     "defaultMessage": "重試"
@@ -698,12 +695,6 @@
   "content.filter.updates": {
     "defaultMessage": "更新"
   },
-  "content.filter.client-only": {
-    "defaultMessage": "僅用戶端"
-  },
-  "content.filter.client-only-description": {
-    "defaultMessage": "包含僅供用戶端或單人遊戲使用的模組，以及依賴它們的模組。這些模組可能不相容於獨立伺服器。"
-  },
   "content.page-layout.browse-content": {
     "defaultMessage": "瀏覽內容"
   },
@@ -814,9 +805,6 @@
   },
   "creation-flow.button.import-instances": {
     "defaultMessage": "匯入 {count, plural, other {# 個實例}}"
-  },
-  "creation-flow.button.setup-server": {
-    "defaultMessage": "設定伺服器"
   },
   "creation-flow.modal.custom-setup.build-number.label": {
     "defaultMessage": "組建編號"
@@ -946,12 +934,6 @@
   },
   "creation-flow.title.import-instance": {
     "defaultMessage": "匯入實例"
-  },
-  "creation-flow.title.reset-server": {
-    "defaultMessage": "重設伺服器"
-  },
-  "creation-flow.title.set-up-server": {
-    "defaultMessage": "設定伺服器"
   },
   "external-project-license-status.no": {
     "defaultMessage": "否"
@@ -1172,9 +1154,6 @@
   "files.navbar.home": {
     "defaultMessage": "首頁"
   },
-  "files.navbar.install-curseforge-pack": {
-    "defaultMessage": "安裝 CurseForge 整合包"
-  },
   "files.navbar.new-file": {
     "defaultMessage": "新增檔案"
   },
@@ -1183,12 +1162,6 @@
   },
   "files.navbar.search-files": {
     "defaultMessage": "搜尋檔案"
-  },
-  "files.navbar.upload-from-zip": {
-    "defaultMessage": "從 .zip 檔案上傳"
-  },
-  "files.navbar.upload-from-zip-url": {
-    "defaultMessage": "從 .zip 網址上傳"
   },
   "files.rename-modal.header": {
     "defaultMessage": "重新命名 {name}"
@@ -1231,60 +1204,6 @@
   },
   "files.validation.name-required": {
     "defaultMessage": "名稱為必填項目"
-  },
-  "files.zip-url-modal.cf-header": {
-    "defaultMessage": "安裝 CurseForge 整合包"
-  },
-  "files.zip-url-modal.cf-not-found-text": {
-    "defaultMessage": "在該網址找不到 CurseForge 整合包"
-  },
-  "files.zip-url-modal.cf-not-found-title": {
-    "defaultMessage": "找不到 CurseForge 整合包"
-  },
-  "files.zip-url-modal.enter-link": {
-    "defaultMessage": "輸入連結"
-  },
-  "files.zip-url-modal.error-cf-url": {
-    "defaultMessage": "網址必須是 CurseForge 整合包版本網址"
-  },
-  "files.zip-url-modal.error-url-invalid": {
-    "defaultMessage": "網址必須有效"
-  },
-  "files.zip-url-modal.error-url-required": {
-    "defaultMessage": "網址為必填項目"
-  },
-  "files.zip-url-modal.install-button": {
-    "defaultMessage": "安裝"
-  },
-  "files.zip-url-modal.install-failed-title": {
-    "defaultMessage": "安裝失敗"
-  },
-  "files.zip-url-modal.step-copy-description": {
-    "defaultMessage": "複製版本頁面網址並貼到下方"
-  },
-  "files.zip-url-modal.step-copy-title": {
-    "defaultMessage": "複製網址"
-  },
-  "files.zip-url-modal.step-find-description": {
-    "defaultMessage": "瀏覽 CurseForge 並找到您想要的整合包"
-  },
-  "files.zip-url-modal.step-find-title": {
-    "defaultMessage": "尋找整合包"
-  },
-  "files.zip-url-modal.step-select-description": {
-    "defaultMessage": "前往「檔案」分頁並選擇要安裝的版本"
-  },
-  "files.zip-url-modal.step-select-title": {
-    "defaultMessage": "選擇版本"
-  },
-  "files.zip-url-modal.unknown-error": {
-    "defaultMessage": "發生未知錯誤"
-  },
-  "files.zip-url-modal.zip-description": {
-    "defaultMessage": "複製並貼上 .zip 檔案的直接下載網址"
-  },
-  "files.zip-url-modal.zip-header": {
-    "defaultMessage": "正在從網址上傳 .zip 內容"
   },
   "form.label.address-line": {
     "defaultMessage": "地址行 1"
@@ -1402,18 +1321,6 @@
   },
   "header.category.resolutions": {
     "defaultMessage": "解析度"
-  },
-  "icon-select.edit": {
-    "defaultMessage": "編輯圖示"
-  },
-  "icon-select.remove": {
-    "defaultMessage": "移除圖示"
-  },
-  "icon-select.replace": {
-    "defaultMessage": "取代圖示"
-  },
-  "icon-select.select": {
-    "defaultMessage": "選擇圖示"
   },
   "input.search-version.placeholder": {
     "defaultMessage": "搜尋版本..."
@@ -1642,24 +1549,6 @@
   },
   "instances.content-install.select-icon": {
     "defaultMessage": "選擇圖示"
-  },
-  "instances.modpack-content-modal.empty-description": {
-    "defaultMessage": "這個模組包不包含任何額外內容。"
-  },
-  "instances.modpack-content-modal.empty-title": {
-    "defaultMessage": "找不到內容"
-  },
-  "instances.modpack-content-modal.header": {
-    "defaultMessage": "模組包內容"
-  },
-  "instances.modpack-content-modal.loading": {
-    "defaultMessage": "正在載入內容..."
-  },
-  "instances.modpack-content-modal.no-results": {
-    "defaultMessage": "沒有專案符合你的搜尋字詞。"
-  },
-  "instances.modpack-content-modal.search-placeholder": {
-    "defaultMessage": "搜尋 {count, number} {count, plural, other {個專案}}"
   },
   "instances.updater-modal.badge.current": {
     "defaultMessage": "目前"
@@ -1938,7 +1827,7 @@
     "defaultMessage": "單人遊戲"
   },
   "label.sort-by": {
-    "defaultMessage": "排序依據："
+    "defaultMessage": "排序依據"
   },
   "label.success": {
     "defaultMessage": "成功"
@@ -2078,150 +1967,6 @@
   "locale.zh-TW": {
     "defaultMessage": "正體中文"
   },
-  "markdown-editor.default-image-alt-text": {
-    "defaultMessage": "請將此內容替換為描述"
-  },
-  "markdown-editor.error-label": {
-    "defaultMessage": "錯誤"
-  },
-  "markdown-editor.image-modal.description-field.description": {
-    "defaultMessage": "請盡可能詳細描述這張圖片，如同對一位看不見這張圖片的人說明一般。"
-  },
-  "markdown-editor.image-modal.description-field.placeholder": {
-    "defaultMessage": "描述這張圖片..."
-  },
-  "markdown-editor.image-modal.description-field.title": {
-    "defaultMessage": "描述（替代文字）"
-  },
-  "markdown-editor.image-modal.header": {
-    "defaultMessage": "插入圖片"
-  },
-  "markdown-editor.image-modal.upload-mode.label": {
-    "defaultMessage": "圖片來源"
-  },
-  "markdown-editor.image-modal.upload-mode.link": {
-    "defaultMessage": "連結"
-  },
-  "markdown-editor.image-modal.upload-mode.upload": {
-    "defaultMessage": "上傳"
-  },
-  "markdown-editor.image-modal.upload.prompt": {
-    "defaultMessage": "拖曳檔案以上傳或點擊選擇檔案"
-  },
-  "markdown-editor.image-modal.url-field.placeholder": {
-    "defaultMessage": "輸入圖片網址..."
-  },
-  "markdown-editor.insert-button": {
-    "defaultMessage": "插入"
-  },
-  "markdown-editor.link-modal.header": {
-    "defaultMessage": "插入連結"
-  },
-  "markdown-editor.link-modal.label-field.placeholder": {
-    "defaultMessage": "輸入標籤..."
-  },
-  "markdown-editor.link-modal.label-field.title": {
-    "defaultMessage": "標籤"
-  },
-  "markdown-editor.link-modal.url-field.placeholder": {
-    "defaultMessage": "輸入連結網址..."
-  },
-  "markdown-editor.markdown-formatting-support": {
-    "defaultMessage": "這個編輯器支援 <markdown-link>Markdown 格式</markdown-link>。"
-  },
-  "markdown-editor.max-length.label": {
-    "defaultMessage": "長度限制："
-  },
-  "markdown-editor.max-length.unlimited": {
-    "defaultMessage": "無限制"
-  },
-  "markdown-editor.max-length.value": {
-    "defaultMessage": "{currentLength}/{maxLength}"
-  },
-  "markdown-editor.placeholder": {
-    "defaultMessage": "寫點什麼..."
-  },
-  "markdown-editor.preview-label": {
-    "defaultMessage": "預覽"
-  },
-  "markdown-editor.preview-toggle.label": {
-    "defaultMessage": "預覽"
-  },
-  "markdown-editor.toolbar.bold": {
-    "defaultMessage": "粗體"
-  },
-  "markdown-editor.toolbar.bulleted-list": {
-    "defaultMessage": "項目符號清單"
-  },
-  "markdown-editor.toolbar.code": {
-    "defaultMessage": "程式碼"
-  },
-  "markdown-editor.toolbar.heading-1": {
-    "defaultMessage": "標題 1"
-  },
-  "markdown-editor.toolbar.heading-2": {
-    "defaultMessage": "標題 2"
-  },
-  "markdown-editor.toolbar.heading-3": {
-    "defaultMessage": "標題 3"
-  },
-  "markdown-editor.toolbar.image": {
-    "defaultMessage": "圖片"
-  },
-  "markdown-editor.toolbar.italic": {
-    "defaultMessage": "斜體"
-  },
-  "markdown-editor.toolbar.link": {
-    "defaultMessage": "連結"
-  },
-  "markdown-editor.toolbar.ordered-list": {
-    "defaultMessage": "排序清單"
-  },
-  "markdown-editor.toolbar.quote": {
-    "defaultMessage": "引用"
-  },
-  "markdown-editor.toolbar.spoiler": {
-    "defaultMessage": "暴雷內容"
-  },
-  "markdown-editor.toolbar.strikethrough": {
-    "defaultMessage": "刪除線"
-  },
-  "markdown-editor.toolbar.video": {
-    "defaultMessage": "影片"
-  },
-  "markdown-editor.upload-error.no-file": {
-    "defaultMessage": "未提供檔案"
-  },
-  "markdown-editor.upload-error.no-handler": {
-    "defaultMessage": "未提供圖片上傳處理常式"
-  },
-  "markdown-editor.url-label": {
-    "defaultMessage": "網址"
-  },
-  "markdown-editor.url-validation-error.blocked-domain": {
-    "defaultMessage": "無效的網址。不允許這個網域。"
-  },
-  "markdown-editor.url-validation-error.malformed": {
-    "defaultMessage": "無效的網址。請確保網址格式正確。"
-  },
-  "markdown-editor.url-validation-error.unsupported-protocol": {
-    "defaultMessage": "不支援的協定。請使用 http 或 https。"
-  },
-  "markdown-editor.video-embed.title": {
-    "defaultMessage": "YouTube 影片播放器"
-  },
-  "markdown-editor.video-modal.header": {
-    "defaultMessage": "插入 YouTube 影片"
-  },
-  "markdown-editor.video-modal.url-field.description": {
-    "defaultMessage": "請輸入有效的 YouTube 影片連結。"
-  },
-  "markdown-editor.video-modal.url-field.placeholder": {
-    "defaultMessage": "輸入 YouTube 影片網址"
-  },
-  "markdown-editor.video-modal.url-field.title": {
-    "defaultMessage": "YouTube 影片網址"
-  },
   "modal.open-in-app.benefit.install": {
     "defaultMessage": "自動安裝所需內容"
   },
@@ -2311,24 +2056,6 @@
   },
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "將程式碼複製到剪貼簿"
-  },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "用戶端"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "用戶端與伺服器端"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "用戶端或伺服器端"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "伺服器端"
-  },
-  "omorphia.component.environment-indicator.label.type": {
-    "defaultMessage": "{type}"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "不支援"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -3089,17 +2816,8 @@
   "search.server_content_type.vanilla": {
     "defaultMessage": "原版"
   },
-  "servers.notice.dismiss": {
-    "defaultMessage": "撤銷"
-  },
   "servers.notice.dismissable": {
     "defaultMessage": "可撤銷"
-  },
-  "servers.notice.heading.attention": {
-    "defaultMessage": "注意"
-  },
-  "servers.notice.heading.info": {
-    "defaultMessage": "資訊"
   },
   "servers.notice.level.critical.name": {
     "defaultMessage": "重要"
@@ -3185,29 +2903,14 @@
   "settings.feature-flags.title": {
     "defaultMessage": "功能旗標"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "標準語言"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "搜尋結果"
-  },
   "settings.language.description": {
     "defaultMessage": "選擇你偏好的{platform}語言。翻譯由 <crowdin-link>Crowdin</crowdin-link> 上的志願者所貢獻。"
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "搜尋語言..."
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "{matches, plural, =0 {未搜尋到相關語言} other {有 # 個語言符合搜尋字詞}}。"
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "沒有語言符合你的搜尋字詞。"
-  },
   "settings.language.platform.app": {
     "defaultMessage": "應用程式"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "網站"
   },
   "settings.language.title": {
     "defaultMessage": "語言"
@@ -3647,96 +3350,6 @@
   "tag.loader.waterfall": {
     "defaultMessage": "Waterfall"
   },
-  "time-frame-picker.apply": {
-    "defaultMessage": "套用"
-  },
-  "time-frame-picker.cancel": {
-    "defaultMessage": "取消"
-  },
-  "time-frame-picker.clear-range": {
-    "defaultMessage": "清除"
-  },
-  "time-frame-picker.custom-range": {
-    "defaultMessage": "自訂日期範圍..."
-  },
-  "time-frame-picker.decrease-amount": {
-    "defaultMessage": "減少時間範圍時長"
-  },
-  "time-frame-picker.empty-range": {
-    "defaultMessage": "未選取日期範圍。"
-  },
-  "time-frame-picker.end-date": {
-    "defaultMessage": "結束日期"
-  },
-  "time-frame-picker.increase-amount": {
-    "defaultMessage": "增加時間範圍時長"
-  },
-  "time-frame-picker.last-timeframe": {
-    "defaultMessage": "在過去 {amount} {unit, select, hours {{amount, plural, other {小時}}} days {{amount, plural, other {天}}} weeks {{amount, plural, other {週}}} months {{amount, plural, other {月}}} other {天}}"
-  },
-  "time-frame-picker.last-timeframe-prefix": {
-    "defaultMessage": "在過去"
-  },
-  "time-frame-picker.option.all-time": {
-    "defaultMessage": "所有時間"
-  },
-  "time-frame-picker.option.last-14-days": {
-    "defaultMessage": "過去 14 天"
-  },
-  "time-frame-picker.option.last-180-days": {
-    "defaultMessage": "過去 180 天"
-  },
-  "time-frame-picker.option.last-30-days": {
-    "defaultMessage": "過去 30 天"
-  },
-  "time-frame-picker.option.last-7-days": {
-    "defaultMessage": "過去 7 天"
-  },
-  "time-frame-picker.option.last-90-days": {
-    "defaultMessage": "過去 90 天"
-  },
-  "time-frame-picker.option.today": {
-    "defaultMessage": "今天"
-  },
-  "time-frame-picker.option.year-to-date": {
-    "defaultMessage": "今年迄今"
-  },
-  "time-frame-picker.option.yesterday": {
-    "defaultMessage": "昨天"
-  },
-  "time-frame-picker.select-timeframe": {
-    "defaultMessage": "選取時間範圍"
-  },
-  "time-frame-picker.selected-range": {
-    "defaultMessage": "選取範圍"
-  },
-  "time-frame-picker.selecting-range": {
-    "defaultMessage": "選取中"
-  },
-  "time-frame-picker.start-date": {
-    "defaultMessage": "開始日期"
-  },
-  "time-frame-picker.timeframe-amount": {
-    "defaultMessage": "時間範圍時長"
-  },
-  "time-frame-picker.timeframe-unit": {
-    "defaultMessage": "時間範圍單位"
-  },
-  "time-frame-picker.unit.days": {
-    "defaultMessage": "天"
-  },
-  "time-frame-picker.unit.hours": {
-    "defaultMessage": "小時"
-  },
-  "time-frame-picker.unit.months": {
-    "defaultMessage": "月"
-  },
-  "time-frame-picker.unit.weeks": {
-    "defaultMessage": "週"
-  },
-  "ui.component.unsaved-changes-popup.body": {
-    "defaultMessage": "你的變更尚未儲存。"
-  },
   "ui.confirm-leave-modal.body": {
     "defaultMessage": "您有未儲存的變更，如果離開此頁面將會遺失"
   },
@@ -3751,12 +3364,6 @@
   },
   "ui.confirm-leave-modal.title": {
     "defaultMessage": "離開頁面？"
-  },
-  "ui.stacked-admonitions.alert-count": {
-    "defaultMessage": "{count, plural, other {# 個警示}}"
-  },
-  "ui.stacked-admonitions.dismiss-all": {
-    "defaultMessage": "忽略全部"
   },
   "version.content.name": {
     "defaultMessage": "名稱"
@@ -3959,29 +3566,8 @@
   "drop.launcher_import.no_instances": {
     "message": "找不到實例"
   },
-  "drop.symlink_method.title": {
-    "message": "選擇匯入方式"
-  },
   "drop.symlink_method.subtitle": {
     "message": "正在匯入 {n} 個實例"
-  },
-  "drop.symlink_method.copy_title": {
-    "message": "複製檔案"
-  },
-  "drop.symlink_method.copy_desc": {
-    "message": "複製到 Starlight 目錄"
-  },
-  "drop.symlink_method.symlink_title": {
-    "message": "符號連結"
-  },
-  "drop.symlink_method.symlink_desc": {
-    "message": "引用原始位置"
-  },
-  "drop.symlink_method.requires_admin": {
-    "message": "建立連結時將要求一次系統管理員授權（UAC）"
-  },
-  "drop.symlink_method.unsupported_warning": {
-    "message": "此系統不支援符號連結"
   },
   "drop.symlink_method.cancel": {
     "message": "取消"
@@ -3994,6 +3580,144 @@
   },
   "project.versions.platform.modloader.short": {
     "message": "ModLoader"
+  },
+  "skin.preview.armor.equip-material": {
+    "message": "為{slot}裝備{material}"
+  },
+  "skin.preview.armor.material": {
+    "message": "盔甲材質"
+  },
+  "skin.preview.armor.material.chainmail": {
+    "message": "鎖鏈"
+  },
+  "skin.preview.armor.material.copper": {
+    "message": "銅"
+  },
+  "skin.preview.armor.material.diamond": {
+    "message": "鑽石"
+  },
+  "skin.preview.armor.material.gold": {
+    "message": "黃金"
+  },
+  "skin.preview.armor.material.iron": {
+    "message": "鐵"
+  },
+  "skin.preview.armor.material.leather": {
+    "message": "皮革"
+  },
+  "skin.preview.armor.material.netherite": {
+    "message": "獄髓"
+  },
+  "skin.preview.armor.material.turtle": {
+    "message": "海龜殼"
+  },
+  "skin.preview.armor.open": {
+    "message": "盔甲與紋飾"
+  },
+  "skin.preview.armor.piece": {
+    "message": "盔甲部位"
+  },
+  "skin.preview.armor.remove-piece": {
+    "message": "卸下{slot}"
+  },
+  "skin.preview.armor.remove-trim": {
+    "message": "無盔甲紋飾"
+  },
+  "skin.preview.armor.slot-state": {
+    "message": "{slot}：{state}"
+  },
+  "skin.preview.armor.slot.boots": {
+    "message": "靴子"
+  },
+  "skin.preview.armor.slot.chestplate": {
+    "message": "胸甲"
+  },
+  "skin.preview.armor.slot.helmet": {
+    "message": "頭盔"
+  },
+  "skin.preview.armor.slot.leggings": {
+    "message": "護腿"
+  },
+  "skin.preview.armor.trim-material": {
+    "message": "紋飾材料"
+  },
+  "skin.preview.armor.trim-material.amethyst": {
+    "message": "紫水晶"
+  },
+  "skin.preview.armor.trim-material.emerald": {
+    "message": "綠寶石"
+  },
+  "skin.preview.armor.trim-material.lapis": {
+    "message": "青金石"
+  },
+  "skin.preview.armor.trim-material.quartz": {
+    "message": "地獄石英"
+  },
+  "skin.preview.armor.trim-material.redstone": {
+    "message": "紅石"
+  },
+  "skin.preview.armor.trim-material.resin": {
+    "message": "樹脂磚"
+  },
+  "skin.preview.armor.trim-pattern": {
+    "message": "紋飾圖案"
+  },
+  "skin.preview.armor.trim.bolt": {
+    "message": "鑲鉚盔甲紋飾"
+  },
+  "skin.preview.armor.trim.coast": {
+    "message": "海岸盔甲紋飾"
+  },
+  "skin.preview.armor.trim.dune": {
+    "message": "沙丘盔甲紋飾"
+  },
+  "skin.preview.armor.trim.eye": {
+    "message": "眼眸盔甲紋飾"
+  },
+  "skin.preview.armor.trim.flow": {
+    "message": "渦流盔甲紋飾"
+  },
+  "skin.preview.armor.trim.host": {
+    "message": "雇主盔甲紋飾"
+  },
+  "skin.preview.armor.trim.raiser": {
+    "message": "牧民盔甲紋飾"
+  },
+  "skin.preview.armor.trim.rib": {
+    "message": "肋骨盔甲紋飾"
+  },
+  "skin.preview.armor.trim.sentry": {
+    "message": "哨兵盔甲紋飾"
+  },
+  "skin.preview.armor.trim.shaper": {
+    "message": "塑造盔甲紋飾"
+  },
+  "skin.preview.armor.trim.silence": {
+    "message": "幽靜盔甲紋飾"
+  },
+  "skin.preview.armor.trim.snout": {
+    "message": "豬鼻盔甲紋飾"
+  },
+  "skin.preview.armor.trim.spire": {
+    "message": "尖塔盔甲紋飾"
+  },
+  "skin.preview.armor.trim.tide": {
+    "message": "潮汐盔甲紋飾"
+  },
+  "skin.preview.armor.trim.vex": {
+    "message": "惱鬼盔甲紋飾"
+  },
+  "skin.preview.armor.trim.ward": {
+    "message": "監守盔甲紋飾"
+  },
+  "skin.preview.armor.trim.wayfinder": {
+    "message": "嚮導盔甲紋飾"
+  },
+  "skin.preview.armor.trim.wild": {
+    "message": "荒野盔甲紋飾"
+  },
+  "skin.preview.armor.unequipped": {
+    "message": "未裝備"
   },
   "skin.preview.drag-to-rotate": {
     "message": "Drag to rotate"
@@ -4199,26 +3923,8 @@
   "content.metadata-filter.select-all": {
     "defaultMessage": "全選"
   },
-  "content.metadata-filter.source": {
-    "defaultMessage": "來源"
-  },
   "content.metadata-filter.source.curseforge": {
     "defaultMessage": "CurseForge"
-  },
-  "content.metadata-filter.source.imported-modpack": {
-    "defaultMessage": "匯入整合包"
-  },
-  "content.metadata-filter.source.local": {
-    "defaultMessage": "本地"
-  },
-  "content.metadata-filter.source.modrinth-modpack": {
-    "defaultMessage": "Modrinth 整合包"
-  },
-  "content.metadata-filter.source.server-project": {
-    "defaultMessage": "伺服器專案"
-  },
-  "content.metadata-filter.source.shared-instance": {
-    "defaultMessage": "共享例項"
   },
   "content.metadata-filter.toggle": {
     "defaultMessage": "篩選"
@@ -4397,9 +4103,6 @@
   "drop.symlink_method.latest": {
     "message": "最新"
   },
-  "drop.symlink_method.method": {
-    "message": "导入方式"
-  },
   "drop.symlink_method.missing": {
     "message": "缺失"
   },
@@ -4449,7 +4152,7 @@
     "message": "缓存"
   },
   "drop.symlink_method.stats_cache_tooltip": {
-    "message": "Starlight 缓存"
+    "message": "Axolotl 缓存"
   },
   "drop.symlink_method.stats_local": {
     "message": "复用"
@@ -4489,5 +4192,44 @@
   },
   "content.page-layout.view-dependencies": {
     "defaultMessage": "檢視依賴關係"
+  },
+  "modal.share.copied-link": {
+    "defaultMessage": "連結已複製到剪貼簿"
+  },
+  "modal.share.copied-qr": {
+    "defaultMessage": "QR 碼已複製到剪貼簿"
+  },
+  "modal.share.copied-text": {
+    "defaultMessage": "文字已複製到剪貼簿"
+  },
+  "modal.share.copy-failed": {
+    "defaultMessage": "複製失敗"
+  },
+  "modal.share.copy-qr": {
+    "defaultMessage": "複製 QR 碼"
+  },
+  "modal.share.copy-text": {
+    "defaultMessage": "複製文字"
+  },
+  "modal.share.email": {
+    "defaultMessage": "透過電子郵件傳送"
+  },
+  "modal.share.mastodon": {
+    "defaultMessage": "分享到 Mastodon"
+  },
+  "modal.share.open-browser": {
+    "defaultMessage": "在瀏覽器中開啟連結"
+  },
+  "modal.share.open-tab": {
+    "defaultMessage": "在新分頁中開啟"
+  },
+  "modal.share.reddit": {
+    "defaultMessage": "分享到 Reddit"
+  },
+  "modal.share.share": {
+    "defaultMessage": "分享"
+  },
+  "modal.share.twitter": {
+    "defaultMessage": "分享到 X"
   }
 }

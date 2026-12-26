@@ -10,7 +10,7 @@ const props = defineProps<{
 const variantClass = computed(() => {
 	switch (props.variant) {
 		case 'warning':
-			return 'border-yellow/40 bg-yellow/10 text-yellow'
+			return 'border-yellow/40 bg-yellow/10 text-[var(--color-yellow)]'
 		case 'error':
 			return 'border-red/40 bg-red/10 text-red'
 		case 'success':

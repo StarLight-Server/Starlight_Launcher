@@ -117,6 +117,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       SQLX_OFFLINE: true
+      CARGO_PROFILE_RELEASE_LTO: 'true'
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -136,6 +137,7 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
 
+      - uses: ./.github/actions/setup-desktop-native
       - name: Restore Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -282,6 +284,20 @@ jobs:
             }
             New-Item -ItemType Directory -Force -Path "$buildDir\Axolotl\resources" | Out-Null
             Copy-Item -LiteralPath $editorResources -Destination "$buildDir\Axolotl\resources" -Recurse -Force
+
+            # Keep the existing portable root and include the same runtime as the installer.
+            $seedResources = "target/release/resources/seed-map"
+            $helper = "target/release/axolotl-installer-ui.exe"
+            foreach ($requiredFile in @("$seedResources/axolotl-cubiomes.dll", $helper)) {
+              if (!(Test-Path -LiteralPath $requiredFile -PathType Leaf)) {
+                throw "Missing portable runtime: $requiredFile"
+              }
+            }
+            Copy-Item -LiteralPath $seedResources -Destination "$buildDir\Axolotl\resources" -Recurse -Force
+            Copy-Item -LiteralPath $helper -Destination "$buildDir\Axolotl\axolotl-updater.exe" -Force
+            $notices = "$buildDir\Axolotl\resources\seed-map\licenses"
+            New-Item -ItemType Directory -Force -Path $notices | Out-Null
+            Copy-Item -LiteralPath "third-party/licenses/Hongshi-2.1-MIT.txt" -Destination $notices -Force
 
             # Create empty .Axolotl folder to trigger portable mode
             New-Item -ItemType Directory -Force -Path "$buildDir\Axolotl\.Axolotl" | Out-Null

@@ -88,7 +88,7 @@ onMounted(() => void load())
 	<div class="flex flex-col gap-4">
 		<button
 			type="button"
-			class="flex w-fit items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+			class="flex w-fit items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 			@click="emit('back')"
 		>
 			← {{ formatMessage(messages.back) }}
@@ -96,13 +96,13 @@ onMounted(() => void load())
 
 		<header class="flex flex-wrap items-center gap-3">
 			<div class="flex flex-col gap-1">
-				<h1 class="m-0 text-xl font-bold text-contrast">{{ formatMessage(messages.title) }}</h1>
-				<p class="m-0 text-sm text-secondary">{{ formatMessage(messages.subtitle) }}</p>
+				<h1 class="m-0 text-xl font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h1>
+				<p class="m-0 text-sm text-[var(--color-text-tertiary)]">{{ formatMessage(messages.subtitle) }}</p>
 			</div>
 			<button
 				v-if="items.length"
 				type="button"
-				class="ml-auto rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110 disabled:opacity-50"
+				class="ml-auto rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="marking"
 				@click="markAllRead"
 			>
@@ -110,16 +110,16 @@ onMounted(() => void load())
 			</button>
 		</header>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
 		<p
 			v-else-if="!items.length"
-			class="m-0 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-secondary"
+			class="m-0 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]"
 		>
 			{{ formatMessage(messages.empty) }}
 		</p>
@@ -130,10 +130,10 @@ onMounted(() => void load())
 				class="flex cursor-pointer flex-wrap items-center gap-3 rounded-xl border border-solid border-surface-5 bg-bg-raised p-3 hover:border-brand"
 				@click="emit('open', item.issueId)"
 			>
-				<span class="min-w-0 flex-1 truncate text-sm text-contrast">
+				<span class="min-w-0 flex-1 truncate text-sm text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.item, { name: item.actorName, id: item.issueId }) }}
 				</span>
-				<span class="shrink-0 text-xs text-secondary">{{ formatDateTime(item.createdAt) }}</span>
+				<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">{{ formatDateTime(item.createdAt) }}</span>
 			</div>
 		</div>
 	</div>

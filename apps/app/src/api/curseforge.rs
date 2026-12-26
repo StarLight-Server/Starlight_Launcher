@@ -1,37 +1,27 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::search_cancellation::SearchCancellation;
 use crate::api::{Result, TheseusSerializableError};
 use theseus::curseforge::{
-    CurseForgeCapability, CurseForgeCategory, CurseForgeFile,
-    CurseForgeFilesRequest, CurseForgeFilesResponse,
-    CurseForgeFingerprintResult, CurseForgeInstallRequest,
-    CurseForgeInstallResult, CurseForgeManualDownload,
+    CurseForgeCapability, CurseForgeCategory, CurseForgeManualDownload,
     CurseForgeManualDownloadImport, CurseForgeManualDownloadScanResult,
     CurseForgeModpackInstallRequest, CurseForgeModpackInstallResult,
-    CurseForgeProject, CurseForgeRecognitionResult, CurseForgeSearchRequest,
+    CurseForgeRecognitionResult, CurseForgeSearchRequest,
     UnifiedSearchResponse,
 };
-use theseus::prelude::CacheBehaviour;
+use theseus::prelude::{CacheBehaviour, State};
 
 pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("curseforge")
         .invoke_handler(tauri::generate_handler![
             curseforge_capability,
+            curseforge_api_key_override,
+            curseforge_set_api_key,
             curseforge_validate_credentials,
             curseforge_search_projects,
-            curseforge_get_project,
-            curseforge_get_projects,
-            curseforge_get_description,
-            curseforge_get_files,
-            curseforge_get_file,
-            curseforge_get_files_many,
-            curseforge_get_changelog,
             curseforge_get_download_url,
             curseforge_get_categories,
-            curseforge_match_fingerprints,
-            curseforge_install_file,
-            curseforge_preview_install_file,
-            curseforge_update_installed_file,
-            curseforge_switch_installed_file_version,
             curseforge_recognize_instance_files,
             curseforge_import_manual_downloads,
             curseforge_list_pending_manual_downloads,
@@ -43,16 +33,36 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub fn curseforge_capability() -> CurseForgeCapability {
-    theseus::curseforge::capability()
+pub async fn curseforge_capability() -> Result<CurseForgeCapability> {
+    // Wait for the state so the answer includes a key saved in the launcher
+    // instead of reporting the launcher key while settings are still loading.
+    State::get().await?;
+    Ok(theseus::curseforge::capability())
 }
 
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn curseforge_api_key_override() -> Result<Option<String>> {
+    Ok(theseus::curseforge::api_key_override().await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn curseforge_set_api_key(
+    api_key: Option<String>,
+) -> Result<CurseForgeCapability> {
+    Ok(theseus::curseforge::set_api_key_override(api_key).await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_validate_credentials() -> Result<CurseForgeCapability> {
     Ok(theseus::curseforge::validate_credentials().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_search_projects(
     request: CurseForgeSearchRequest,
@@ -71,61 +81,7 @@ pub async fn curseforge_search_projects(
     }
 }
 
-#[tauri::command]
-pub async fn curseforge_get_project(
-    project_id: u32,
-) -> Result<CurseForgeProject> {
-    Ok(theseus::curseforge::get_project(project_id).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_projects(
-    project_ids: Vec<u32>,
-    cache_behaviour: Option<CacheBehaviour>,
-) -> Result<Vec<CurseForgeProject>> {
-    Ok(theseus::curseforge::get_projects_with_cache_behaviour(
-        project_ids,
-        cache_behaviour,
-    )
-    .await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_description(project_id: u32) -> Result<String> {
-    Ok(theseus::curseforge::get_description(project_id).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_files(
-    project_id: u32,
-    request: CurseForgeFilesRequest,
-) -> Result<CurseForgeFilesResponse> {
-    Ok(theseus::curseforge::get_files(project_id, request).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_file(
-    project_id: u32,
-    file_id: u32,
-) -> Result<CurseForgeFile> {
-    Ok(theseus::curseforge::get_file(project_id, file_id).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_files_many(
-    file_ids: Vec<u32>,
-) -> Result<Vec<CurseForgeFile>> {
-    Ok(theseus::curseforge::get_files_many(file_ids).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_get_changelog(
-    project_id: u32,
-    file_id: u32,
-) -> Result<String> {
-    Ok(theseus::curseforge::get_changelog(project_id, file_id).await?)
-}
-
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_get_download_url(
     project_id: u32,
@@ -134,6 +90,7 @@ pub async fn curseforge_get_download_url(
     Ok(theseus::curseforge::get_download_url(project_id, file_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_get_categories(
     class_id: Option<u32>,
@@ -141,55 +98,7 @@ pub async fn curseforge_get_categories(
     Ok(theseus::curseforge::get_categories(class_id).await?)
 }
 
-#[tauri::command]
-pub async fn curseforge_match_fingerprints(
-    fingerprints: Vec<u64>,
-) -> Result<CurseForgeFingerprintResult> {
-    Ok(theseus::curseforge::match_fingerprints(fingerprints).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_install_file(
-    request: CurseForgeInstallRequest,
-) -> Result<CurseForgeInstallResult> {
-    Ok(theseus::curseforge::install_file(request).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_preview_install_file(
-    request: CurseForgeInstallRequest,
-) -> Result<theseus::curseforge::CurseForgeInstallPreview> {
-    Ok(theseus::curseforge::preview_install_file(request).await?)
-}
-
-#[tauri::command]
-pub async fn curseforge_update_installed_file(
-    instance_id: String,
-    relative_path: String,
-) -> Result<CurseForgeInstallResult> {
-    Ok(
-        theseus::curseforge::update_installed_file(
-            &instance_id,
-            &relative_path,
-        )
-        .await?,
-    )
-}
-
-#[tauri::command]
-pub async fn curseforge_switch_installed_file_version(
-    instance_id: String,
-    relative_path: String,
-    file_id: u32,
-) -> Result<CurseForgeInstallResult> {
-    Ok(theseus::curseforge::switch_installed_file_version(
-        &instance_id,
-        &relative_path,
-        file_id,
-    )
-    .await?)
-}
-
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_recognize_instance_files(
     instance_id: String,
@@ -197,6 +106,7 @@ pub async fn curseforge_recognize_instance_files(
     Ok(theseus::curseforge::recognize_instance_files(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_import_manual_downloads(
     instance_id: String,
@@ -209,6 +119,7 @@ pub async fn curseforge_import_manual_downloads(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_list_pending_manual_downloads(
     instance_id: String,
@@ -219,6 +130,7 @@ pub async fn curseforge_list_pending_manual_downloads(
     )
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_import_pending_manual_download_file(
     instance_id: String,
@@ -235,6 +147,7 @@ pub async fn curseforge_import_pending_manual_download_file(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_configure_manual_download_watcher(
     enabled: bool,
@@ -247,6 +160,7 @@ pub async fn curseforge_configure_manual_download_watcher(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_install_modpack(
     request: CurseForgeModpackInstallRequest,
@@ -254,6 +168,7 @@ pub async fn curseforge_install_modpack(
     Ok(theseus::curseforge::install_modpack(request).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn curseforge_update_managed_modpack(
     instance_id: String,

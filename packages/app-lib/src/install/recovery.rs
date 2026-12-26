@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::events::emit_install_job;
 use super::model::{
     InstallCleanup, InstallContentRollbackScope,
@@ -11,71 +15,250 @@ use super::model::{
 use super::store;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
-use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{ContentOwnershipKind, State};
 use path_util::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use crate::state::instances::adapters::sqlite::{
+    content_entries, files, pack_members,
+};
+use crate::state::instances::commands::materialization_path_key;
+use crate::state::store::recovery_documents::SelectedRecord;
+
 pub async fn recover_interrupted_jobs(state: &State) -> crate::Result<()> {
+    if let Err(error) =
+        crate::state::instances::commands::recover_legacy_rollbacks(state).await
+    {
+        tracing::warn!(%error,"Some legacy recovery records remain pending");
+    }
     let jobs = store::list_interrupted_candidates(state).await?;
 
-    for mut job in jobs {
-        if job.state.display.is_none() {
-            job.state.display = display_from_request(&job.state);
+    recover_jobs(jobs.into_iter().map(|job| (job, None)), state).await
+}
+
+pub(crate) async fn recover_published_jobs(
+    state: &State,
+    publications: &[SelectedRecord],
+    instance_id: Option<&str>,
+) -> crate::Result<()> {
+    let mut jobs = Vec::new();
+    for selected in publications {
+        match store::read_interrupted_publication(selected).await {
+            Ok(Some(job))
+                if instance_id.is_none_or(|owner| {
+                    job.instance_id.as_deref() == Some(owner)
+                        || job.state.source_instance_id().as_deref()
+                            == Some(owner)
+                }) =>
+            {
+                jobs.push((job, Some(selected)));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(job_id=%selected.key,%error,"Could not read prior install record; original retained");
+            }
         }
-        let interrupted_phase = job.state.progress.phase;
-        job.state.record_event(InstallJobEventKind::Interrupted {
-            reason: InstallInterruptReason::AppClosed,
-            phase: interrupted_phase,
-        });
-        job.state.progress.phase = InstallPhaseId::RollingBack;
+    }
+    recover_jobs(jobs, state).await
+}
+
+async fn recover_jobs<'a>(
+    jobs: impl IntoIterator<
+        Item = (store::InstallJobRecord, Option<&'a SelectedRecord>),
+    >,
+    state: &State,
+) -> crate::Result<()> {
+    for (job, selected) in jobs {
+        let Some(_execution) =
+            super::runner::admission::try_execution_lock(state, &job)
+        else {
+            continue;
+        };
+        let mut owners = job
+            .instance_id
+            .clone()
+            .into_iter()
+            .chain(job.state.source_instance_id())
+            .collect::<Vec<_>>();
+        owners.sort();
+        owners.dedup();
+        let deleted_target = match &job.state.cleanup {
+            InstallCleanup::DeleteNewInstance { instance_id } => {
+                instance_id.as_deref()
+            }
+            _ => None,
+        };
+        let mut maintenance = Vec::new();
+        for owner in owners.iter().filter(|_| deleted_target.is_none()) {
+            maintenance.push(
+                crate::api::instance::lock_instance_maintenance(owner).await,
+            );
+        }
+        let mut removed = false;
+        for owner in &owners {
+            removed |=
+                !crate::state::store::recovery_documents::can_replay_owner(
+                    &state.pool,
+                    owner,
+                )
+                .await?;
+        }
+        if removed {
+            continue;
+        }
+        let mut running = false;
+        for owner in &owners {
+            running |= crate::state::instance_has_running_process(owner, state)
+                .await?;
+        }
+        if running {
+            continue;
+        }
+        if let Some(selected) = selected
+            && !selected.is_current(&state.pool).await?
+        {
+            continue;
+        }
+        let Some(current) = store::get(job.id, state).await? else {
+            continue;
+        };
+        if current.modified != job.modified
+            || current.status != job.status
+            || serde_json::to_value(&current.state)?
+                != serde_json::to_value(&job.state)?
+        {
+            continue;
+        }
+        if let Err(error) = recover_job(job, state).await {
+            tracing::warn!(%error,"One interrupted operation remains unavailable; other instances continue");
+        }
+    }
+    Ok(())
+}
+
+async fn recover_job(
+    mut job: store::InstallJobRecord,
+    state: &State,
+) -> crate::Result<()> {
+    if crate::resources::plans::frozen_request_completed(
+        &job.state.request,
+        &state.data,
+    )
+    .await?
+    {
+        if let Err(error) = apply_cleanup(&mut job.state, state).await {
+            tracing::warn!(job_id = %job.id, %error, "Committed resource task staging cleanup deferred");
+        }
+        job.state.progress.phase = InstallPhaseId::Finalizing;
         job.state.progress.progress = None;
         job.state.progress.details = InstallPhaseDetails::Empty;
         job.state.progress.parallel = None;
+        job.state.error = None;
+        job.state.rollback_error = None;
+        job.state.context = None;
+        job.state.pause_reason = None;
+        job.state.missing_content = None;
+        job.state.rollback = None;
+        job.state.record_event(InstallJobEventKind::JobSucceeded {
+            instance_id: Some(job.instance_id.clone().ok_or_else(|| {
+                crate::ErrorKind::InputError(
+                    "committed resource job has no instance".into(),
+                )
+            })?),
+        });
+        if let Some(record) =
+            store::complete_running_job(job.id, &job.state, state).await?
+        {
+            emit_install_job(&record.snapshot()).await?;
+            return Ok(());
+        }
+    }
+    if job.state.display.is_none() {
+        job.state.display = display_from_request(&job.state);
+    }
+    if job.status != InstallJobStatus::Canceling
+        && job.state.retry_from_checkpoint
+        && job.state.is_new_pack_checkpoint()
+    {
+        let phase = job.state.progress.phase;
         job.state.error = Some(InstallErrorView::from_message(
             "app_closed",
-            interrupted_phase,
-            "App closed while install was running",
+            phase,
+            "Installation was interrupted. Retry to continue with the downloaded files.",
         ));
-
-        job.state
-            .record_event(InstallJobEventKind::RollbackStarted {
-                cleanup: job.state.cleanup.clone(),
-            });
-        let cleanup_succeeded = match apply_cleanup(&mut job.state, state).await
-        {
-            Err(error) => {
-                tracing::error!(
-                    "Error cleaning up interrupted install job {}: {error}",
-                    job.id
-                );
-                job.state.rollback_error = Some(InstallErrorView::from_error(
-                    "rollback_error",
-                    InstallPhaseId::RollingBack,
-                    &error,
-                    None,
-                ));
-                job.state.record_event(InstallJobEventKind::RollbackFailed {
-                    message: error.to_string(),
-                });
-                false
-            }
-            Ok(()) => true,
-        };
-        finalize_rollback_state(&mut job.state, cleanup_succeeded);
-        if cleanup_succeeded {
-            clear_deleted_new_instance_id(&mut job.state);
-        }
-
-        let record = store::update_status(
+        job.state.record_event(InstallJobEventKind::Interrupted {
+            reason: InstallInterruptReason::AppClosed,
+            phase,
+        });
+        job.state.progress.parallel = None;
+        if let Some(record) = store::update_status_if(
             job.id,
-            InstallJobStatus::Interrupted,
+            job.status,
+            InstallJobStatus::Failed,
             &job.state,
             state,
         )
-        .await?;
+        .await?
+        {
+            emit_install_job(&record.snapshot()).await?;
+        }
+        return Ok(());
+    }
+    let interrupted_phase = job.state.progress.phase;
+    job.state.record_event(InstallJobEventKind::Interrupted {
+        reason: InstallInterruptReason::AppClosed,
+        phase: interrupted_phase,
+    });
+    job.state.progress.phase = InstallPhaseId::RollingBack;
+    job.state.progress.progress = None;
+    job.state.progress.details = InstallPhaseDetails::Empty;
+    job.state.progress.parallel = None;
+    job.state.error = Some(InstallErrorView::from_message(
+        "app_closed",
+        interrupted_phase,
+        "App closed while install was running",
+    ));
+
+    job.state
+        .record_event(InstallJobEventKind::RollbackStarted {
+            cleanup: job.state.cleanup.clone(),
+        });
+    let cleanup_succeeded = match apply_cleanup(&mut job.state, state).await {
+        Err(error) => {
+            tracing::error!(
+                "Error cleaning up interrupted install job {}: {error}",
+                job.id
+            );
+            job.state.rollback_error = Some(InstallErrorView::from_error(
+                "rollback_error",
+                InstallPhaseId::RollingBack,
+                &error,
+                None,
+            ));
+            job.state.record_event(InstallJobEventKind::RollbackFailed {
+                message: error.to_string(),
+            });
+            false
+        }
+        Ok(()) => true,
+    };
+    finalize_rollback_state(&mut job.state, cleanup_succeeded);
+    if cleanup_succeeded {
+        clear_deleted_new_instance_id(&mut job.state);
+    }
+
+    // A cancellation accepted while recovery was cleaning up takes priority.
+    if let Some(record) = store::update_status_if(
+        job.id,
+        job.status,
+        InstallJobStatus::Interrupted,
+        &job.state,
+        state,
+    )
+    .await?
+    {
         emit_install_job(&record.snapshot()).await?;
     }
 
@@ -89,6 +272,9 @@ pub(crate) fn finalize_rollback_state(
     if !cleanup_succeeded {
         return;
     }
+    // An error left by an earlier failed attempt no longer describes this
+    // job; keeping it would still count it as pending recovery.
+    job_state.rollback_error = None;
     job_state.record_event(InstallJobEventKind::RollbackCompleted);
     job_state.progress.phase = InstallPhaseId::Finalizing;
     job_state.progress.progress = None;
@@ -159,14 +345,28 @@ fn display_from_request(state: &InstallJobState) -> Option<InstallJobDisplay> {
             title: display_title.clone(),
             icon: display_icon.clone(),
         }),
-		InstallRequest::InstallCurseForgeWorld {
-			display_title,
-			display_icon,
-			..
-		} => Some(InstallJobDisplay {
-			title: display_title.clone(),
-			icon: display_icon.clone(),
-		}),
+        InstallRequest::InstallCurseForgeWorld {
+            display_title,
+            display_icon,
+            ..
+        } => Some(InstallJobDisplay {
+            title: display_title.clone(),
+            icon: display_icon.clone(),
+        }),
+        InstallRequest::InstallContentBatch {
+            display_title,
+            display_icon,
+            ..
+        }
+        | InstallRequest::ChangeContent {
+            display_title,
+            display_icon,
+            ..
+        } => Some(InstallJobDisplay {
+            title: display_title.clone(),
+            icon: display_icon.clone(),
+        }),
+        InstallRequest::ExportResource { plan, .. } => Some(InstallJobDisplay { title: plan.package_info.name.clone(), icon: None }),
         InstallRequest::DownloadJava { vendor, version } => Some(InstallJobDisplay {
             title: format!("Java {version} ({vendor})"),
             icon: None,
@@ -178,28 +378,79 @@ pub async fn apply_cleanup(
     job_state: &mut InstallJobState,
     state: &State,
 ) -> crate::Result<()> {
+    if let InstallRequest::ExportResource {
+        plan, output_path, ..
+    } = &job_state.request
+    {
+        crate::resources::export::writer::cleanup_partial(plan, output_path)
+            .await
+            .map_err(|e| crate::ErrorKind::InputError(e.to_string()))?;
+    }
+    if let InstallRequest::InstallContentBatch { items, .. } =
+        &job_state.request
+    {
+        for item in items {
+            if let super::model::InstallContentBatchItem::FrozenResource {
+                plan,
+            } = item
+            {
+                Box::pin(crate::resources::plans::recover_frozen_plan(
+                    plan, state,
+                ))
+                .await?;
+            }
+        }
+    }
     match job_state.cleanup.clone() {
         InstallCleanup::DeleteNewInstance { instance_id } => {
             if let Some(instance_id) = instance_id {
-                if !job_state.instance_deleted() {
-                    crate::state::remove_instance(&instance_id, state).await?;
+                let already_marked =
+                    job_state.deletion_recorded(Some(&instance_id));
+                if already_marked {
+                    if job_state.rollback_error.is_some()
+                        && matches!(
+                            &job_state.request,
+                            InstallRequest::CreateModpackInstance { .. }
+                        )
+                        && matches!(&job_state.target, InstallTarget::NewInstance { instance_id: Some(target) } if target == &instance_id)
+                    {
+                        crate::state::instances::commands::remove_abandoned_modpack_instance(
+                            &instance_id,
+                            state,
+                        ).await?;
+                    } else {
+                        return Ok(());
+                    }
+                } else {
+                    let preserve_external_files = matches!(
+                        &job_state.request,
+                        InstallRequest::ImportInstance { symlink: true, .. }
+                    );
+                    if preserve_external_files {
+                        crate::state::remove_instance_preserving_external_files(
+                        &instance_id,
+                        state,
+                    )
+                    .await?;
+                    } else {
+                        crate::state::remove_instance(&instance_id, state)
+                            .await?;
+                    }
                     job_state.record_event(
                         InstallJobEventKind::TargetInstanceDeleted {
                             instance_id: instance_id.clone(),
                         },
                     );
-                    if let Err(error) = emit_instance(
-                        &instance_id,
-                        InstancePayloadType::Removed,
-                    )
-                    .await
-                    {
-                        tracing::warn!(
-                            instance_id,
-                            error = %error,
-                            "Install cleanup deleted a new instance, but its removal event could not be emitted"
-                        );
-                    }
+                }
+                if let Err(error) =
+                    emit_instance(&instance_id, InstancePayloadType::Removed)
+                        .await
+                {
+                    tracing::warn!(
+                        instance_id,
+                        error = %error,
+                        "Install cleanup deleted a new instance, but its removal event could not be emitted"
+                    );
                 }
             }
         }
@@ -237,6 +488,7 @@ pub(crate) async fn prepare_existing_content_rollback(
         state,
         extra_relative_paths,
         InstallContentRollbackScope::PackManaged,
+        false,
     )
     .await
 }
@@ -253,6 +505,23 @@ pub(crate) async fn prepare_existing_upgrade_content_rollback(
         state,
         replacement_paths,
         InstallContentRollbackScope::AllContent,
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn prepare_existing_pack_update_rollback(
+    job_id: Uuid,
+    job_state: &mut InstallJobState,
+    state: &State,
+) -> crate::Result<()> {
+    prepare_existing_content_rollback_with_scope(
+        job_id,
+        job_state,
+        state,
+        Vec::new(),
+        InstallContentRollbackScope::PackManaged,
+        true,
     )
     .await
 }
@@ -263,6 +532,7 @@ async fn prepare_existing_content_rollback_with_scope(
     state: &State,
     extra_relative_paths: Vec<String>,
     scope: InstallContentRollbackScope,
+    retain_original_files: bool,
 ) -> crate::Result<()> {
     if job_state
         .rollback
@@ -280,11 +550,14 @@ async fn prepare_existing_content_rollback_with_scope(
     })?;
     let instance_id = rollback.instance.instance.id.clone();
     let content_set_id = rollback.instance.applied_content_set.id.clone();
-    let instance_base = crate::launcher::instance_runtime::InstanceRuntimeAdapter::for_instance(&rollback.instance.instance, &state.directories)?.game_dir();
+    let instance_base = state
+        .directories
+        .instance_game_dir(&rollback.instance.instance);
     let _instance_lock = state.lock_instance_content(&instance_id).await;
 
     let all_entries =
-        content_rows::get_content_entries(&content_set_id, &state.pool).await?;
+        content_entries::get_content_entries(&content_set_id, &state.pool)
+            .await?;
     let selected_entries = all_entries
         .into_iter()
         .filter(|entry| {
@@ -293,7 +566,7 @@ async fn prepare_existing_content_rollback_with_scope(
         })
         .collect::<Vec<_>>();
     let instance_files =
-        content_rows::get_instance_files(&instance_id, &state.pool).await?;
+        files::get_instance_files(&instance_id, &state.pool).await?;
     let files_by_id = instance_files
         .iter()
         .map(|file| (file.id.clone(), file.clone()))
@@ -314,7 +587,7 @@ async fn prepare_existing_content_rollback_with_scope(
     let mut entry_snapshots = Vec::with_capacity(selected_entries.len());
     for entry in &selected_entries {
         let provider_refs =
-            content_rows::get_content_provider_refs_with_origin(
+            content_entries::get_content_provider_refs_with_origin(
                 &entry.id,
                 &state.pool,
             )
@@ -326,7 +599,7 @@ async fn prepare_existing_content_rollback_with_scope(
             })
             .collect();
         let update_check =
-            content_rows::get_content_update_check(&entry.id, &state.pool)
+            content_entries::get_content_update_check(&entry.id, &state.pool)
                 .await?;
         entry_snapshots.push(InstallRollbackContentEntry {
             entry: entry.clone(),
@@ -341,13 +614,21 @@ async fn prepare_existing_content_rollback_with_scope(
         .filter_map(|file_id| files_by_id.get(file_id))
         .map(|file| file.relative_path.clone())
         .chain(extra_relative_paths)
-        .filter(|path| !user_owned_paths.contains(path))
+        .filter(|path| {
+            !user_owned_paths.iter().any(|owned| {
+                materialization_path_key(owned)
+                    == materialization_path_key(path)
+            })
+        })
         .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
 
     let mut file_snapshots = Vec::with_capacity(paths.len());
     let mut protected_paths = Vec::new();
+    if retain_original_files {
+        protected_paths.extend(user_owned_paths.iter().cloned());
+    }
     for (index, relative_path) in paths.into_iter().enumerate() {
         let source = checked_instance_path(&instance_base, &relative_path)?;
         let instance_file = instance_files
@@ -394,20 +675,22 @@ async fn prepare_existing_content_rollback_with_scope(
     let snapshot = InstallContentRollbackSnapshot {
         staging_id: job_id.to_string(),
         stage: InstallContentRollbackStage::Planned,
+        retain_original_files,
         scope,
         files: file_snapshots,
         entries: entry_snapshots,
-        dependency_edges: content_rows::get_content_dependency_edges(
+        dependency_edges: content_entries::get_content_dependency_edges(
             &content_set_id,
             &state.pool,
         )
         .await?,
-        pack_members: content_rows::get_pack_members(
+        pack_members: pack_members::get_pack_members(
             &content_set_id,
             &state.pool,
         )
         .await?,
         replacement_paths: Vec::new(),
+        replacement_files: Vec::new(),
         protected_paths,
     };
     job_state.rollback.as_mut().unwrap().content = Some(snapshot);
@@ -446,7 +729,9 @@ async fn prepare_existing_content_rollback_with_scope(
     super::events::InstallProgressReporter::new(job_id, job_state.clone())
         .set_rollback(job_state.rollback.clone())
         .await?;
-    remove_snapshotted_db_state(job_state, state).await?;
+    if !retain_original_files {
+        remove_snapshotted_db_state(job_state, state).await?;
+    }
     Ok(())
 }
 
@@ -507,7 +792,9 @@ async fn restore_existing_instance(
         )
         .into());
     }
-    let instance_base = crate::launcher::instance_runtime::InstanceRuntimeAdapter::for_instance(&rollback.instance.instance, &state.directories)?.game_dir();
+    let instance_base = state
+        .directories
+        .instance_game_dir(&rollback.instance.instance);
     let _instance_lock = state.lock_instance_content(instance_id).await;
 
     let profile_result = rollback
@@ -515,6 +802,14 @@ async fn restore_existing_instance(
         .as_ref()
         .map(crate::launcher::linked_version_change::restore_profile)
         .transpose();
+
+    let recovery_root = instance_base.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::api::pack::archive_util::recover_interrupted_archive_replacements(
+            &recovery_root,
+        )
+    })
+    .await??;
 
     if rollback.content.is_some() {
         clean_replacement_files(job_state, &instance_base, state).await?;
@@ -543,7 +838,7 @@ async fn user_owned_paths(
         .iter()
         .map(|file| (file.id.as_str(), file.relative_path.clone()))
         .collect::<HashMap<_, _>>();
-    Ok(content_rows::get_content_entries(content_set_id, pool)
+    Ok(content_entries::get_content_entries(content_set_id, pool)
         .await?
         .into_iter()
         .filter(|entry| !managed_ids.contains(entry.id.as_str()))
@@ -627,13 +922,16 @@ async fn stage_snapshot_files(
             verify_file(&target, file).await?;
             if source.exists()
                 && snapshot.scope == InstallContentRollbackScope::PackManaged
+                && !snapshot.retain_original_files
             {
                 verify_file(&source, file).await?;
                 crate::util::io::remove_file(&source).await?;
             }
             continue;
         }
-        if snapshot.scope == InstallContentRollbackScope::AllContent {
+        if snapshot.scope == InstallContentRollbackScope::AllContent
+            || snapshot.retain_original_files
+        {
             crate::util::io::copy(&source, &target).await?;
             verify_file(&target, file).await?;
         } else {
@@ -663,6 +961,22 @@ async fn restore_snapshot_files(
                     crate::util::io::remove_file(&source).await?;
                 }
                 continue;
+            }
+            if snapshot.retain_original_files {
+                let (size, sha1) =
+                    crate::util::fetch::sha1_file_async(&target).await?;
+                if !snapshot.replacement_files.iter().any(|replacement| {
+                    materialization_path_key(&replacement.relative_path)
+                        == materialization_path_key(&file.relative_path)
+                        && replacement.size == size
+                        && replacement.sha1.eq_ignore_ascii_case(&sha1)
+                }) {
+                    return Err(crate::ErrorKind::FSError(format!(
+                        "Content changed after pack update started: {}",
+                        file.relative_path
+                    ))
+                    .into());
+                }
             }
             crate::util::io::remove_file(&target).await?;
         }
@@ -743,46 +1057,43 @@ async fn remove_snapshotted_db_state(
         .filter_map(|file| file.instance_file.as_ref())
         .map(|file| file.id.clone())
         .collect::<Vec<_>>();
-    let mut tx = state.pool.begin().await?;
-    sqlx::query("DELETE FROM instance_pack_members WHERE content_set_id = ?")
-        .bind(content_set_id)
-        .execute(&mut *tx)
+    let (mut tx, tx_diagnostics) =
+        crate::state::store::lock_diagnostics::begin(
+            &state.pool,
+            "BEGIN IMMEDIATE",
+        )
         .await?;
+    pack_members::delete_pack_members_for_set_in_transaction(
+        content_set_id,
+        &mut tx,
+    )
+    .await?;
     match snapshot.scope {
         InstallContentRollbackScope::PackManaged => {
-            sqlx::query(
-                "DELETE FROM instance_content_entries
-                 WHERE content_set_id = ? AND ownership_kind = 'pack_managed'",
+            content_entries::delete_pack_managed_entries_for_set_in_transaction(
+                content_set_id,
+                &mut tx,
             )
-            .bind(content_set_id)
-            .execute(&mut *tx)
             .await?;
         }
         InstallContentRollbackScope::AllContent => {
-            sqlx::query(
-                "DELETE FROM instance_content_entries WHERE content_set_id = ?",
+            content_entries::delete_entries_for_set_in_transaction(
+                content_set_id,
+                &mut tx,
             )
-            .bind(content_set_id)
-            .execute(&mut *tx)
             .await?;
         }
     }
     for file_id in file_ids {
-        sqlx::query(
-            "DELETE FROM instance_files
-             WHERE instance_id = ? AND id = ?
-               AND NOT EXISTS (
-                   SELECT 1 FROM instance_content_entries
-                   WHERE file_id = ?
-               )",
+        files::delete_unreferenced_file_by_id_in_transaction(
+            instance_id,
+            &file_id,
+            &mut tx,
         )
-        .bind(instance_id)
-        .bind(&file_id)
-        .bind(&file_id)
-        .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
+    tx_diagnostics.observe("commit_wait", tx.commit()).await?;
+    tx_diagnostics.complete("committed");
     Ok(())
 }
 
@@ -793,16 +1104,14 @@ async fn clean_replacement_files(
 ) -> crate::Result<()> {
     let rollback = job_state.rollback.as_ref().unwrap();
     let snapshot = rollback.content.as_ref().unwrap();
-    let current_entries = content_rows::get_content_entries(
+    let current_entries = content_entries::get_content_entries(
         &rollback.instance.applied_content_set.id,
         &state.pool,
     )
     .await?;
-    let current_files = content_rows::get_instance_files(
-        &rollback.instance.instance.id,
-        &state.pool,
-    )
-    .await?;
+    let current_files =
+        files::get_instance_files(&rollback.instance.instance.id, &state.pool)
+            .await?;
     let paths_by_id = current_files
         .iter()
         .map(|file| (file.id.as_str(), file.relative_path.as_str()))
@@ -825,30 +1134,113 @@ async fn clean_replacement_files(
         })
         .filter_map(|entry| entry.file_id.as_deref())
         .filter_map(|id| paths_by_id.get(id).copied())
+        .map(materialization_path_key)
         .collect::<HashSet<_>>();
     let old_paths = snapshot
         .files
         .iter()
-        .map(|file| file.relative_path.as_str())
+        .filter(|file| {
+            (snapshot.scope != InstallContentRollbackScope::AllContent
+                && !snapshot.retain_original_files)
+                || file.existed
+        })
+        .map(|file| materialization_path_key(&file.relative_path))
         .collect::<HashSet<_>>();
     let cleanup_paths = rollback_paths
         .into_iter()
         .chain(snapshot.replacement_paths.iter().cloned())
+        .chain(
+            snapshot
+                .replacement_files
+                .iter()
+                .map(|file| file.relative_path.clone()),
+        )
         .collect::<HashSet<_>>();
     for relative_path in cleanup_paths {
-        if snapshot.protected_paths.contains(&relative_path) {
+        let path_key = materialization_path_key(&relative_path);
+        if snapshot
+            .protected_paths
+            .iter()
+            .any(|path| materialization_path_key(path) == path_key)
+        {
             continue;
         }
-        if protected_paths.contains(relative_path.as_str()) {
+        if snapshot.retain_original_files && old_paths.contains(&path_key) {
+            continue;
+        }
+        if protected_paths.contains(&path_key)
+            && !(snapshot.retain_original_files
+                && snapshot.replacement_files.iter().any(|file| {
+                    materialization_path_key(&file.relative_path) == path_key
+                }))
+        {
             return Err(crate::ErrorKind::FSError(format!(
                 "Refusing to remove user-owned rollback path: {relative_path}"
             ))
             .into());
         }
-        if old_paths.contains(relative_path.as_str()) {
+        if old_paths.contains(&path_key) {
             continue;
         }
         let path = checked_instance_path(instance_base, &relative_path)?;
+        if snapshot.scope == InstallContentRollbackScope::AllContent
+            || snapshot.retain_original_files
+        {
+            // The persisted download identity also covers a filesystem move
+            // interrupted before the new path was committed to the index.
+            let mut expected = snapshot
+                .replacement_files
+                .iter()
+                .filter(|file| {
+                    materialization_path_key(&file.relative_path) == path_key
+                })
+                .map(|file| (file.sha1.as_str(), file.size))
+                .collect::<Vec<_>>();
+            if expected.is_empty() {
+                expected.extend(
+                    current_files
+                        .iter()
+                        .find(|file| {
+                            materialization_path_key(&file.relative_path)
+                                == path_key
+                        })
+                        .map(|file| (file.sha1.as_str(), file.size)),
+                );
+            }
+            if expected.is_empty() {
+                continue;
+            }
+            let metadata = match tokio::fs::symlink_metadata(&path).await {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !metadata.is_file()
+                || crate::util::io::is_symlink_or_reparse(&metadata)
+                || !expected.iter().any(|(_, size)| *size == metadata.len())
+            {
+                if snapshot.retain_original_files {
+                    return Err(crate::ErrorKind::FSError(format!(
+                        "Pack update replacement changed before rollback: {relative_path}"
+                    )).into());
+                }
+                continue;
+            }
+            let (_, sha1) = crate::util::fetch::sha1_file_async(&path).await?;
+            if !expected.iter().any(|(expected_sha1, expected_size)| {
+                *expected_size == metadata.len()
+                    && sha1.eq_ignore_ascii_case(expected_sha1)
+            }) {
+                if snapshot.retain_original_files {
+                    return Err(crate::ErrorKind::FSError(format!(
+                        "Pack update replacement changed before rollback: {relative_path}"
+                    )).into());
+                }
+                continue;
+            }
+        }
         match crate::util::io::remove_file(&path).await {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -867,52 +1259,84 @@ async fn restore_snapshotted_db_state(
     let content_set_id = &rollback.instance.applied_content_set.id;
     let instance_id = &rollback.instance.instance.id;
     let current_entries =
-        content_rows::get_content_entries(content_set_id, &state.pool).await?;
+        content_entries::get_content_entries(content_set_id, &state.pool)
+            .await?;
+    let retained_paths = snapshot
+        .files
+        .iter()
+        .map(|file| materialization_path_key(&file.relative_path))
+        .chain(
+            snapshot
+                .replacement_files
+                .iter()
+                .map(|file| materialization_path_key(&file.relative_path)),
+        )
+        .collect::<HashSet<_>>();
+    let current_files =
+        files::get_instance_files(instance_id, &state.pool).await?;
+    let retained_file_ids = current_files
+        .iter()
+        .filter(|file| {
+            snapshot.retain_original_files
+                && retained_paths
+                    .contains(&materialization_path_key(&file.relative_path))
+        })
+        .map(|file| file.id.clone())
+        .collect::<HashSet<_>>();
     let current_file_ids = current_entries
         .iter()
         .filter(|entry| {
             snapshot.scope == InstallContentRollbackScope::AllContent
                 || entry.ownership_kind == ContentOwnershipKind::PackManaged
+                || entry
+                    .file_id
+                    .as_ref()
+                    .is_some_and(|id| retained_file_ids.contains(id))
         })
         .filter_map(|entry| entry.file_id.clone())
         .collect::<Vec<_>>();
 
-    let mut tx = state.pool.begin().await?;
-    sqlx::query("DELETE FROM instance_pack_members WHERE content_set_id = ?")
-        .bind(content_set_id)
-        .execute(&mut *tx)
+    let (mut tx, tx_diagnostics) =
+        crate::state::store::lock_diagnostics::begin(
+            &state.pool,
+            "BEGIN IMMEDIATE",
+        )
         .await?;
+    pack_members::delete_pack_members_for_set_in_transaction(
+        content_set_id,
+        &mut tx,
+    )
+    .await?;
     match snapshot.scope {
         InstallContentRollbackScope::PackManaged => {
-            sqlx::query(
-                "DELETE FROM instance_content_entries
-                 WHERE content_set_id = ? AND ownership_kind = 'pack_managed'",
+            content_entries::delete_pack_managed_entries_for_set_in_transaction(
+                content_set_id,
+                &mut tx,
             )
-            .bind(content_set_id)
-            .execute(&mut *tx)
             .await?;
         }
         InstallContentRollbackScope::AllContent => {
-            sqlx::query(
-                "DELETE FROM instance_content_entries WHERE content_set_id = ?",
+            content_entries::delete_entries_for_set_in_transaction(
+                content_set_id,
+                &mut tx,
             )
-            .bind(content_set_id)
-            .execute(&mut *tx)
             .await?;
         }
     }
-    for file_id in current_file_ids {
-        sqlx::query(
-            "DELETE FROM instance_files
-             WHERE instance_id = ? AND id = ?
-               AND NOT EXISTS (
-                   SELECT 1 FROM instance_content_entries WHERE file_id = ?
-               )",
+    for file_id in retained_file_ids {
+        content_entries::delete_entries_for_file_in_transaction(
+            content_set_id,
+            &file_id,
+            &mut tx,
         )
-        .bind(instance_id)
-        .bind(&file_id)
-        .bind(&file_id)
-        .execute(&mut *tx)
+        .await?;
+    }
+    for file_id in current_file_ids {
+        files::delete_unreferenced_file_by_id_in_transaction(
+            instance_id,
+            &file_id,
+            &mut tx,
+        )
         .await?;
     }
     for file in snapshot
@@ -920,16 +1344,16 @@ async fn restore_snapshotted_db_state(
         .iter()
         .filter_map(|file| file.instance_file.as_ref())
     {
-        content_rows::upsert_instance_file(file, &mut tx).await?;
+        files::upsert_instance_file(file, &mut tx).await?;
     }
     for entry in &snapshot.entries {
-        content_rows::restore_content_entry_in_transaction(
+        content_entries::restore_content_entry_in_transaction(
             &entry.entry,
             &mut tx,
         )
         .await?;
         for provider in &entry.provider_refs {
-            content_rows::upsert_content_provider_ref_in_transaction(
+            content_entries::upsert_content_provider_ref_in_transaction(
                 &entry.entry.id,
                 &provider.provider_ref,
                 provider.origin,
@@ -938,23 +1362,24 @@ async fn restore_snapshotted_db_state(
             .await?;
         }
         if let Some(check) = &entry.update_check {
-            content_rows::restore_content_update_check_in_transaction(
+            content_entries::restore_content_update_check_in_transaction(
                 check, &mut tx,
             )
             .await?;
         }
     }
     for edge in &snapshot.dependency_edges {
-        content_rows::upsert_content_dependency_edge_in_transaction(
+        content_entries::upsert_content_dependency_edge_in_transaction(
             edge, &mut tx,
         )
         .await?;
     }
     for member in &snapshot.pack_members {
-        content_rows::upsert_pack_member_in_transaction(member, &mut tx)
+        pack_members::upsert_pack_member_in_transaction(member, &mut tx)
             .await?;
     }
-    tx.commit().await?;
+    tx_diagnostics.observe("commit_wait", tx.commit()).await?;
+    tx_diagnostics.complete("committed");
     Ok(())
 }
 
@@ -975,7 +1400,7 @@ async fn verify_restored_snapshot(
         verify_file(&path, file).await?;
     }
     let rollback = job_state.rollback.as_ref().unwrap();
-    let entries = content_rows::get_content_entries(
+    let entries = content_entries::get_content_entries(
         &rollback.instance.applied_content_set.id,
         &state.pool,
     )
@@ -1003,6 +1428,9 @@ mod tests {
     use super::*;
     use crate::api::pack::install_from::CreatePackLocation;
     use crate::install::model::{InstallRollbackState, InstallTarget};
+    use crate::state::instances::adapters::sqlite::{
+        content_entries, files, pack_members,
+    };
     use crate::state::{
         AppliedContentSetPatch, ContentProviderRef, ContentSourceKind,
         EditInstance, InstanceInstallStage, InstanceLink, ModLoader,
@@ -1016,6 +1444,10 @@ mod tests {
         let state = State::init_for_test(root.to_string_lossy().to_string())
             .await
             .unwrap();
+        let instance_count_before = crate::state::list_instances(&state.pool)
+            .await
+            .unwrap()
+            .len();
         let old_link = InstanceLink::ImportedModpack {
             project_id: Some("old-project".to_string()),
             version_id: Some("old-version".to_string()),
@@ -1117,13 +1549,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let original_entries = content_rows::get_content_entries(
+        let original_entries = content_entries::get_content_entries(
             &original.applied_content_set.id,
             &state.pool,
         )
         .await
         .unwrap();
-        let original_members = content_rows::get_pack_members(
+        let original_members = pack_members::get_pack_members(
             &original.applied_content_set.id,
             &state.pool,
         )
@@ -1188,7 +1620,7 @@ mod tests {
         assert!(!instance_base.join("mods/old-a.jar").exists());
         assert!(!instance_base.join("mods/old-b.jar").exists());
         assert!(instance_base.join("B10_KEEP_ME.txt").exists());
-        let entries_after_remove = content_rows::get_content_entries(
+        let entries_after_remove = content_entries::get_content_entries(
             &original.applied_content_set.id,
             &state.pool,
         )
@@ -1222,36 +1654,30 @@ mod tests {
         )
         .await
         .unwrap();
-        let install_patch = EditInstance {
-            install_stage: Some(InstanceInstallStage::PackInstalling),
-            name: Some("New Partial Pack".to_string()),
-            link: Some(InstanceLink::ImportedModpack {
-                project_id: None,
-                version_id: None,
-                name: Some("New Pack".to_string()),
-                version_number: Some("2.0.0".to_string()),
-                filename: Some("new.mrpack".to_string()),
-            }),
-            content_set_patch: Some(AppliedContentSetPatch {
-                source_kind: Some(ContentSourceKind::ImportedModpack),
-                game_version: Some("1.21.1".to_string()),
-                protocol_version: Some(None),
-                loader: Some(ModLoader::Vanilla),
-                loader_version: Some(None),
-            }),
-            ..EditInstance::default()
-        };
-        let ordinary_edit =
-            crate::api::instance::edit(&instance_id, install_patch.clone())
-                .await;
-        assert!(
-            matches!(ordinary_edit, Err(error) if error.to_string().contains("confirmed version-change"))
-        );
-        let updated =
-            crate::api::instance::edit_for_install(&instance_id, install_patch)
-                .await
-                .unwrap();
-        assert_eq!(updated.applied_content_set.game_version, "1.21.1");
+        crate::api::instance::edit_for_install(
+            &instance_id,
+            EditInstance {
+                install_stage: Some(InstanceInstallStage::PackInstalling),
+                name: Some("New Partial Pack".to_string()),
+                link: Some(InstanceLink::ImportedModpack {
+                    project_id: None,
+                    version_id: None,
+                    name: Some("New Pack".to_string()),
+                    version_number: Some("2.0.0".to_string()),
+                    filename: Some("new.mrpack".to_string()),
+                }),
+                content_set_patch: Some(AppliedContentSetPatch {
+                    source_kind: Some(ContentSourceKind::ImportedModpack),
+                    game_version: Some("1.21.1".to_string()),
+                    protocol_version: Some(None),
+                    loader: Some(ModLoader::Vanilla),
+                    loader_version: Some(None),
+                }),
+                ..EditInstance::default()
+            },
+        )
+        .await
+        .unwrap();
         let untracked_new_path = instance_base.join("config/new-pack.cfg");
         crate::util::io::create_dir_all(untracked_new_path.parent().unwrap())
             .await
@@ -1322,7 +1748,7 @@ mod tests {
             restored.applied_content_set.game_version,
             original.applied_content_set.game_version
         );
-        let restored_entries = content_rows::get_content_entries(
+        let restored_entries = content_entries::get_content_entries(
             &original.applied_content_set.id,
             &state.pool,
         )
@@ -1340,7 +1766,7 @@ mod tests {
             entry.source_kind == ContentSourceKind::ImportedModpack
         }));
         for entry in restored_pack_entries {
-            let refs = content_rows::get_content_provider_refs_with_origin(
+            let refs = content_entries::get_content_provider_refs_with_origin(
                 &entry.id,
                 &state.pool,
             )
@@ -1350,7 +1776,7 @@ mod tests {
             assert!(refs[0].1);
         }
         assert_eq!(
-            content_rows::get_pack_members(
+            pack_members::get_pack_members(
                 &original.applied_content_set.id,
                 &state.pool,
             )
@@ -1371,11 +1797,12 @@ mod tests {
         assert_eq!(persisted.status, InstallJobStatus::Canceled);
         assert!(persisted.state.rollback.as_ref().unwrap().content.is_none());
         assert!(persisted.state.rollback_error.is_none());
-        assert!(
-            crate::state::get_instance(&instance_id, &state.pool)
+        assert_eq!(
+            crate::state::list_instances(&state.pool)
                 .await
                 .unwrap()
-                .is_some()
+                .len(),
+            instance_count_before + 1
         );
 
         let new_instance = crate::api::instance::create(
@@ -1445,6 +1872,64 @@ mod tests {
                 .is_none()
         );
 
+        let external_instance =
+            root.join("external-launcher/versions/source-instance");
+        crate::util::io::create_dir_all(&external_instance)
+            .await
+            .unwrap();
+        let external_marker = external_instance.join("original-world.dat");
+        crate::util::io::write(&external_marker, b"must survive cancellation")
+            .await
+            .unwrap();
+        let linked_import = crate::api::instance::create(
+            "Canceled Symlink Import".to_string(),
+            "1.21.1".to_string(),
+            ModLoader::Vanilla,
+            None,
+            None,
+            InstanceLink::Unmanaged,
+            None,
+            Some(external_instance.to_string_lossy().to_string()),
+        )
+        .await
+        .unwrap();
+        let linked_import_id = linked_import.instance.id.clone();
+        let managed_import_path = state
+            .directories
+            .instances_dir()
+            .join(&linked_import.instance.path);
+        let mut linked_import_job =
+            InstallJobState::new(InstallRequest::ImportInstance {
+                launcher_type:
+                    crate::api::pack::import::ImportLauncherType::Generic,
+                base_path: root.clone(),
+                instance_folder: "source-instance".to_string(),
+                instance_path: Some(
+                    external_instance.to_string_lossy().to_string(),
+                ),
+                symlink: true,
+                game_version: None,
+                loader: None,
+                loader_version: None,
+                game_dir_override: Some(
+                    external_instance.to_string_lossy().to_string(),
+                ),
+            });
+        linked_import_job.cleanup = InstallCleanup::DeleteNewInstance {
+            instance_id: Some(linked_import_id.clone()),
+        };
+
+        apply_cleanup(&mut linked_import_job, &state).await.unwrap();
+
+        assert!(external_marker.exists());
+        assert!(!managed_import_path.exists());
+        assert!(
+            crate::state::get_instance(&linked_import_id, &state.pool)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
         let mut missing_instance_job =
             InstallJobState::new(InstallRequest::DownloadJava {
                 vendor: "test".to_string(),
@@ -1453,11 +1938,14 @@ mod tests {
         missing_instance_job.cleanup = InstallCleanup::DeleteNewInstance {
             instance_id: Some("missing-instance".to_string()),
         };
+        apply_cleanup(&mut missing_instance_job, &state)
+            .await
+            .unwrap();
         assert!(
-            apply_cleanup(&mut missing_instance_job, &state)
+            crate::state::get_instance("missing-instance", &state.pool)
                 .await
-                .is_err(),
-            "new-instance cleanup must report deletion failures"
+                .unwrap()
+                .is_none()
         );
     }
 }

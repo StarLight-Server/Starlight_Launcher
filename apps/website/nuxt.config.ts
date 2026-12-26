@@ -71,6 +71,11 @@ export default defineNuxtConfig({
 			autoprefixer: {},
 		},
 	},
+	// Keep the payload inline on the four static pages. Nuxt 3.20 uses "/"
+	// as its extracted cache key, which unstorage rejects as empty.
+	experimental: {
+		payloadExtraction: false,
+	},
 	nitro: {
 		prerender: {
 			crawlLinks: false,

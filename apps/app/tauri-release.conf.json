@@ -1,22 +1,22 @@
 {
-	"bundle": {
-		"createUpdaterArtifacts": false
-	},
-	"build": {
-		"features": ["updater"]
-	},
-	"app": {
-		"security": {
-			"capabilities": ["core", "plugins", "updater"]
-		}
-	},
-	"plugins": {
-		"updater": {
-			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0NDhERTUxN0E3MERBNDYKUldSRzJuQjZVZDVJMUpKSUJ6blVpVzJQSTgvSjlyeVRGK0ozRzcwVWtpbTJjbUl0V0NRcC9OQVoK",
-			"endpoints": ["https://skin.starlight.cool/starlight/launcher/latest"],
-			"windows": {
-				"installMode": "quiet"
-			}
-		}
-	}
+  "bundle": {
+    "createUpdaterArtifacts": false
+  },
+  "build": {
+    "features": ["updater"]
+  },
+  "app": {
+    "security": {
+      "capabilities": ["core", "plugins", "updater", "app", "theme-pages", "observability"]
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ0NDhERTUxN0E3MERBNDYKUldSRzJuQjZVZDVJMUpKSUJ6blVpVzJQSTgvSjlyeVRGK0ozRzcwVWtpbTJjbUl0V0NRcC9OQVoK",
+      "endpoints": ["https://skin.starlight.cool/starlight/launcher/latest"],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
+  }
 }

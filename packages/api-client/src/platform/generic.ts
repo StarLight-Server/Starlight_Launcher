@@ -1,11 +1,12 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: LGPL-3.0-only
+
 import { $fetch, FetchError } from 'ofetch'
 
 import { ModrinthApiError } from '../core/errors'
-import type { ClientConfig } from '../types/client'
 import type { RequestOptions } from '../types/request'
 import { appendRequestParams, parseResponseErrorData, toFetchBody } from '../utils/fetch'
-import { GenericSyncClient } from './sync-generic'
-import { GenericWebSocketClient } from './websocket-generic'
 import { XHRUploadClient } from './xhr-upload-client'
 
 /**
@@ -27,78 +28,61 @@ import { XHRUploadClient } from './xhr-upload-client'
  * ```
  */
 export class GenericModrinthClient extends XHRUploadClient {
-	constructor(config: ClientConfig) {
-		super(config)
+    protected async executeRequest<T>(url: string, options: RequestOptions): Promise<T> {
+        try {
+            const response = await $fetch<T>(url, {
+                method: options.method ?? 'GET',
+                headers: options.headers,
+                body: options.body as BodyInit,
+                params: options.params as Record<string, string>,
+                timeout: options.timeout,
+                signal: options.signal,
+            })
 
-		Object.defineProperty(this.archon, 'sockets', {
-			value: new GenericWebSocketClient(this),
-			writable: false,
-			enumerable: true,
-			configurable: false,
-		})
-		Object.defineProperty(this.archon, 'sync', {
-			value: new GenericSyncClient(this),
-			writable: false,
-			enumerable: true,
-			configurable: false,
-		})
-	}
+            return response
+        } catch (error) {
+            // ofetch throws FetchError for HTTP errors
+            throw this.normalizeError(error)
+        }
+    }
 
-	protected async executeRequest<T>(url: string, options: RequestOptions): Promise<T> {
-		try {
-			const response = await $fetch<T>(url, {
-				method: options.method ?? 'GET',
-				headers: options.headers,
-				body: options.body as BodyInit,
-				params: options.params as Record<string, string>,
-				timeout: options.timeout,
-				signal: options.signal,
-			})
+    protected async executeStreamRequest(
+        url: string,
+        options: RequestOptions,
+    ): Promise<ReadableStream<Uint8Array>> {
+        try {
+            const response = await fetch(appendRequestParams(url, options.params), {
+                method: options.method ?? 'GET',
+                headers: options.headers,
+                body: toFetchBody(options.body),
+                signal: options.signal,
+            })
 
-			return response
-		} catch (error) {
-			// ofetch throws FetchError for HTTP errors
-			throw this.normalizeError(error)
-		}
-	}
+            if (!response.ok) {
+                throw this.createNormalizedError(
+                    new Error(`HTTP ${response.status}: ${response.statusText}`),
+                    response.status,
+                    await parseResponseErrorData(response),
+                )
+            }
 
-	protected async executeStreamRequest(
-		url: string,
-		options: RequestOptions,
-	): Promise<ReadableStream<Uint8Array>> {
-		try {
-			const response = await fetch(appendRequestParams(url, options.params), {
-				method: options.method ?? 'GET',
-				headers: options.headers,
-				body: toFetchBody(options.body),
-				signal: options.signal,
-			})
+            if (!response.body) {
+                throw new ModrinthApiError('Streaming response has no readable body', {
+                    statusCode: response.status,
+                })
+            }
 
-			if (!response.ok) {
-				throw this.createNormalizedError(
-					new Error(`HTTP ${response.status}: ${response.statusText}`),
-					response.status,
-					await parseResponseErrorData(response),
-				)
-			}
+            return response.body
+        } catch (error) {
+            throw this.normalizeError(error)
+        }
+    }
 
-			if (!response.body) {
-				throw new ModrinthApiError('Streaming response has no readable body', {
-					statusCode: response.status,
-				})
-			}
+    protected normalizeError(error: unknown): ModrinthApiError {
+        if (error instanceof FetchError) {
+            return this.createNormalizedError(error, error.response?.status, error.data)
+        }
 
-			return response.body
-		} catch (error) {
-			throw this.normalizeError(error)
-		}
-	}
-
-	protected normalizeError(error: unknown): ModrinthApiError {
-		if (error instanceof FetchError) {
-			return this.createNormalizedError(error, error.response?.status, error.data)
-		}
-
-		return super.normalizeError(error)
-	}
+        return super.normalizeError(error)
+    }
 }

@@ -1,3 +1,7 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+
 # @modrinth/api-client
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-c78aff?style=for-the-badge)](https://www.typescriptlang.org/)
@@ -5,7 +9,7 @@
 
 Platform-agnostic TypeScript client for Modrinth's API across Node.js, browsers, Nuxt, and Tauri.
 
-**⚠️ We use this internally to power modrinth.com, Modrinth App, and Modrinth Hosting frontends. It may break without any notice, but you are welcome to use it.**
+This workspace package supports Axolotl Launcher’s content API requests. It retains its upstream license and package name; Modrinth Hosting integrations are not included.
 
 ## Installation
 
@@ -27,8 +31,8 @@ pnpm add @modrinth/api-client @tauri-apps/plugin-http
 import { AuthFeature, GenericModrinthClient, type Labrinth } from '@modrinth/api-client'
 
 const client = new GenericModrinthClient({
-	userAgent: 'my-app/1.0.0',
-	features: [new AuthFeature({ token: process.env.MODRINTH_TOKEN })],
+  userAgent: 'my-app/1.0.0',
+  features: [new AuthFeature({ token: process.env.MODRINTH_TOKEN })],
 })
 
 const project: Labrinth.Projects.v2.Project = await client.labrinth.projects_v2.get('sodium')
@@ -39,8 +43,8 @@ You can still make direct requests through the same platform layer:
 
 ```ts
 const project = await client.request<Labrinth.Projects.v2.Project>('/project/sodium', {
-	api: 'labrinth',
-	version: 2,
+  api: 'labrinth',
+  version: 2,
 })
 ```
 
@@ -50,20 +54,20 @@ const project = await client.request<Labrinth.Projects.v2.Project>('/project/sod
 import { AuthFeature, CircuitBreakerFeature, NuxtCircuitBreakerStorage, NuxtModrinthClient } from '@modrinth/api-client'
 
 export const useModrinthClient = async () => {
-	const config = useRuntimeConfig()
+  const config = useRuntimeConfig()
 
-	return new NuxtModrinthClient({
-		userAgent: 'my-nuxt-app/1.0.0',
-		rateLimitKey: import.meta.server ? config.rateLimitKey : undefined,
-		features: [
-			new AuthFeature({
-				token: process.env.MODRINTH_TOKEN,
-			}),
-			new CircuitBreakerFeature({
-				storage: new NuxtCircuitBreakerStorage(),
-			}),
-		],
-	})
+  return new NuxtModrinthClient({
+    userAgent: 'my-nuxt-app/1.0.0',
+    rateLimitKey: import.meta.server ? config.rateLimitKey : undefined,
+    features: [
+      new AuthFeature({
+        token: process.env.MODRINTH_TOKEN,
+      }),
+      new CircuitBreakerFeature({
+        storage: new NuxtCircuitBreakerStorage(),
+      }),
+    ],
+  })
 }
 ```
 
@@ -74,8 +78,8 @@ import { getVersion } from '@tauri-apps/api/app'
 import { AuthFeature, TauriModrinthClient } from '@modrinth/api-client'
 
 const client = new TauriModrinthClient({
-	userAgent: async () => `modrinth/theseus/${await getVersion()} (support@modrinth.com)`,
-	features: [new AuthFeature({ token: process.env.MODRINTH_TOKEN })],
+  userAgent: async () => `Axolotl-Launcher/${await getVersion()}`,
+  features: [new AuthFeature({ token: process.env.MODRINTH_TOKEN })],
 })
 
 const project = await client.labrinth.projects_v2.get('sodium')
@@ -99,10 +103,6 @@ import type { Labrinth } from '@modrinth/api-client'
 const project: Labrinth.Projects.v3.Project = await client.labrinth.projects_v3.get('sodium')
 ```
 
-## Modrinth Hosting API Modules
-
-- These modules are internal to Modrinth and are only supported inside the Modrinth Hosting panel in Modrinth App and on modrinth.com. They should not be expected to work in third-party clients today. We are discussing how to safely expose access to your own server through these APIs in the future.
-
 ## Base URLs
 
 By default, the client uses Modrinth production services:
@@ -113,8 +113,8 @@ Override them for staging or custom deployments:
 
 ```ts
 const client = new GenericModrinthClient({
-	userAgent: 'my-app/1.0.0',
-	labrinthBaseUrl: 'https://staging-api.modrinth.com',
+  userAgent: 'my-app/1.0.0',
+  labrinthBaseUrl: 'https://staging-api.modrinth.com',
 })
 ```
 
@@ -122,9 +122,9 @@ External APIs can be targeted per request by passing a full URL as `api` and dis
 
 ```ts
 await client.request('/endpoint', {
-	api: 'https://example.com',
-	version: 1,
-	skipAuth: true,
+  api: 'https://example.com',
+  version: 1,
+  skipAuth: true,
 })
 ```
 
@@ -136,21 +136,21 @@ Features wrap requests before they reach the platform implementation:
 import { AuthFeature, CircuitBreakerFeature, RetryFeature } from '@modrinth/api-client'
 
 const client = new GenericModrinthClient({
-	features: [new AuthFeature({ token: async () => process.env.MODRINTH_TOKEN }), new RetryFeature({ maxAttempts: 3, backoffStrategy: 'exponential' }), new CircuitBreakerFeature({ maxFailures: 3, resetTimeout: 30_000 })],
+  features: [new AuthFeature({ token: async () => process.env.MODRINTH_TOKEN }), new RetryFeature({ maxAttempts: 3, backoffStrategy: 'exponential' }), new CircuitBreakerFeature({ maxFailures: 3, resetTimeout: 30_000 })],
 })
 ```
 
-Built-in features include authentication, node auth, retries, circuit breaking, panel version headers, and verbose logging.
+Built-in features include authentication, retries, circuit breaking, and verbose logging.
 
 ## Uploads
 
 Upload endpoints return an `UploadHandle<T>` with progress and cancellation support:
 
 ```ts
-const upload = client.kyros.files_v0.uploadFile(path, file)
+const upload = client.labrinth.versions_v3.createVersion(draftVersion, files, projectType)
 
 upload.onProgress(({ progress }) => {
-	console.log(Math.round(progress * 100))
+  console.log(Math.round(progress * 100))
 })
 
 await upload.promise

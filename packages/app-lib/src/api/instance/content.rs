@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::state::{
     CacheBehaviour, ContentFile, ContentItem, ContentItemUpdate,
     ContentOwnershipKind, ContentProvider, ContentSet, ContentUpdatePlan,
@@ -12,7 +16,7 @@ use std::sync::LazyLock;
 static CONTENT_UPDATE_PLANS: LazyLock<DashMap<String, ContentUpdatePlan>> =
     LazyLock::new(DashMap::new);
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn sync_content_files(
     instance_id: &str,
 ) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
@@ -20,7 +24,7 @@ pub async fn sync_content_files(
     crate::state::sync_content_files(instance_id, &state).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn list_content_sets(
     instance_id: &str,
 ) -> crate::Result<Vec<ContentSet>> {
@@ -28,7 +32,7 @@ pub async fn list_content_sets(
     crate::state::list_content_sets(instance_id, &state.pool).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_projects(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
@@ -43,7 +47,7 @@ pub async fn get_projects(
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_installed_project_ids(
     instance_id: &str,
 ) -> crate::Result<Vec<String>> {
@@ -56,7 +60,7 @@ pub async fn get_installed_project_ids(
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_install_candidates(
     project_id: &str,
     project_type: ProjectType,
@@ -72,7 +76,7 @@ pub async fn get_install_candidates(
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_content_items(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
@@ -81,7 +85,7 @@ pub async fn get_content_items(
     crate::state::list_content(instance_id, None, cache_behaviour, &state).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_content_items_by_paths(
     instance_id: &str,
     paths: Vec<String>,
@@ -97,7 +101,7 @@ pub async fn get_content_items_by_paths(
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_content_snapshot(
     instance_id: &str,
 ) -> crate::Result<InstanceContentSnapshot> {
@@ -105,7 +109,18 @@ pub async fn get_content_snapshot(
     crate::state::get_content_snapshot(instance_id, false, &state).await
 }
 
-#[tracing::instrument]
+pub async fn get_content_snapshot_for_display(
+    instance_id: &str,
+) -> crate::Result<InstanceContentSnapshot> {
+    let state = State::get().await?;
+    crate::state::instances::commands::get_local_content_snapshot(
+        instance_id,
+        &state,
+    )
+    .await
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn refresh_content(
     instance_id: &str,
 ) -> crate::Result<InstanceContentSnapshot> {
@@ -114,15 +129,38 @@ pub async fn refresh_content(
     crate::state::get_content_snapshot(instance_id, true, &state).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn plan_content_updates(
     instance_id: &str,
     scope: ContentUpdateScope,
     target: Option<&str>,
 ) -> crate::Result<ContentUpdatePlan> {
+    if scope != ContentUpdateScope::Pack {
+        return Err(crate::ErrorKind::InputError(
+            "Content updates require a reviewed resource operation plan".into(),
+        )
+        .into());
+    }
+    plan_content_updates_with_refresh(instance_id, scope, target, true).await
+}
+
+async fn plan_content_updates_with_refresh(
+    instance_id: &str,
+    scope: ContentUpdateScope,
+    target: Option<&str>,
+    refresh_remote: bool,
+) -> crate::Result<ContentUpdatePlan> {
     let state = State::get().await?;
-    let snapshot =
-        crate::state::get_content_snapshot(instance_id, true, &state).await?;
+    let snapshot = if scope == ContentUpdateScope::Pack && refresh_remote {
+        crate::state::instances::commands::content_snapshot::get_pack_update_snapshot(
+            instance_id,
+            &state,
+        )
+        .await?
+    } else {
+        crate::state::get_content_snapshot(instance_id, refresh_remote, &state)
+            .await?
+    };
     let mut actions = Vec::new();
 
     match scope {
@@ -170,10 +208,10 @@ pub async fn plan_content_updates(
             })?;
             if !pack.reconciled {
                 return Err(crate::ErrorKind::InputError(
-					"Pack membership is not calibrated yet; refresh while online before updating the pack"
-						.to_string(),
-				)
-				.into());
+                    "Pack membership is not calibrated yet; refresh while online before updating the pack"
+                        .to_string(),
+                )
+                .into());
             }
             if let Some(target_release_id) = target {
                 let provider = pack.provider.ok_or_else(|| {
@@ -220,11 +258,28 @@ pub async fn plan_content_updates(
     Ok(plan)
 }
 
-#[tracing::instrument]
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ContentUpdateApplyResult {
+    Queued {
+        job: crate::install::InstallJobSnapshot,
+    },
+    Completed {
+        snapshot: InstanceContentSnapshot,
+    },
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn apply_content_update_plan(
     plan_id: &str,
     resolutions: Vec<ContentUpdateResolution>,
-) -> crate::Result<InstanceContentSnapshot> {
+) -> crate::Result<ContentUpdateApplyResult> {
+    let state = State::get().await?;
+    if let Some(job) =
+        crate::install::runner::content_plan_job(plan_id, &state).await?
+    {
+        return Ok(ContentUpdateApplyResult::Queued { job });
+    }
     let plan = CONTENT_UPDATE_PLANS
         .get(plan_id)
         .map(|entry| entry.clone())
@@ -233,18 +288,31 @@ pub async fn apply_content_update_plan(
                 "The content update plan has expired".to_string(),
             )
         })?;
-    let state = State::get().await?;
-    let current_revision = crate::state::instances::adapters::sqlite::content_rows::get_applied_content_set(
-		&plan.instance_id,
-		&state.pool,
-	)
-	.await?
-	.ok_or_else(|| {
-		crate::ErrorKind::InputError(
-			"Instance has no applied content set".to_string(),
-		)
-	})?
-	.revision;
+    if plan.scope == ContentUpdateScope::Pack {
+        if !resolutions.is_empty() {
+            return Err(crate::ErrorKind::InputError(
+                "Pack updates do not accept per-file override resolutions"
+                    .into(),
+            )
+            .into());
+        }
+        let job =
+            crate::install::runner::queue_content_update_plan(&plan).await?;
+        CONTENT_UPDATE_PLANS.remove(plan_id);
+        return Ok(ContentUpdateApplyResult::Queued { job });
+    }
+
+    let current_revision = crate::state::instances::adapters::sqlite::content_sets::get_applied_content_set(
+        &plan.instance_id,
+        &state.pool,
+    )
+    .await?
+    .ok_or_else(|| {
+        crate::ErrorKind::InputError(
+            "Instance has no applied content set".to_string(),
+        )
+    })?
+    .revision;
     if let Err(error) =
         ensure_update_plan_revision(plan.revision, current_revision)
     {
@@ -264,55 +332,225 @@ pub async fn apply_content_update_plan(
         }
     }
 
-    if plan.scope == ContentUpdateScope::Pack {
-        if let Some(action) = plan.actions.first() {
-            match action.provider {
-                ContentProvider::Modrinth => {
-                    super::projects::update_managed_modrinth_version(
-                        &plan.instance_id,
-                        &action.target_release_id,
-                    )
-                    .await?;
-                }
-                ContentProvider::CurseForge => {
-                    let file_id = action
-                        .target_release_id
-                        .parse::<u32>()
-                        .map_err(|_| {
-                            crate::ErrorKind::InputError(
-                                "The planned CurseForge file ID is invalid"
-                                    .to_string(),
-                            )
-                        })?;
-                    crate::install::runner::update_managed_curseforge_modpack(
-                        plan.instance_id.clone(),
-                        file_id,
-                    )
-                    .await?;
-                }
-                ContentProvider::McArchive => {
-                    return Err(crate::ErrorKind::InputError(
-                        "MCArchive does not support automatic pack updates"
-                            .to_string(),
-                    )
-                    .into());
-                }
-                ContentProvider::Local => {}
-            }
-        }
-    } else {
-        for action in &plan.actions {
-            super::projects::switch_content_entry_version(
-                &plan.instance_id,
-                &action.content_id,
-                &action.target_release_id,
-            )
-            .await?;
-        }
+    for action in &plan.actions {
+        super::projects::switch_content_entry_version(
+            &plan.instance_id,
+            &action.content_id,
+            &action.target_release_id,
+            None,
+        )
+        .await?;
     }
 
     CONTENT_UPDATE_PLANS.remove(plan_id);
-    crate::state::get_content_snapshot(&plan.instance_id, false, &state).await
+    Ok(ContentUpdateApplyResult::Completed {
+        snapshot: crate::state::get_content_snapshot(
+            &plan.instance_id,
+            false,
+            &state,
+        )
+        .await?,
+    })
+}
+
+pub(crate) async fn resolve_content_change_actions(
+    instance_id: &str,
+    intent: &crate::install::ContentChangeIntent,
+) -> crate::Result<Vec<crate::install::ContentChangeAction>> {
+    use crate::install::{
+        ContentChangeIntent, ContentChangeOperation, ContentChangeTarget,
+    };
+
+    match intent {
+        ContentChangeIntent::UpdateOne {
+            content_id,
+            target_release_id: Some(target_release_id),
+        } => Ok(vec![
+            resolve_content_change_action(
+                instance_id,
+                &ContentChangeTarget {
+                    content_id: content_id.clone(),
+                    target_release_id: target_release_id.clone(),
+                },
+                ContentChangeOperation::Update,
+            )
+            .await?,
+        ]),
+        ContentChangeIntent::UpdateOne {
+            content_id,
+            target_release_id: None,
+        } => {
+            let mut plan = plan_content_updates_with_refresh(
+                instance_id,
+                ContentUpdateScope::Item,
+                Some(content_id),
+                false,
+            )
+            .await?;
+            if plan.actions.is_empty() {
+                CONTENT_UPDATE_PLANS.remove(&plan.id);
+                plan = plan_content_updates_with_refresh(
+                    instance_id,
+                    ContentUpdateScope::Item,
+                    Some(content_id),
+                    true,
+                )
+                .await?;
+            }
+            CONTENT_UPDATE_PLANS.remove(&plan.id);
+            let mut actions = Vec::with_capacity(plan.actions.len());
+            for action in plan.actions {
+                actions.push(
+                    resolve_content_change_action(
+                        instance_id,
+                        &ContentChangeTarget {
+                            content_id: action.content_id,
+                            target_release_id: action.target_release_id,
+                        },
+                        ContentChangeOperation::Update,
+                    )
+                    .await?,
+                );
+            }
+            if actions.is_empty() {
+                return Err(crate::ErrorKind::InputError(
+                    "The selected content has no available update".to_string(),
+                )
+                .into());
+            }
+            Ok(actions)
+        }
+        ContentChangeIntent::UpdateSelected { targets } => {
+            if targets.is_empty() {
+                return Err(crate::ErrorKind::InputError(
+                    "At least one content item must be selected".to_string(),
+                )
+                .into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut actions = Vec::with_capacity(targets.len());
+            for target in targets {
+                if !seen.insert(target.content_id.as_str()) {
+                    return Err(crate::ErrorKind::InputError(format!(
+                        "Content {} was selected more than once",
+                        target.content_id
+                    ))
+                    .into());
+                }
+                actions.push(
+                    resolve_content_change_action(
+                        instance_id,
+                        target,
+                        ContentChangeOperation::Update,
+                    )
+                    .await?,
+                );
+            }
+            Ok(actions)
+        }
+        ContentChangeIntent::UpdateAllUserAdded => {
+            let mut plan = plan_content_updates_with_refresh(
+                instance_id,
+                ContentUpdateScope::UserAdded,
+                None,
+                false,
+            )
+            .await?;
+            if plan.actions.is_empty() {
+                CONTENT_UPDATE_PLANS.remove(&plan.id);
+                plan = plan_content_updates_with_refresh(
+                    instance_id,
+                    ContentUpdateScope::UserAdded,
+                    None,
+                    true,
+                )
+                .await?;
+            }
+            CONTENT_UPDATE_PLANS.remove(&plan.id);
+            let mut actions = Vec::with_capacity(plan.actions.len());
+            for action in plan.actions {
+                actions.push(
+                    resolve_content_change_action(
+                        instance_id,
+                        &ContentChangeTarget {
+                            content_id: action.content_id,
+                            target_release_id: action.target_release_id,
+                        },
+                        ContentChangeOperation::Update,
+                    )
+                    .await?,
+                );
+            }
+            Ok(actions)
+        }
+        ContentChangeIntent::SwitchVersion {
+            content_id,
+            target_release_id,
+        } => Ok(vec![
+            resolve_content_change_action(
+                instance_id,
+                &ContentChangeTarget {
+                    content_id: content_id.clone(),
+                    target_release_id: target_release_id.clone(),
+                },
+                ContentChangeOperation::SwitchVersion,
+            )
+            .await?,
+        ]),
+    }
+}
+
+async fn resolve_content_change_action(
+    instance_id: &str,
+    target: &crate::install::ContentChangeTarget,
+    operation: crate::install::ContentChangeOperation,
+) -> crate::Result<crate::install::ContentChangeAction> {
+    let current = super::projects::content_mutation_target(
+        instance_id,
+        &target.content_id,
+    )
+    .await?;
+    let provider = current.provider.ok_or_else(|| {
+        crate::ErrorKind::InputError(format!(
+            "Content {} is not linked to a supported provider",
+            target.content_id
+        ))
+    })?;
+    if !matches!(
+        provider,
+        ContentProvider::Modrinth | ContentProvider::CurseForge
+    ) {
+        return Err(crate::ErrorKind::InputError(format!(
+            "Provider {} does not support content version changes",
+            provider.as_str()
+        ))
+        .into());
+    }
+    let project_id = current.provider_project_id.ok_or_else(|| {
+        crate::ErrorKind::InputError(format!(
+            "Content {} has no provider project ID",
+            target.content_id
+        ))
+    })?;
+
+    Ok(crate::install::ContentChangeAction {
+        content_id: target.content_id.clone(),
+        operation,
+        provider,
+        project_id: Some(project_id),
+        expected_release_id: current.provider_release_id,
+        target_release_id: target.target_release_id.clone(),
+        final_relative_path: current.relative_path.clone(),
+        relative_path: current.relative_path,
+        current_provider_file_name: None,
+        target_provider_file_name: None,
+        files: Vec::new(),
+        dependencies: Vec::new(),
+        modrinth_plan: None,
+        status: crate::install::ContentChangeActionStatus::Pending,
+        error: None,
+        completed: false,
+    })
 }
 
 fn update_action(
@@ -377,7 +615,7 @@ fn ensure_update_plan_revision(
     .into())
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_linked_modpack_content(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
@@ -392,7 +630,7 @@ pub async fn get_linked_modpack_content(
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_dependencies_as_content_items(
     dependencies: Vec<Dependency>,
     cache_behaviour: Option<CacheBehaviour>,
@@ -401,13 +639,13 @@ pub async fn get_dependencies_as_content_items(
     crate::state::dependencies_to_content_items(
         &dependencies,
         cache_behaviour,
-        &state.pool,
+        state.cache_pool(),
         &state.api_semaphore,
     )
     .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_linked_modpack_info(
     instance_id: &str,
     cache_behaviour: Option<CacheBehaviour>,
@@ -461,6 +699,11 @@ mod tests {
         file_id: Option<&str>,
     ) -> InstanceContentSnapshotItem {
         InstanceContentSnapshotItem {
+            resource_update: None,
+            artifact_ref: None,
+            compatibility: None,
+            resource_id: None,
+            pack_resource_id: None,
             file_id: file_id.map(str::to_string),
             entry_id: entry_id.map(str::to_string),
             member_id: member_id.map(str::to_string),

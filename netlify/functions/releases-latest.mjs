@@ -1,27 +1,64 @@
-// Netlify Function：转发最新版本元数据。
-// 客户端直连 CNB 会被 CORS 拦截（CNB 只放行 docs.cnb.cool），
-// 由本站服务器代为拉取（服务器无 CORS 限制），每次请求实时转发。
-const CNB_URL =
-	'https://cnb.cool/axlmc/Axolotl/-/git/raw/main/apps/website/releases/latest.json'
+// Starlight's update manifest contains updater archives and Debian packages.
+// Resolve the complete installer names from this fork's own release catalog.
+const repository = 'StarLight-Server/Starlight_Launcher'
 
-export default async () => {
-	try {
-		const response = await fetch(CNB_URL, {
-			headers: { 'User-Agent': 'Axolotl-Website' },
-			signal: AbortSignal.timeout(8000),
-		})
-		if (!response.ok) {
-			return new Response(`CNB source returned ${response.status}`, { status: 502 })
-		}
-		return new Response(await response.text(), {
-			headers: {
-				'Content-Type': 'application/json',
-				// 浏览器不缓存（每次访问实时请求），Netlify CDN 边缘缓存 5 分钟
-				// 以节省 Function 调用额度；错误响应不缓存。
-				'Cache-Control': 'public, max-age=0, s-maxage=300',
-			},
-		})
-	} catch (error) {
-		return new Response(`Failed to fetch release metadata: ${error.message}`, { status: 502 })
-	}
+async function load(url) {
+    const response = await fetch(url, {
+        headers: { 'User-Agent': 'Starlight-Website' },
+        signal: AbortSignal.timeout(8000),
+    })
+    if (!response.ok) throw new Error('Release source returned ' + response.status)
+    return response.json()
+}
+
+async function assets(channel) {
+    if (channel === 'release') {
+        return load(
+            'https://raw.githubusercontent.com/' +
+                repository +
+                '/main/apps/website/releases/latest.json',
+        )
+    }
+    const releases = await load(
+        'https://api.github.com/repos/' + repository + '/releases?per_page=50',
+    )
+    const beta = releases.find((release) => !release.draft && release.prerelease)
+    if (!beta) throw new Error('No published prerelease')
+    return { tag_name: beta.tag_name, assets: beta.assets.map((asset) => asset.name) }
+}
+
+export default async (request) => {
+    const channel = new URL(request.url).searchParams.get('channel') ?? 'release'
+    if (!['release', 'beta'].includes(channel))
+        return new Response('Unknown channel', { status: 400 })
+    try {
+        const [release, manifest] = await Promise.all([
+            assets(channel),
+            load('https://skin.starlight.cool/starlight/launcher/latest?channel=' + channel).catch(
+                () => null,
+            ),
+        ])
+        const { tag_name, assets: names } = release
+        if (!/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag_name) || !Array.isArray(names)) {
+            throw new Error('Invalid release metadata')
+        }
+        const hosted = {}
+        if (tag_name === 'v' + manifest?.version) {
+            const prefix =
+                'https://skin.starlight.cool/starlight/launcher/files/' + manifest.version + '/'
+            for (const { url } of Object.values(manifest.apt ?? {})) {
+                if (typeof url !== 'string' || !url.startsWith(prefix)) continue
+                const name = decodeURIComponent(url.split('/').at(-1))
+                if (name.endsWith('.deb') && names.includes(name)) hosted[name] = url
+            }
+        }
+        return Response.json(
+            { tag_name, assets: names, hosted },
+            {
+                headers: { 'Cache-Control': 'public, max-age=0, s-maxage=300' },
+            },
+        )
+    } catch {
+        return new Response('Release metadata unavailable', { status: 502 })
+    }
 }

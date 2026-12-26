@@ -4,7 +4,9 @@ import DownloadIcon from '@modrinth/assets/icons/download.svg?component'
 import HamburgerIcon from '@modrinth/assets/icons/hamburger.svg?component'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?component'
 import XIcon from '@modrinth/assets/icons/x.svg?component'
-import ButtonStyled from '@modrinth/ui/src/components/base/ButtonStyled.vue'
+import { NuxtLink } from '#components'
+import ButtonLink from '@modrinth/ui/src/components/base/buttons/ButtonLink.vue'
+import IconButton from '@modrinth/ui/src/components/base/buttons/IconButton.vue'
 import { defineMessages, useVIntl } from '@modrinth/ui/src/composables/i18n.ts'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -39,7 +41,7 @@ onBeforeUnmount(() => {
 })
 
 const messages = defineMessages({
-	home: { id: 'axolotl-site.navigation.home', defaultMessage: 'Axolotl Launcher home' },
+	home: { id: 'axolotl-site.navigation.home', defaultMessage: 'Starlight Launcher home' },
 	primary: { id: 'axolotl-site.navigation.primary', defaultMessage: 'Primary navigation' },
 	mobile: { id: 'axolotl-site.navigation.mobile', defaultMessage: 'Mobile navigation' },
 	features: { id: 'axolotl-site.navigation.features', defaultMessage: 'Features' },
@@ -64,70 +66,74 @@ function openSettings() {
 </script>
 
 <template>
-	<header class="absolute top-0 left-0 w-full z-40 pointer-events-none">
+	<header class="pointer-events-none absolute left-0 top-0 z-40 w-full">
 		<div class="header-inner">
 			<NuxtLink
 				to="/"
 				:aria-label="formatMessage(messages.home)"
-				class="w-fit no-underline button-animation"
+				class="button-animation w-fit no-underline"
 			>
 				<AxolotlWordmark />
 			</NuxtLink>
 
 			<nav
-				class="desktop-navigation hidden lg:flex items-center gap-1 pointer-events-auto"
+				class="desktop-navigation pointer-events-auto hidden items-center gap-1 lg:flex"
 				:aria-label="formatMessage(messages.primary)"
 			>
-				<ButtonStyled type="transparent">
-					<NuxtLink to="/#features">{{ formatMessage(messages.features) }}</NuxtLink>
-				</ButtonStyled>
-				<ButtonStyled type="transparent">
-					<NuxtLink to="/#faq">{{ formatMessage(messages.faq) }}</NuxtLink>
-				</ButtonStyled>
-				<ButtonStyled type="transparent">
-					<NuxtLink to="/changelog">{{ formatMessage(messages.changelog) }}</NuxtLink>
-				</ButtonStyled>
-				<ButtonStyled type="transparent">
-					<NuxtLink to="/terms">{{ formatMessage(messages.terms) }}</NuxtLink>
-				</ButtonStyled>
-				<ButtonStyled type="transparent">
-					<NuxtLink to="/privacy">{{ formatMessage(messages.privacy) }}</NuxtLink>
-				</ButtonStyled>
-				<ButtonStyled type="transparent">
-					<a href="https://github.com/Mystic-Stars/Axolotl" target="_blank" rel="noopener">
-						<GithubIcon aria-hidden="true" />
-						{{ formatMessage(messages.openSource) }}
-					</a>
-				</ButtonStyled>
+				<ButtonLink type="quiet" :as="NuxtLink" to="/#features">{{
+					formatMessage(messages.features)
+				}}</ButtonLink>
+				<ButtonLink type="quiet" :as="NuxtLink" to="/#faq">{{
+					formatMessage(messages.faq)
+				}}</ButtonLink>
+				<ButtonLink type="quiet" :as="NuxtLink" to="/changelog">{{
+					formatMessage(messages.changelog)
+				}}</ButtonLink>
+				<ButtonLink type="quiet" :as="NuxtLink" to="/terms">{{
+					formatMessage(messages.terms)
+				}}</ButtonLink>
+				<ButtonLink type="quiet" :as="NuxtLink" to="/privacy">{{
+					formatMessage(messages.privacy)
+				}}</ButtonLink>
+				<ButtonLink
+					type="quiet"
+					href="https://github.com/StarLight-Server/Starlight_Launcher"
+					target="_blank"
+					rel="noopener"
+				>
+					<GithubIcon aria-hidden="true" />
+					{{ formatMessage(messages.openSource) }}
+				</ButtonLink>
 			</nav>
 
-			<div class="header-actions flex items-center gap-1 pointer-events-auto">
-				<ButtonStyled class="desktop-download hidden lg:flex" color="brand">
-					<a href="#download">
-						<DownloadIcon aria-hidden="true" />
-						{{ formatMessage(messages.download) }}
-					</a>
-				</ButtonStyled>
-				<ButtonStyled circular type="transparent">
-					<button :aria-label="formatMessage(messages.openSettings)" @click="openSettings">
-						<SettingsIcon aria-hidden="true" />
-					</button>
-				</ButtonStyled>
-				<ButtonStyled
+			<div class="header-actions pointer-events-auto flex items-center gap-1">
+				<ButtonLink
+					type="colored"
+					class="desktop-download hidden lg:flex"
+					color="brand"
+					href="/#download"
+				>
+					<DownloadIcon aria-hidden="true" />
+					{{ formatMessage(messages.download) }}
+				</ButtonLink>
+				<IconButton
+					type="quiet"
+					:label="formatMessage(messages.openSettings)"
+					@click="openSettings"
+				>
+					<SettingsIcon aria-hidden="true" />
+				</IconButton>
+				<IconButton
 					ref="mobileMenuButtonRef"
 					class="hidden max-lg:flex"
-					circular
-					type="transparent"
+					type="quiet"
+					:label="formatMessage(mobileMenuOpen ? messages.closeMenu : messages.openMenu)"
+					:aria-expanded="mobileMenuOpen"
+					@click="mobileMenuOpen = !mobileMenuOpen"
 				>
-					<button
-						:aria-label="formatMessage(mobileMenuOpen ? messages.closeMenu : messages.openMenu)"
-						:aria-expanded="mobileMenuOpen"
-						@click="mobileMenuOpen = !mobileMenuOpen"
-					>
-						<XIcon v-if="mobileMenuOpen" aria-hidden="true" />
-						<HamburgerIcon v-else aria-hidden="true" />
-					</button>
-				</ButtonStyled>
+					<XIcon v-if="mobileMenuOpen" aria-hidden="true" />
+					<HamburgerIcon v-else aria-hidden="true" />
+				</IconButton>
 			</div>
 		</div>
 
@@ -154,14 +160,14 @@ function openSettings() {
 					{{ formatMessage(messages.privacy) }}
 				</NuxtLink>
 				<a
-					href="https://github.com/Mystic-Stars/Axolotl"
+					href="https://github.com/StarLight-Server/Starlight_Launcher"
 					target="_blank"
 					rel="noopener"
 					@click="mobileMenuOpen = false"
 				>
 					{{ formatMessage(messages.openSource) }}
 				</a>
-				<a class="mobile-download" href="#download" @click="mobileMenuOpen = false">
+				<a class="mobile-download" href="/#download" @click="mobileMenuOpen = false">
 					<DownloadIcon aria-hidden="true" />
 					{{ formatMessage(messages.download) }}
 				</a>
@@ -187,7 +193,7 @@ function openSettings() {
 	grid-row: 2;
 	justify-content: center;
 
-	:deep(.button) {
+	:deep([data-button]) {
 		min-height: 2.25rem;
 		border-radius: 0;
 		color: var(--color-secondary);
@@ -241,7 +247,7 @@ function openSettings() {
 		justify-content: center;
 		margin-top: 0.25rem;
 		background: var(--color-brand);
-		color: var(--color-on-brand);
+		color: var(--color-accent-contrast);
 	}
 }
 

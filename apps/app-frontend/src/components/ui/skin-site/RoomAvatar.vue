@@ -57,7 +57,7 @@ watch(
 			class="h-full w-full object-cover"
 			decoding="async"
 		/>
-		<span v-else-if="loading" class="text-[10px] text-secondary">…</span>
+		<span v-else-if="loading" class="text-[10px] text-[var(--color-text-tertiary)]">…</span>
 		<span v-else class="select-none">#</span>
 	</div>
 </template>

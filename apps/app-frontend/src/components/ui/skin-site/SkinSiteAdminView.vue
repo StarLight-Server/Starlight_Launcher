@@ -134,7 +134,7 @@ const current = ref<AdminKey>('summary')
 	<div class="flex h-full min-h-0 flex-col gap-4">
 		<button
 			type="button"
-			class="flex w-fit items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+			class="flex w-fit items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 			@click="emit('back')"
 		>
 			← {{ formatMessage(messages.back) }}
@@ -144,14 +144,14 @@ const current = ref<AdminKey>('summary')
 			v-if="!hasAdminAccess"
 			class="flex flex-col gap-1 rounded-xl border border-solid border-surface-5 bg-bg-raised p-6"
 		>
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.noAccess) }}</h2>
-			<p class="m-0 text-sm text-secondary">{{ formatMessage(messages.noAccessHint) }}</p>
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.noAccess) }}</h2>
+			<p class="m-0 text-sm text-[var(--color-text-tertiary)]">{{ formatMessage(messages.noAccessHint) }}</p>
 		</div>
 
 		<div v-else class="flex min-h-0 flex-1 gap-4">
 			<nav class="flex w-48 shrink-0 flex-col gap-3 overflow-y-auto">
 				<div v-for="group in navGroups" :key="group.id" class="flex flex-col gap-1">
-					<span class="px-2 text-[10px] font-bold tracking-wide text-secondary uppercase">
+					<span class="px-2 text-[10px] font-bold tracking-wide text-[var(--color-text-tertiary)] uppercase">
 						{{ group.label }}
 					</span>
 					<button
@@ -161,8 +161,8 @@ const current = ref<AdminKey>('summary')
 						class="rounded-lg px-2 py-1.5 text-left text-xs font-semibold transition-colors"
 						:class="
 							current === item.key
-								? 'bg-brand text-contrast'
-								: 'text-secondary hover:bg-button-bg hover:text-contrast'
+								? 'bg-brand text-[var(--color-text-primary)]'
+								: 'text-[var(--color-text-tertiary)] hover:bg-surface-4 hover:text-[var(--color-text-primary)]'
 						"
 						@click="current = item.key"
 					>
@@ -187,7 +187,7 @@ const current = ref<AdminKey>('summary')
 				<AdminWikiPage v-else-if="current === 'wiki'" />
 				<AdminDownloadsPage v-else-if="current === 'downloads'" />
 				<AdminDonationsPage v-else-if="current === 'donations' && hasWebAdmin" />
-				<p v-else class="m-0 text-sm text-secondary">{{ current }}</p>
+				<p v-else class="m-0 text-sm text-[var(--color-text-tertiary)]">{{ current }}</p>
 			</section>
 		</div>
 	</div>

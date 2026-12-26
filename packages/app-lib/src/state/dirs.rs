@@ -1,13 +1,29 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Theseus directory information
 use crate::LoadingBarType;
 use crate::event::emit::{emit_loading, init_loading};
 use crate::state::LAUNCHER_STATE;
-use crate::state::{JavaVersion, Settings};
+use crate::state::store::derived_db::{DerivedDb, FILE_NAME};
+use crate::state::store::discovered_javas::{
+    DiscoveredJavaRecord, DiscoveredJavas,
+};
+use crate::state::store::pending_backup_repository_cleanups::{
+    CleanupRecord, PendingBackupRepositoryCleanups,
+};
+use crate::state::store::{Collection as _, Handle, atom};
+use crate::state::{Settings, documents};
 use crate::util::fetch::IoSemaphore;
+use chrono::Utc;
 use dashmap::DashSet;
+use sqlx::SqlitePool;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::fs;
+use tokio::io::AsyncWriteExt;
 
 pub const CACHES_FOLDER_NAME: &str = "caches";
 pub const LAUNCHER_LOGS_FOLDER_NAME: &str = "launcher_logs";
@@ -23,7 +39,237 @@ pub struct DirectoryInfo {
     pub app_identifier: String,
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DirectoryMoveWarning {
+    pub id: uuid::Uuid,
+    pub source: String,
+    pub destination: String,
+    pub missing_folders: Vec<&'static str>,
+}
+
+async fn create_move_destination<'a>(
+    destination: &'a Path,
+    created: &mut Vec<&'a Path>,
+) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    for directory in destination
+        .ancestors()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        match fs::metadata(directory).await {
+            Ok(metadata) if metadata.is_dir() => break,
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    ErrorKind::NotADirectory,
+                    format!("{} is not a directory", directory.display()),
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                missing.push(directory);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    for directory in missing.into_iter().rev() {
+        match fs::create_dir(directory).await {
+            Ok(()) => created.push(directory),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                if !fs::metadata(directory).await?.is_dir() {
+                    return Err(std::io::Error::new(
+                        ErrorKind::NotADirectory,
+                        format!("{} is not a directory", directory.display()),
+                    ));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+async fn prepare_move_destination(destination: &Path) -> crate::Result<()> {
+    let mut created = Vec::new();
+    let result = async {
+        create_move_destination(destination, &mut created).await?;
+        let probe = destination
+            .join(format!(".axolotl-directory-move-{}", uuid::Uuid::new_v4()));
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+            .await?;
+        let written = async {
+            file.write_all(b"test").await?;
+            file.flush().await
+        }
+        .await;
+        drop(file);
+        let removed = fs::remove_file(&probe).await;
+        written.and(removed)
+    }
+    .await;
+
+    if let Err(error) = result {
+        for directory in created.into_iter().rev() {
+            if let Err(cleanup_error) = fs::remove_dir(directory).await
+                && !matches!(
+                    cleanup_error.kind(),
+                    ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+                )
+            {
+                tracing::warn!(
+                    path = %directory.display(),
+                    %cleanup_error,
+                    "Failed to remove a newly created migration directory"
+                );
+            }
+        }
+        return Err(crate::ErrorKind::DirectoryMoveError(format!(
+            "Cannot prepare the launcher data directory at {}: {error}",
+            destination.display()
+        ))
+        .into());
+    }
+    Ok(())
+}
+
+async fn prepare_directory_move(
+    source: &Path,
+    destination: &Path,
+) -> crate::Result<bool> {
+    crate::util::io::create_dir_all(destination).await?;
+    match crate::util::io::metadata(source).await {
+        Ok(metadata) if metadata.is_dir() => Ok(true),
+        Ok(_) => Err(crate::ErrorKind::DirectoryMoveError(format!(
+            "The old launcher storage path is not a directory: {}",
+            source.display()
+        ))
+        .into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A disconnected drive must not prevent switching to a new root.
+            // There is nothing to migrate, and creating the old path would
+            // either fail again or recreate directories on the wrong drive.
+            tracing::warn!(
+                path = %source.display(),
+                "Old launcher storage directory is missing; switching without migrating its files"
+            );
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+struct MovePath {
+    old: PathBuf,
+    new: PathBuf,
+    size: u64,
+}
+
+impl MovePath {
+    fn is_operation_file(&self, content_root: &Path) -> bool {
+        let profiles = content_root.join(INSTANCES_FOLDER_NAME);
+        let Ok(relative) = self.old.strip_prefix(profiles) else {
+            return false;
+        };
+        let mut parts = relative.iter().skip(1);
+        [".axolotl", "operations"].into_iter().all(|name| {
+            parts.next().is_some_and(|part| {
+                part == name
+                    || (cfg!(windows) && part.eq_ignore_ascii_case(name))
+            })
+        })
+    }
+
+    async fn copy_operation_file(
+        &self,
+        destination: &Path,
+        io_semaphore: &IoSemaphore,
+    ) -> crate::Result<()> {
+        let _permit = io_semaphore.0.acquire().await?;
+        let (Some(old_parent), Some(new_parent)) =
+            (self.old.parent(), self.new.parent())
+        else {
+            return Err(crate::ErrorKind::DirectoryMoveError(
+                "Recovery file has no parent directory".into(),
+            )
+            .into());
+        };
+        let parent = super::store::recovery_documents::owned_directory(
+            destination,
+            new_parent,
+        )
+        .await?;
+        if fs::canonicalize(old_parent).await? == parent {
+            return Err(crate::ErrorKind::DirectoryMoveError(format!(
+                "Recovery files share the same source and destination directory: {}",
+                parent.display()
+            )).into());
+        }
+        let metadata = fs::symlink_metadata(&self.old).await?;
+        if !metadata.is_file()
+            || crate::util::io::is_symlink_or_reparse(&metadata)
+        {
+            return Err(crate::ErrorKind::DirectoryMoveError(format!(
+                "Recovery path is not a regular file: {}",
+                self.old.display()
+            ))
+            .into());
+        }
+        let (temporary_file, temporary) =
+            tempfile::NamedTempFile::new_in(&parent)?.into_parts();
+        let mut source_file = fs::File::open(&self.old).await?;
+        let mut target_file = fs::File::from_std(temporary_file);
+        tokio::io::copy(&mut source_file, &mut target_file).await?;
+        target_file.sync_all().await?;
+        drop(target_file);
+        let name = self.new.file_name().ok_or_else(|| {
+            crate::ErrorKind::DirectoryMoveError(
+                "Recovery file has no destination name".into(),
+            )
+        })?;
+        crate::util::io::atomically_replace_file(
+            &temporary,
+            &parent.join(name),
+        )?;
+        #[cfg(unix)]
+        fs::File::open(&parent).await?.sync_all().await?;
+        Ok(())
+    }
+}
+
+async fn collect_directory_move_paths(
+    source: &Path,
+    destination: &Path,
+    paths: &mut Vec<MovePath>,
+    total_size: &mut u64,
+) -> crate::Result<bool> {
+    if !prepare_directory_move(source, destination).await? {
+        return Ok(false);
+    }
+
+    for entry_path in
+        crate::pack::import::get_all_subfiles(source, false).await?
+    {
+        let relative_path = entry_path.strip_prefix(source)?;
+        let new_path = destination.join(relative_path);
+        let path_size = entry_path.metadata().map(|x| x.len()).unwrap_or(0);
+
+        *total_size += path_size;
+
+        paths.push(MovePath {
+            old: entry_path,
+            new: new_path,
+            size: path_size,
+        });
+    }
+
+    Ok(true)
+}
+
 impl DirectoryInfo {
+    pub(crate) fn synced_options_dir(&self) -> std::path::PathBuf {
+        self.settings_dir.join(super::layout::SYNC_ROOT)
+    }
     pub fn global_handle_if_ready() -> Option<&'static Self> {
         LAUNCHER_STATE.get().map(|x| &x.directories)
     }
@@ -35,12 +281,17 @@ impl DirectoryInfo {
     // Get the settings directory
     // init() is not needed for this function
     pub fn initial_settings_dir_path(app_identifier: &str) -> Option<PathBuf> {
-        Self::env_path("THESEUS_CONFIG_DIR")
-            .or_else(|| Some(dirs::data_dir()?.join(app_identifier)))
+        Self::env_path("THESEUS_CONFIG_DIR").or_else(|| {
+            Some(
+                dirs::data_dir()?.join(crate::brand::app_data_dir_identifier(
+                    app_identifier,
+                )),
+            )
+        })
     }
 
     /// Get all paths needed for Theseus to operate properly
-    #[tracing::instrument]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn init(
         config_dir: Option<String>,
         app_identifier: &str,
@@ -68,15 +319,8 @@ impl DirectoryInfo {
 
     /// Get the Minecraft instance metadata directory
     #[inline]
-
     pub fn metadata_dir(&self) -> PathBuf {
         self.config_dir.join(METADATA_FOLDER_NAME)
-    }
-
-    /// Get the directory containing launcher-wide synced option files.
-    #[inline]
-    pub(crate) fn synced_options_dir(&self) -> PathBuf {
-        self.config_dir.join("synced-options")
     }
 
     /// Get the Minecraft java versions metadata directory
@@ -291,26 +535,59 @@ impl DirectoryInfo {
         self.config_dir.join(CACHES_FOLDER_NAME)
     }
 
+    pub fn databases_dir(&self) -> PathBuf {
+        super::layout::data(&self.settings_dir)
+    }
+
+    pub fn cache_db_dir(&self) -> PathBuf {
+        super::layout::cache(&self.settings_dir)
+    }
+
+    pub fn resource_cache_db(&self) -> PathBuf {
+        self.cache_db_dir().join(crate::resources::cache::FILE_NAME)
+    }
+
+    pub fn content_store_dir(&self) -> PathBuf {
+        self.caches_dir().join("content-store")
+    }
+
     /// Get path from environment variable
     #[inline]
     fn env_path(name: &str) -> Option<PathBuf> {
         std::env::var_os(name).map(PathBuf::from)
     }
 
-    #[tracing::instrument(skip(settings, exec, io_semaphore))]
-    pub async fn move_launcher_directory<'a, E>(
+    #[tracing::instrument(skip_all, level = "info")]
+    pub async fn move_launcher_directory(
         settings: &mut Settings,
-        exec: E,
+        handle: &Handle,
+        pool: &SqlitePool,
         io_semaphore: &IoSemaphore,
         app_identifier: &str,
-    ) -> crate::Result<()>
-    where
-        E: sqlx::Executor<'a, Database = sqlx::Sqlite> + Copy,
-    {
+    ) -> crate::Result<Option<DirectoryMoveWarning>> {
         let app_dir = DirectoryInfo::initial_settings_dir_path(app_identifier)
             .ok_or(crate::ErrorKind::FSError(
                 "Could not find valid config dir".to_string(),
             ))?;
+        Self::move_launcher_directory_at(
+            settings,
+            handle,
+            pool,
+            io_semaphore,
+            app_dir,
+        )
+        .await
+    }
+
+    pub(super) async fn move_launcher_directory_at(
+        settings: &mut Settings,
+        handle: &Handle,
+        pool: &SqlitePool,
+        io_semaphore: &IoSemaphore,
+        app_dir: PathBuf,
+    ) -> crate::Result<Option<DirectoryMoveWarning>> {
+        let mut directory_move_warning = None;
+        let mut copied_paths = Vec::new();
 
         if let Some(ref prev_custom_dir) = settings.prev_custom_dir {
             let prev_dir = PathBuf::from(prev_custom_dir);
@@ -319,25 +596,6 @@ impl DirectoryInfo {
                 .custom_dir
                 .as_ref()
                 .map_or_else(|| app_dir.clone(), PathBuf::from);
-
-            async fn is_dir_writable(
-                new_config_dir: &Path,
-            ) -> crate::Result<bool> {
-                let temp_path = new_config_dir.join(".tmp");
-                match fs::write(temp_path.clone(), "test").await {
-                    Ok(_) => {
-                        fs::remove_file(temp_path).await?;
-                        Ok(true)
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            "Error writing to new config dir: {}",
-                            e
-                        );
-                        Ok(false)
-                    }
-                }
-            }
 
             fn get_disk_usage(path: &Path) -> crate::Result<Option<u64>> {
                 let path = crate::util::io::canonicalize(path)?;
@@ -356,6 +614,15 @@ impl DirectoryInfo {
             let new_dir = move_dir.to_string_lossy().to_string();
 
             if prev_dir != move_dir {
+                crate::state::store::recovery_documents::import_legacy(
+                    pool, &app_dir,
+                )
+                .await?;
+                crate::state::store::recovery_documents::ensure_directory_move_supported(
+                    pool, &prev_dir,
+                )
+                .await?;
+                prepare_move_destination(&move_dir).await?;
                 let loader_bar_id = init_loading(
                     LoadingBarType::DirectoryMove {
                         old: prev_dir.clone(),
@@ -366,14 +633,6 @@ impl DirectoryInfo {
                 )
                 .await?;
 
-                if !is_dir_writable(&move_dir).await? {
-                    return Err(crate::ErrorKind::DirectoryMoveError(format!("Cannot move directory to {}: directory is not writable", move_dir.display())).into());
-                }
-
-                // If the user hasn't chosen a custom backup repository, the
-                // default one lives next to the launcher data. Move it along
-                // with the rest of the directory and queue a cleanup of the
-                // old copy on next startup.
                 if settings.backup_repository_path.is_none() {
                     let old_repository =
                         prev_dir.join("Backups").join("instances");
@@ -385,13 +644,13 @@ impl DirectoryInfo {
                     )
                     .await?
                     {
-                        sqlx::query(
-                            "INSERT INTO pending_backup_repository_cleanups (path, created_at)
-                             VALUES (?, unixepoch('subsec') * 1000)
-                             ON CONFLICT(path) DO UPDATE SET created_at = excluded.created_at",
+                        PendingBackupRepositoryCleanups::set(
+                            handle,
+                            &path.to_string_lossy().to_string(),
+                            Some(&CleanupRecord {
+                                created_at: Utc::now().timestamp_millis(),
+                            }),
                         )
-                        .bind(path.to_string_lossy().to_string())
-                        .execute(exec)
                         .await?;
                     }
                 }
@@ -402,58 +661,21 @@ impl DirectoryInfo {
                     METADATA_FOLDER_NAME,
                 ];
 
-                struct MovePath {
-                    old: PathBuf,
-                    new: PathBuf,
-                    size: u64,
-                }
-
-                async fn add_paths(
-                    source: &Path,
-                    destination: &Path,
-                    paths: &mut Vec<MovePath>,
-                    total_size: &mut u64,
-                ) -> crate::Result<()> {
-                    if !source.exists() {
-                        crate::util::io::create_dir_all(source).await?;
-                    }
-
-                    if !destination.exists() {
-                        crate::util::io::create_dir_all(destination).await?;
-                    }
-
-                    for entry_path in
-                        crate::pack::import::get_all_subfiles(source, false)
-                            .await?
-                    {
-                        let relative_path = entry_path.strip_prefix(source)?;
-                        let new_path = destination.join(relative_path);
-                        let path_size =
-                            entry_path.metadata().map(|x| x.len()).unwrap_or(0);
-
-                        *total_size += path_size;
-
-                        paths.push(MovePath {
-                            old: entry_path,
-                            new: new_path,
-                            size: path_size,
-                        });
-                    }
-
-                    Ok(())
-                }
-
                 let mut paths: Vec<MovePath> = vec![];
                 let mut total_size = 0;
+                let mut missing_folders = Vec::new();
 
-                for dir in MOVE_DIRS {
-                    add_paths(
+                for &dir in MOVE_DIRS {
+                    if !collect_directory_move_paths(
                         &prev_dir.join(dir),
                         &move_dir.join(dir),
                         &mut paths,
                         &mut total_size,
                     )
-                    .await?;
+                    .await?
+                    {
+                        missing_folders.push(dir);
+                    }
                     emit_loading(
                         &loader_bar_id,
                         10.0 / (MOVE_DIRS.len() as f64),
@@ -461,16 +683,61 @@ impl DirectoryInfo {
                     )?;
                 }
 
-                let paths_len = paths.len();
-
-                if crate::util::io::is_same_disk(&prev_dir, &move_dir)
-                    .unwrap_or(false)
+                let same_disk =
+                    crate::util::io::is_same_disk(&prev_dir, &move_dir)
+                        .unwrap_or(false);
+                if !same_disk
+                    && let Some(disk_usage) = get_disk_usage(&move_dir)?
+                    && total_size > disk_usage
                 {
+                    return Err(crate::ErrorKind::DirectoryMoveError(format!("Not enough space to move directory to {}: only {} bytes available", move_dir.display(), disk_usage)).into());
+                }
+
+                let paths_len = paths.len();
+                let (rename_paths, copies): (Vec<_>, Vec<_>) =
+                    paths.into_iter().partition(|path| {
+                        same_disk && !path.is_operation_file(&prev_dir)
+                    });
+                copied_paths = copies;
+
+                // Recovery records must remain readable at the source until the new root is committed.
+                futures::future::try_join_all(copied_paths.iter().map(
+                    |path| async {
+                        let result = if path.is_operation_file(&prev_dir) {
+                            path.copy_operation_file(&move_dir, io_semaphore)
+                                .await
+                        } else {
+                            crate::util::fetch::copy(
+                                &path.old,
+                                &path.new,
+                                io_semaphore,
+                            )
+                            .await
+                        };
+                        result.map_err(|error| {
+                            crate::ErrorKind::DirectoryMoveError(format!(
+                                "Failed to copy {} to {}: {error}",
+                                path.old.display(),
+                                path.new.display()
+                            ))
+                        })?;
+                        let progress = if same_disk {
+                            90.0 / paths_len as f64
+                        } else {
+                            path.size as f64 / total_size.max(1) as f64 * 90.0
+                        };
+                        let _ = emit_loading(&loader_bar_id, progress, None);
+                        Ok::<(), crate::Error>(())
+                    },
+                ))
+                .await?;
+
+                if !rename_paths.is_empty() {
                     let success_idxs = Arc::new(DashSet::new());
 
                     let loader_bar_id = Arc::new(&loader_bar_id);
                     let res =
-                        futures::future::try_join_all(paths.iter().enumerate().map(|(idx, x)| {
+                        futures::future::try_join_all(rename_paths.iter().enumerate().map(|(idx, x)| {
                             let loader_bar_id = loader_bar_id.clone();
                             let success_idxs = success_idxs.clone();
 
@@ -519,7 +786,7 @@ impl DirectoryInfo {
 
                     if let Err(e) = res {
                         for idx in success_idxs.iter() {
-                            let path = &paths[*idx.key()];
+                            let path = &rename_paths[*idx.key()];
 
                             let res =
                                 tokio::fs::rename(&path.new, &path.old).await;
@@ -535,150 +802,101 @@ impl DirectoryInfo {
 
                         return Err(e);
                     }
-                } else {
-                    if let Some(disk_usage) = get_disk_usage(&move_dir)?
-                        && total_size > disk_usage
-                    {
-                        return Err(crate::ErrorKind::DirectoryMoveError(format!("Not enough space to move directory to {}: only {} bytes available", app_dir.display(), disk_usage)).into());
-                    }
+                }
 
-                    let loader_bar_id = Arc::new(&loader_bar_id);
-                    futures::future::try_join_all(paths.iter().map(|x| {
-                        let loader_bar_id = loader_bar_id.clone();
-
-                        async move {
-                            crate::util::fetch::copy(
-                                &x.old,
-                                &x.new,
-                                io_semaphore,
-                            )
-                            .await.map_err(|e| { crate::Error::from(
-                                crate::ErrorKind::DirectoryMoveError(format!("Failed to move directory from {} to {}: {e:?}", x.old.display(), x.new.display())))
-                            })?;
-
-                            let _ = emit_loading(
-                                &loader_bar_id,
-                                ((x.size as f64) / (total_size as f64)) * 60.0,
-                                None,
-                            );
-
-                            Ok::<(), crate::Error>(())
+                let new_root =
+                    new_dir.trim_end_matches('/').trim_end_matches('\\');
+                crate::state::store::recovery_documents::move_authority(
+                    pool, &app_dir, &prev_dir, &move_dir,
+                )
+                .await?;
+                // Derived records stay under the original settings directory;
+                // only their Java executable paths follow the content move.
+                let derived = DerivedDb::open(
+                    super::layout::cache(&app_dir).join(FILE_NAME),
+                )
+                .await;
+                derived
+                    .write(async |derived_handle| {
+                        let mut unit = atom(derived_handle).await?;
+                        // A runtime is keyed by its path, so a moved install is
+                        // a new key: the old ones go first, so two that trade
+                        // places do not collide on the way.
+                        let moved: Vec<(String, String, DiscoveredJavaRecord)> =
+                            DiscoveredJavas::atom_get_all(&mut unit)
+                                .await?
+                                .into_iter()
+                                .filter(|(path, _)| {
+                                    path.starts_with(prev_custom_dir)
+                                })
+                                .map(|(path, record)| {
+                                    let target =
+                                        path.replace(prev_custom_dir, new_root);
+                                    (path, target, record)
+                                })
+                                .collect();
+                        for (old, _, _) in &moved {
+                            DiscoveredJavas::atom_set(&mut unit, old, None)
+                                .await?;
                         }
-                    }))
+                        for (_, target, record) in &moved {
+                            DiscoveredJavas::atom_set(
+                                &mut unit,
+                                target,
+                                Some(record),
+                            )
+                            .await?;
+                        }
+                        unit.commit().await
+                    })
                     .await?;
 
-                    futures::future::join_all(paths.iter().map(|x| {
-                        let loader_bar_id = loader_bar_id.clone();
-
-                        async move {
-                            let res = async {
-                                let _permit = io_semaphore.0.acquire().await?;
-                                crate::util::io::remove_file(&x.old).await?;
-
-                                emit_loading(
-                                    &loader_bar_id,
-                                    30.0 / paths_len as f64,
-                                    None,
-                                )?;
-
-                                Ok::<(), crate::Error>(())
-                            };
-
-                            if let Err(e) = res.await {
-                                tracing::warn!(
-                                    "Failed to remove old file {}: {}",
-                                    x.old.display(),
-                                    e
-                                );
-                            }
-                        }
-                    }))
-                    .await;
-                }
-
-                let java_versions = JavaVersion::get_all(exec).await?;
-                for java_version in java_versions {
-                    let new_java_path = java_version.path.replace(
-                        prev_custom_dir,
-                        new_dir.trim_end_matches('/').trim_end_matches('\\'),
-                    );
-                    if crate::util::jre::is_java_install_staging_path(
-                        Path::new(&new_java_path),
-                    ) {
-                        tracing::warn!(
-                            java = %new_java_path,
-                            "Dropping incomplete Java installation during directory migration"
-                        );
-                        JavaVersion::delete(&java_version.path, exec).await?;
-                        continue;
-                    }
-                    if new_java_path != java_version.path {
-                        JavaVersion::update_path(
-                            &java_version.path,
-                            &new_java_path,
-                            exec,
+                let moved = documents::java::move_installations(
+                    &documents::Documents::at(
+                        app_dir.join(documents::DIR_NAME),
+                        pool,
+                    ),
+                    prev_custom_dir,
+                    new_root,
+                    |path| {
+                        crate::util::jre::is_java_install_staging_path(
+                            Path::new(path),
                         )
-                        .await?;
-                    }
-                }
-                sqlx::query(
-                    "
-                    UPDATE discovered_javas
-                    SET path = replace(path, $1, $2)
-                    WHERE path LIKE $1 || '%'
-                    ",
+                    },
                 )
-                .bind(prev_custom_dir)
-                .bind(new_dir.trim_end_matches('/').trim_end_matches('\\'))
-                .execute(exec)
                 .await?;
+                for path in moved {
+                    tracing::warn!(
+                        java = %path,
+                        "Dropping incomplete Java installation during directory migration"
+                    );
+                }
 
                 let new_dir = new_dir
                     .trim_end_matches('/')
                     .trim_end_matches('\\')
                     .to_string();
                 let new_dir = new_dir.as_str();
-                sqlx::query!(
-                    "
-                    UPDATE instances
-                    SET icon_path = replace(icon_path, ?, ?)
-                    WHERE icon_path IS NOT NULL
-                    ",
+                let mut conn = pool.acquire().await?;
+                crate::state::instances::adapters::sqlite::stored_paths::rewrite_launcher_directory(
+                    &mut conn,
                     prev_custom_dir,
                     new_dir,
                 )
-                .execute(exec)
-                .await?;
-                sqlx::query!(
-                    "
-                    UPDATE instance_files
-                    SET icon_path = replace(icon_path, ?, ?)
-                    WHERE icon_path IS NOT NULL AND icon_path != ''
-                    ",
-                    prev_custom_dir,
-                    new_dir,
-                )
-                .execute(exec)
-                .await?;
-                sqlx::query!(
-                    "
-                    UPDATE instance_launch_overrides
-                    SET overrides = jsonb(json_set(
-                        overrides,
-                        '$.java_path',
-                        replace(json_extract(overrides, '$.java_path'), ?, ?)
-                    ))
-                    WHERE json_type(overrides, '$.java_path') = 'text'
-                    ",
-                    prev_custom_dir,
-                    new_dir,
-                )
-                .execute(exec)
                 .await?;
                 crate::state::instances::adapters::sqlite::config_sync_rows::mark_all_config_dirty(
-                    exec,
+                    &mut *conn,
                 )
                 .await?;
+
+                if !missing_folders.is_empty() {
+                    directory_move_warning = Some(DirectoryMoveWarning {
+                        id: uuid::Uuid::new_v4(),
+                        source: prev_dir.to_string_lossy().into_owned(),
+                        destination: move_dir.to_string_lossy().into_owned(),
+                        missing_folders,
+                    });
+                }
             }
 
             settings.custom_dir = Some(new_dir);
@@ -689,9 +907,204 @@ impl DirectoryInfo {
             settings.custom_dir = Some(app_dir.to_string_lossy().to_string());
         }
 
-        settings.update(exec).await?;
+        settings.update_launcher_directory(handle).await?;
 
-        Ok(())
+        futures::future::join_all(copied_paths.iter().map(|path| async {
+            let result = async {
+                let _permit = io_semaphore.0.acquire().await?;
+                crate::util::io::remove_file(&path.old).await?;
+                Ok::<(), crate::Error>(())
+            }
+            .await;
+            if let Err(error) = result {
+                tracing::warn!(path = %path.old.display(), %error, "Failed to remove old file after directory migration");
+            }
+        }))
+        .await;
+
+        Ok(directory_move_warning)
+    }
+}
+
+#[cfg(test)]
+mod directory_move_tests {
+    use super::{
+        collect_directory_move_paths, prepare_directory_move,
+        prepare_move_destination,
+    };
+
+    #[tokio::test]
+    async fn migration_preflight_creates_a_missing_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        let destination = temp.path().join("new/storage");
+
+        prepare_move_destination(&destination).await.unwrap();
+
+        assert!(destination.is_dir());
+        assert!(
+            tokio::fs::read_dir(destination)
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn directory_move_stages_recovery_files_without_consuming_the_source()
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let relative = "profiles/first/.axolotl/operations/record.json";
+        let path = super::MovePath {
+            old: source.join(relative),
+            new: destination.join(relative),
+            size: 6,
+        };
+        tokio::fs::create_dir_all(path.old.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::create_dir(&destination).await.unwrap();
+        tokio::fs::write(&path.old, b"record").await.unwrap();
+
+        assert!(path.is_operation_file(&source));
+        let io = super::IoSemaphore(tokio::sync::Semaphore::new(1));
+        for _ in 0..2 {
+            path.copy_operation_file(&destination, &io).await.unwrap();
+            assert_eq!(tokio::fs::read(&path.old).await.unwrap(), b"record");
+            assert_eq!(tokio::fs::read(&path.new).await.unwrap(), b"record");
+        }
+    }
+
+    #[tokio::test]
+    async fn migration_preflight_preserves_existing_temporary_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let existing = temp.path().join(".tmp");
+        tokio::fs::write(&existing, b"keep this file")
+            .await
+            .unwrap();
+
+        prepare_move_destination(temp.path()).await.unwrap();
+
+        assert_eq!(tokio::fs::read(existing).await.unwrap(), b"keep this file");
+    }
+
+    #[tokio::test]
+    async fn migration_preflight_reports_an_occupied_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        let destination = temp.path().join("existing-file");
+        tokio::fs::write(&destination, b"existing data")
+            .await
+            .unwrap();
+
+        let error = prepare_move_destination(&destination)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains(destination.to_string_lossy().as_ref()),
+            "{error}"
+        );
+        assert!(error.contains("not a directory"), "{error}");
+        assert_eq!(
+            tokio::fs::read(destination).await.unwrap(),
+            b"existing data"
+        );
+    }
+
+    #[tokio::test]
+    async fn missing_old_storage_does_not_block_switching_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing_root = temp.path().join("disconnected-drive");
+        let new_root = temp.path().join("new-storage");
+
+        for folder in ["caches", "profiles", "meta"] {
+            let destination = new_root.join(folder);
+            assert!(
+                !prepare_directory_move(
+                    &missing_root.join(folder),
+                    &destination
+                )
+                .await
+                .unwrap()
+            );
+            assert!(destination.is_dir());
+        }
+        assert!(!missing_root.exists(), "never recreate the old storage");
+    }
+
+    #[tokio::test]
+    async fn move_plan_distinguishes_missing_folders_from_empty_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        tokio::fs::create_dir_all(source.join("caches"))
+            .await
+            .unwrap();
+        tokio::fs::create_dir_all(source.join("profiles"))
+            .await
+            .unwrap();
+        let profile = source.join("profiles/instance.json");
+        tokio::fs::write(&profile, b"instance").await.unwrap();
+
+        let mut paths = Vec::new();
+        let mut bytes = 0;
+        let mut missing = Vec::new();
+        for folder in ["caches", "profiles", "meta"] {
+            if !collect_directory_move_paths(
+                &source.join(folder),
+                &destination.join(folder),
+                &mut paths,
+                &mut bytes,
+            )
+            .await
+            .unwrap()
+            {
+                missing.push(folder);
+            }
+        }
+        assert_eq!(missing, ["meta"]);
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].old, profile);
+        assert_eq!(paths[0].new, destination.join("profiles/instance.json"));
+        assert_eq!(bytes, b"instance".len() as u64);
+        assert!(destination.join("meta").is_dir());
+    }
+
+    #[tokio::test]
+    async fn existing_old_storage_is_still_migrated() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("old/profiles");
+        let destination = temp.path().join("new/profiles");
+        tokio::fs::create_dir_all(&source).await.unwrap();
+        tokio::fs::write(source.join("instance.json"), b"instance")
+            .await
+            .unwrap();
+
+        assert!(prepare_directory_move(&source, &destination).await.unwrap());
+        assert!(destination.is_dir());
+        assert_eq!(
+            tokio::fs::read(source.join("instance.json")).await.unwrap(),
+            b"instance"
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_old_storage_is_not_treated_as_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("profiles");
+        tokio::fs::write(&source, b"not a directory").await.unwrap();
+
+        let error = prepare_directory_move(&source, &temp.path().join("new"))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(source.to_string_lossy().as_ref()), "{error}");
+        assert!(error.contains("not a directory"), "{error}");
     }
 }
 

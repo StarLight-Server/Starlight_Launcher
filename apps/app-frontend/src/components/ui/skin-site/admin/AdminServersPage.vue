@@ -97,17 +97,17 @@ onMounted(() => void load())
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 			<button
 				type="button"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="addServer"
 			>
 				{{ formatMessage(messages.addServer) }}
 			</button>
 			<button
 				type="button"
-				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="saving"
 				@click="save"
 			>
@@ -115,14 +115,14 @@ onMounted(() => void load())
 			</button>
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!servers.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+		<p v-else-if="!servers.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-3">
@@ -136,22 +136,22 @@ onMounted(() => void load())
 						v-model="server.name"
 						type="text"
 						:placeholder="formatMessage(messages.serverName)"
-						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-sm text-contrast outline-none focus:border-brand"
+						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
-					<label class="flex shrink-0 items-center gap-1.5 text-xs text-contrast">
+					<label class="flex shrink-0 items-center gap-1.5 text-xs text-[var(--color-text-primary)]">
 						<input v-model="server.internal" type="checkbox" />
 						{{ formatMessage(messages.internal) }}
 					</label>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="removeServer(si)"
 					>
 						{{ formatMessage(messages.removeServer) }}
 					</button>
 				</div>
 
-				<span class="text-xs font-semibold text-secondary">
+				<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.maps) }}
 				</span>
 				<div v-for="(map, mi) in server.maps" :key="mi" class="flex flex-wrap items-center gap-2">
@@ -159,17 +159,17 @@ onMounted(() => void load())
 						v-model="map.name"
 						type="text"
 						:placeholder="formatMessage(messages.mapName)"
-						class="w-40 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+						class="w-40 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 					<input
 						v-model="map.url"
 						type="text"
 						:placeholder="formatMessage(messages.mapUrl)"
-						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-2 py-1 text-[10px] font-semibold text-secondary hover:text-red"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-1 text-[10px] font-semibold text-[var(--color-text-tertiary)] hover:text-red"
 						@click="removeMap(server, mi)"
 					>
 						{{ formatMessage(messages.removeMap) }}
@@ -177,7 +177,7 @@ onMounted(() => void load())
 				</div>
 				<button
 					type="button"
-					class="w-fit rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+					class="w-fit rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 					@click="addMap(server)"
 				>
 					{{ formatMessage(messages.addMap) }}

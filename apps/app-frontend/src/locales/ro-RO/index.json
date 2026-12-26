@@ -1,51 +1,102 @@
 {
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.auth-servers.unreachable.body": {
     "message": "Serverele de autentificare Minecraft pot fi indisponibile în acest moment. Verificați conexiunea la internet și încercați din nou mai târziu."
   },
   "app.auth-servers.unreachable.header": {
     "message": "Nu se pot accesa serverele de autentificare"
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "Conținut necesar"
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
   },
-  "app.modal.install-to-play.header": {
-    "message": "Instalați pentru a juca"
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
   },
-  "app.modal.install-to-play.install-button": {
-    "message": "Instalează"
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
   },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural,one {#mod} other {# moduri}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "Pachet de mod necesar"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "Acest server necesită modificări pentru a juca. Faceți clic pe Instalare pentru a configura fișierele necesare din Modrinth, apoi lansați direct pe server."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "Instanță comună"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "Instanță de server partajată"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "Vizualizați conținutul"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "Actualizați pentru a juca"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "Actualizare necesară"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "Este necesară o actualizare pentru a juca {name}. Vă rugăm să actualizați la cea mai recentă versiune pentru a lansa jocul."
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
   },
   "app.settings.developer-mode-enabled": {
     "message": "Modul dezvoltator activat."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "Se descarcă v{version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Aplicația Starlight Launcherv{version} a terminat descărcarea. Reîncărcați pentru a actualiza acum sau automat când închideți aplicația Starlight Launcher."
@@ -73,69 +124,6 @@
   },
   "app.world.server-modal.select-an-option": {
     "message": "Selectează o opțiune"
-  },
-  "friends.action.add-friend": {
-    "message": "Adaugă un prieten"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count} prieten {count, plural,one {cerere} other {cerere}}"
-  },
-  "friends.add-friend.submit": {
-    "message": "Trimite cerere de prietenie"
-  },
-  "friends.add-friend.title": {
-    "message": "Adăugarea unui prieten"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Poate fi diferit de numele lor de utilizator Minecraft!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Introduceți numele de utilizator Modrinth..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "Care este numele de utilizator Modrinth al prietenului tău?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Adaugă prieteni</link> pentru a vedea ce joacă!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "Anulează cererea"
-  },
-  "friends.friend.remove-friend": {
-    "message": "Eliminare prieten"
-  },
-  "friends.friend.request-sent": {
-    "message": "Cerere de prietenie trimisă"
-  },
-  "friends.friend.view-profile": {
-    "message": "Vizualizați profilul"
-  },
-  "friends.heading": {
-    "message": "Prieteni"
-  },
-  "friends.heading.active": {
-    "message": "Activ"
-  },
-  "friends.heading.offline": {
-    "message": "Inactiv"
-  },
-  "friends.heading.online": {
-    "message": "Online"
-  },
-  "friends.heading.pending": {
-    "message": "În așteptare"
-  },
-  "friends.no-friends-match": {
-    "message": "Nu există prieteni care să corespundă cu \"{query}”"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Caută prieteni..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Conectează-te la un cont Modrinth</link> pentru a adăuga prieteni și a vedea ce joacă!"
   },
   "instance.add-server.add-and-play": {
     "message": "Adaugă și joacă"

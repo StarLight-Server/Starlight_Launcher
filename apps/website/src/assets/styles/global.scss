@@ -18,6 +18,10 @@
 }
 
 html {
+	--color-button-bg: var(--surface-4);
+	--color-raised-bg: var(--surface-3);
+	--color-surface-4: var(--surface-4);
+	--color-surface-5: var(--surface-5);
 	--dark-color-text: #b0bac5;
 	--dark-color-text-dark: #ecf9fb;
 	--color-text-secondary: var(--color-icon);

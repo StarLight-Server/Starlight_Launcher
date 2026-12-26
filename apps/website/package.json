@@ -33,5 +33,12 @@
 		"vue-router": "*"
 	},
 	"web-types": "../../web-types.json",
-	"prettier": "@modrinth/tooling-config/frontend.prettier.config.cjs"
+	"prettier": {
+		"semi": false,
+		"singleQuote": true,
+		"useTabs": true,
+		"tabWidth": 2,
+		"printWidth": 100,
+		"plugins": ["prettier-plugin-tailwindcss"]
+	}
 }

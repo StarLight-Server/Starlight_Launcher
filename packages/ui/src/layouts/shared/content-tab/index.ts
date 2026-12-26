@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 export { default as ContentCardItem } from './components/ContentCardItem.vue'
 export { default as ContentCard } from './components/ContentCardItem.vue'
 export { default as ContentCardTable } from './components/ContentCardTable.vue'
@@ -10,13 +14,12 @@ export { default as ConfirmUnlinkModal } from './components/modals/ConfirmUnlink
 export { default as ContentUpdaterModal } from './components/modals/content-updater-modal/index.vue'
 export { default as ContentDependencyWarningModal } from './components/modals/ContentDependencyWarningModal.vue'
 export type {
-	ContentInstallInstance,
-	ContentInstallProjectInfo,
-	ContentInstallProjectOwner,
+    ContentInstallInstance,
+    ContentInstallProjectInfo,
+    ContentInstallProjectOwner,
 } from './components/modals/ContentInstallModal.vue'
 export { default as ContentInstallModal } from './components/modals/ContentInstallModal.vue'
-export type { ModpackContentModalState } from './components/modals/ModpackContentModal.vue'
-export { default as ModpackContentModal } from './components/modals/ModpackContentModal.vue'
+export { confirmedContentGroupKey } from './composables/content-duplicates'
 export { clearPinnedContentViewPreferences } from './composables/content-view-state'
 export { default as ContentCardLayout } from './layout.vue'
 export { default as ContentPageLayout } from './layout.vue'

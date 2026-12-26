@@ -166,7 +166,7 @@ onMounted(() => load(true))
 	<div class="flex flex-col gap-4">
 		<button
 			type="button"
-			class="flex w-fit items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+			class="flex w-fit items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 			@click="emit('back')"
 		>
 			← {{ formatMessage(messages.back) }}
@@ -174,20 +174,20 @@ onMounted(() => load(true))
 
 		<header class="flex flex-wrap items-start gap-3">
 			<div class="flex flex-col gap-1">
-				<h1 class="m-0 text-xl font-bold text-contrast">{{ formatMessage(messages.title) }}</h1>
-				<p class="m-0 text-sm text-secondary">{{ formatMessage(messages.subtitle) }}</p>
+				<h1 class="m-0 text-xl font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h1>
+				<p class="m-0 text-sm text-[var(--color-text-tertiary)]">{{ formatMessage(messages.subtitle) }}</p>
 			</div>
 			<div class="ml-auto flex items-center gap-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 					@click="emit('notifications')"
 				>
 					{{ formatMessage(messages.notifications) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="emit('create')"
 				>
 					{{ formatMessage(messages.create) }}
@@ -198,7 +198,7 @@ onMounted(() => load(true))
 		<div class="flex flex-wrap items-center gap-2">
 			<select
 				v-model="typeFilter"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 				@change="load(true)"
 			>
 				<option value="">{{ formatMessage(messages.all) }}</option>
@@ -206,7 +206,7 @@ onMounted(() => load(true))
 			</select>
 			<select
 				v-model="statusFilter"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 				@change="load(true)"
 			>
 				<option value="">{{ formatMessage(messages.all) }}</option>
@@ -214,33 +214,33 @@ onMounted(() => load(true))
 			</select>
 			<select
 				v-model="priorityFilter"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 				@change="load(true)"
 			>
 				<option value="">{{ formatMessage(messages.all) }}</option>
 				<option v-for="p in PRIORITY_OPTIONS" :key="p" :value="p">{{ priorityLabel(p) }}</option>
 			</select>
-			<label class="flex items-center gap-1.5 text-xs text-secondary">
+			<label class="flex items-center gap-1.5 text-xs text-[var(--color-text-tertiary)]">
 				<input v-model="openOnly" type="checkbox" @change="load(true)" />
 				{{ formatMessage(messages.openOnly) }}
 			</label>
 			<button
 				type="button"
-				class="ml-auto rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+				class="ml-auto rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 				@click="clearFilters"
 			>
 				{{ formatMessage(messages.all) }}
 			</button>
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!items.length" class="m-0 text-sm text-secondary">
+		<p v-else-if="!items.length" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-2">
@@ -252,22 +252,22 @@ onMounted(() => load(true))
 			>
 				<div class="flex flex-wrap items-center gap-2">
 					<span
-						class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 					>
 						{{ typeLabel(issue.type) }}
 					</span>
-					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						#{{ issue.id }} {{ issue.title }}
 					</span>
 					<span
 						class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
 						:class="{
-							'bg-green text-contrast':
+							'bg-green text-[var(--color-text-primary)]':
 								issue.status === 'CONFIRMED' || issue.status === 'VERIFYING',
-							'bg-yellow text-contrast':
+							'bg-[var(--color-yellow)] text-[var(--color-text-primary)]':
 								issue.status === 'NEEDS_INFO' || issue.status === 'IN_PROGRESS',
-							'bg-button-bg text-secondary': issue.status === 'PENDING',
-							'bg-surface-5 text-secondary': issue.status === 'CLOSED',
+							'bg-surface-4 text-[var(--color-text-tertiary)]': issue.status === 'PENDING',
+							'bg-surface-5 text-[var(--color-text-tertiary)]': issue.status === 'CLOSED',
 						}"
 					>
 						{{ statusLabel(issue.status) }}
@@ -275,16 +275,16 @@ onMounted(() => load(true))
 					<span
 						class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
 						:class="{
-							'bg-red text-contrast': issue.priority === 'CRITICAL',
-							'bg-orange text-contrast': issue.priority === 'HIGH',
-							'bg-button-bg text-secondary':
+							'bg-red text-[var(--color-text-primary)]': issue.priority === 'CRITICAL',
+							'bg-orange text-[var(--color-text-primary)]': issue.priority === 'HIGH',
+							'bg-surface-4 text-[var(--color-text-tertiary)]':
 								issue.priority === 'NORMAL' || issue.priority === 'LOW',
 						}"
 					>
 						{{ priorityLabel(issue.priority) }}
 					</span>
 				</div>
-				<div class="flex flex-wrap items-center gap-3 text-xs text-secondary">
+				<div class="flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-tertiary)]">
 					<span>{{ issue.authorName }}</span>
 					<span>{{ formatDate(issue.createdAt) }}</span>
 					<span>{{ formatMessage(messages.comments, { count: issue.commentCount }) }}</span>
@@ -295,7 +295,7 @@ onMounted(() => load(true))
 			<button
 				v-if="hasMore"
 				type="button"
-				class="w-fit self-center rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+				class="w-fit self-center rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 				:disabled="loadingMore"
 				@click="load(false)"
 			>

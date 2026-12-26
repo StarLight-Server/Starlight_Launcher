@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /*!
 # Theseus
 
@@ -19,28 +23,46 @@ pub mod install;
 mod launcher;
 mod logger;
 pub mod mod_metadata;
-mod state;
+pub mod observability;
+pub mod resources;
+pub mod scheduler;
+pub mod state;
 pub mod storage;
 
 pub use api::*;
 pub use error::*;
 pub use event::{
     EventState, LoadingBar, LoadingBarType, emit::emit_loading,
-    emit::emit_logshare_ai_event, emit::init_loading,
+    emit::init_loading,
 };
-pub use logger::filter_log_contents;
-pub use logger::start_logger;
+pub use logger::{
+    DEFAULT_LOG_LEVEL, LoggerGuard, filter_log_contents, set_log_level,
+    start_logger,
+};
 pub use state::db::{
-    backup_current_app_db_for_update, beta_database_exists,
-    copy_database_between_channels, copy_release_database_to_beta,
-    current_app_database_path, default_update_channel,
+    UpdateChannelState, backup_current_app_db_for_update,
+    default_update_channel, read_update_channel_state,
+    update_channel_state_file_path,
 };
 pub use state::{DirectoryInfo, State};
 pub use storage::*;
-pub use util::fetch::build_proxied_client;
+pub use util::download::telemetry::{
+    DownloadDiagnosticsExport, DownloadDiagnosticsSnapshot,
+    export_snapshot as export_download_diagnostics,
+    snapshot as download_diagnostics_snapshot,
+};
+pub use util::fetch;
+pub use util::fetch::{DownloadReason, build_proxied_client};
 pub use util::file_lock::{LockingProcess, get_locking_processes};
+pub use util::http::client_builder as http_client_builder;
+pub use util::network_diagnostics::{
+    NetworkTestMode, NetworkTestResult, NetworkTestTarget,
+    test_network_connection,
+};
 pub use util::platform::{default_game_dir_root, is_process_elevated};
-pub use util::proxy::{ProxyConfig, ProxyMode, ProxyTestResult};
+pub use util::proxy::{
+    ProxyConfig, ProxyMode, ProxyTestResult, test_proxy_connection,
+};
 pub use util::symlink::SymlinkCapability;
 
 pub fn launcher_user_agent() -> String {

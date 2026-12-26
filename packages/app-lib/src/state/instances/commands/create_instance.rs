@@ -1,15 +1,17 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::launcher::get_loader_version_from_profile;
 use crate::state::instances::{
     ContentSet, ContentSetStatus, ContentSourceKind, Instance,
     InstanceLaunchOverrides, InstanceLink, LoaderComponent,
-    adapters::sqlite::{
-        config_sync_rows, content_rows, instance_rows, loader_component_rows,
-    },
+    adapters::sqlite::{instance_rows, loader_component_rows},
     config_sync,
 };
 use crate::state::{
     InstanceInstallStage, InstanceMode, LauncherFeatureVersion, ModLoader,
-    ReleaseChannel, State,
+    ReleaseChannel, State, local_id,
 };
 use crate::util::fetch::{self, write_cached_icon};
 use crate::util::io;
@@ -18,6 +20,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tracing::{info, trace};
 use uuid::Uuid;
+
+use crate::state::instances::adapters::sqlite::{content_sets, links};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateInstance {
@@ -44,11 +48,25 @@ pub(crate) async fn create_instance(
 /// Commit the initial mode together with the instance so readers never
 /// observe a newly created StarLight instance as a local one.
 pub(crate) async fn create_instance_with_mode(
-    input: CreateInstance,
+    mut input: CreateInstance,
     state: &State,
     mode: InstanceMode,
 ) -> crate::Result<Instance> {
+    crate::state::store::recovery_mode::ensure_writable(&state.pool)?;
+    let _metadata_usage = crate::storage::usage::lease().await?;
     trace!("Creating new instance. {}", input.name);
+
+    if matches!(
+        input.link,
+        InstanceLink::ModrinthModpack { .. }
+            | InstanceLink::CurseForgeModpack { .. }
+    ) && input.name.trim().trim_end_matches(['.', ' ']).is_empty()
+    {
+        return Err(crate::ErrorKind::InputError(
+            "Invalid modpack instance name".into(),
+        )
+        .into());
+    }
 
     let (path, full_path) =
         resolve_instance_path(&input.name, input.path.as_deref(), state)
@@ -60,7 +78,50 @@ pub(crate) async fn create_instance_with_mode(
         io::create_dir_all(&full_path).await?;
     }
 
+    let mut reserved_game_dir = None;
     let result = async {
+        if matches!(
+            input.link,
+            InstanceLink::ModrinthModpack { .. }
+                | InstanceLink::CurseForgeModpack { .. }
+        ) && let Some(game_dir) =
+            input.game_dir_override.as_deref().map(PathBuf::from)
+        {
+            let isolated = is_version_isolated_game_dir(&game_dir);
+            let shared = game_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(".minecraft"));
+            if isolated || shared {
+                let target = if isolated {
+                    game_dir
+                } else {
+                    let name = sanitize_instance_name(&input.name);
+                    let name = name.trim_end_matches(['.', ' ']);
+                    if name.is_empty() || matches!(name, "." | "..") {
+                        return Err(crate::ErrorKind::InputError(
+                            "Invalid modpack instance name".into(),
+                        )
+                        .into());
+                    }
+                    game_dir.join("versions").join(name)
+                };
+                let path = reserve_modpack_game_dir(&target).await?;
+                if isolated {
+                    input.game_dir_override =
+                        Some(path.to_string_lossy().into_owned());
+                } else {
+                    // Shared roots derive their version metadata path from the
+                    // instance name; keep that identity on the reserved directory.
+                    input.name = path
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                }
+                reserved_game_dir = Some(path);
+            }
+        }
         if let Some(game_dir_override) = input.game_dir_override.as_deref() {
             // External game directories are created before the launcher
             // resolves them with `canonicalize` during installation.
@@ -95,7 +156,7 @@ pub(crate) async fn create_instance_with_mode(
         let icon_path =
             resolve_icon_path(input.icon_path.as_deref(), state).await?;
         let now = Utc::now();
-        let instance_id = format!("local:{}", Uuid::new_v4());
+        let instance_id = local_id(Uuid::new_v4());
         let content_set_id = format!("content-set:{}", Uuid::new_v4());
         let instance = Instance {
             id: instance_id.clone(),
@@ -143,35 +204,77 @@ pub(crate) async fn create_instance_with_mode(
             input.loader,
             content_set.loader_version.clone(),
         );
+        let content_root =
+            crate::state::instances::commands::instance_content_root(
+                &state.directories,
+                &instance,
+            )?;
 
-        let mut tx = state.pool.begin().await?;
-        instance_rows::insert_instance(&instance, &mut tx).await?;
-        content_rows::insert_content_set(&content_set, &mut tx).await?;
+        let mut unit = crate::state::store::atom(&state.data).await?;
+        instance_rows::insert_instance(&instance, unit.transaction())
+            .await
+            .map_err(|error| {
+                error.with_context("Creating instance: insert instance row")
+            })?;
+        crate::state::store::instance_sync_preferences::seed_instance_defaults(
+            &mut unit,
+            &instance_id,
+        )
+        .await
+        .map_err(|error| {
+            error.with_context("Creating instance: initialize sync preferences")
+        })?;
+        content_sets::insert_content_set(&content_set, unit.transaction())
+            .await
+            .map_err(|error| {
+                error.with_context("Creating instance: insert content set")
+            })?;
         loader_component_rows::replace_loader_components(
             &instance_id,
             &loader_components,
-            &mut tx,
+            unit.transaction(),
         )
-        .await?;
-        instance_rows::upsert_instance_link(&instance_id, &input.link, &mut tx)
-            .await?;
-        instance_rows::replace_instance_groups(&instance_id, &[], &mut tx)
-            .await?;
+        .await
+        .map_err(|error| {
+            error.with_context("Creating instance: install loader components")
+        })?;
+        links::upsert_instance_link(
+            &instance_id,
+            &input.link,
+            unit.transaction(),
+        )
+        .await
+        .map_err(|error| {
+            error.with_context("Creating instance: insert source link")
+        })?;
         instance_rows::upsert_instance_launch_overrides(
             &launch_overrides,
-            &mut tx,
+            unit.transaction(),
         )
-        .await?;
-        config_sync_rows::upsert_config_updated_at(&instance_id, &mut *tx)
-            .await?;
-        tx.commit().await?;
+        .await
+        .map_err(|error| {
+            error.with_context("Creating instance: initialize launch overrides")
+        })?;
+        crate::install::store::attach_initial_instance(
+            &instance,
+            unit.transaction(),
+        )
+        .await
+        .map_err(|error| {
+            error.with_context("Creating instance: bind install recovery")
+        })?;
+        unit.commit().await.map_err(|error| {
+            crate::Error::from(error).with_context(
+                "Creating instance: commit database and JSON preferences",
+            )
+        })?;
 
         config_sync::mark_dirty(&instance_id);
 
         crate::state::instances::watcher::watch_instance_folder(
             &instance.id,
             &instance.path,
-            &state.directories.instance_game_dir(&instance),
+            &content_root,
             &state.file_watcher,
         )
         .await;
@@ -182,9 +285,40 @@ pub(crate) async fn create_instance_with_mode(
 
     if result.is_err() {
         let _ = io::remove_dir_all(&full_path).await;
+        if let Some(path) = reserved_game_dir {
+            let _ = io::remove_dir_all(path).await;
+        }
     }
 
     result
+}
+
+/// Reserve a private pack directory without ever adopting another version's files.
+async fn reserve_modpack_game_dir(path: &Path) -> crate::Result<PathBuf> {
+    let parent = path.parent().ok_or_else(|| {
+        crate::ErrorKind::InputError("Invalid modpack game directory".into())
+    })?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| {
+            crate::ErrorKind::InputError(
+                "Invalid modpack game directory".into(),
+            )
+        })?
+        .to_string_lossy();
+    io::create_dir_all(parent).await?;
+    let mut candidate = path.to_path_buf();
+    let mut index = 1;
+    loop {
+        match io::create_dir(&candidate).await {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                candidate = parent.join(format!("{name} ({index})"));
+                index += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 pub(crate) async fn resolve_instance_path(
@@ -289,11 +423,17 @@ async fn fetch_icon_bytes(
     icon_url: &str,
     state: &State,
 ) -> crate::Result<bytes::Bytes> {
+    let normalized =
+        crate::util::download::retired_sources::normalize(icon_url)?;
+    let icon_url = normalized.as_ref();
     // Prefer a direct connection for CDN hosts that are commonly blocked or
     // broken through local HTTP proxies (e.g. media.forgecdn.net).
     if is_direct_cdn_icon_url(icon_url) {
         let permit = state.fetch_semaphore.0.acquire().await?;
-        let response = DIRECT_ICON_CLIENT.get(icon_url).send().await?;
+        let response = crate::util::download::native_request::send_cdn_request(
+            DIRECT_ICON_CLIENT.get(icon_url),
+        )
+        .await?;
         drop(permit);
         if !response.status().is_success() {
             return Err(crate::ErrorKind::OtherError(format!(
@@ -305,8 +445,7 @@ async fn fetch_icon_bytes(
         return Ok(response.bytes().await?);
     }
 
-    fetch::fetch(icon_url, None, None, &state.fetch_semaphore, &state.pool)
-        .await
+    fetch::fetch(icon_url, None, None, None, &state.fetch_semaphore).await
 }
 
 fn is_direct_cdn_icon_url(url: &str) -> bool {
@@ -321,7 +460,8 @@ fn is_direct_cdn_icon_url(url: &str) -> bool {
 
 static DIRECT_ICON_CLIENT: std::sync::LazyLock<reqwest::Client> =
     std::sync::LazyLock::new(|| {
-        reqwest::Client::builder()
+        crate::util::http::client_builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
             .read_timeout(std::time::Duration::from_secs(30))
             .user_agent(crate::launcher_user_agent())
@@ -355,4 +495,33 @@ fn sanitize_instance_name(input: &str) -> String {
         ['/', '\\', '?', '*', ':', '\'', '\"', '|', '<', '>', '!'],
         "_",
     )
+}
+
+#[cfg(test)]
+mod modpack_game_directory_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn modpack_game_directory_reservation_preserves_existing_files_and_is_atomic()
+     {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join(".minecraft/versions/Pack");
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::write(original.join("keep.txt"), b"existing").unwrap();
+        let (first, second) = tokio::join!(
+            reserve_modpack_game_dir(&original),
+            reserve_modpack_game_dir(&original)
+        );
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_ne!(first, second);
+        assert_ne!(first, original);
+        assert_ne!(second, original);
+        assert!(first.is_dir());
+        assert!(second.is_dir());
+        assert_eq!(
+            std::fs::read(original.join("keep.txt")).unwrap(),
+            b"existing"
+        );
+    }
 }

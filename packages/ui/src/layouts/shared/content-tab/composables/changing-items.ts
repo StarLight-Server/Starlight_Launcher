@@ -1,21 +1,25 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { ref } from 'vue'
 
 export function useChangingItems() {
-	const changingItems = ref(new Set<string>())
+    const changingItems = ref(new Set<string>())
 
-	function markChanging(id: string) {
-		changingItems.value = new Set([...changingItems.value, id])
-	}
+    function markChanging(id: string) {
+        changingItems.value = new Set([...changingItems.value, id])
+    }
 
-	function unmarkChanging(id: string) {
-		const next = new Set(changingItems.value)
-		next.delete(id)
-		changingItems.value = next
-	}
+    function unmarkChanging(id: string) {
+        const next = new Set(changingItems.value)
+        next.delete(id)
+        changingItems.value = next
+    }
 
-	function isChanging(id: string): boolean {
-		return changingItems.value.has(id)
-	}
+    function isChanging(id: string): boolean {
+        return changingItems.value.has(id)
+    }
 
-	return { changingItems, markChanging, unmarkChanging, isChanging }
+    return { changingItems, markChanging, unmarkChanging, isChanging }
 }

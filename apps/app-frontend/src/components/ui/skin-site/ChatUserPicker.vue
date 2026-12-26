@@ -166,11 +166,11 @@ function formatTime(ts: number): string {
 <template>
 	<div class="flex flex-col gap-3">
 		<div class="flex flex-col gap-1.5">
-			<span class="text-xs font-semibold text-secondary">{{ currentLabel }}</span>
+			<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">{{ currentLabel }}</span>
 			<div class="flex gap-2">
 				<select
 					v-model="searchMode"
-					class="shrink-0 rounded-lg border border-solid border-surface-5 bg-bg-raised px-2 py-1.5 text-xs text-contrast outline-none focus:border-brand"
+					class="shrink-0 rounded-lg border border-solid border-surface-5 bg-bg-raised px-2 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 				>
 					<option value="user">{{ formatMessage(messages.byUser) }}</option>
 					<option value="player">{{ formatMessage(messages.byPlayer) }}</option>
@@ -182,11 +182,11 @@ function formatTime(ts: number): string {
 					:placeholder="
 						searchMode === 'player' ? formatMessage(messages.playerHint) : currentPlaceholder
 					"
-					class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-1.5 text-xs text-contrast outline-none focus:border-brand"
+					class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					autocomplete="off"
 				/>
 			</div>
-			<span class="text-[11px] text-secondary">
+			<span class="text-[11px] text-[var(--color-text-tertiary)]">
 				{{
 					searchMode === 'player'
 						? formatMessage(messages.playerHint)
@@ -218,8 +218,8 @@ function formatTime(ts: number): string {
 						{{ user.username.slice(0, 1).toUpperCase() }}
 					</span>
 					<span class="min-w-0">
-						<strong class="block truncate text-xs text-contrast">{{ user.username }}</strong>
-						<span class="block truncate text-[10px] text-secondary">
+						<strong class="block truncate text-xs text-[var(--color-text-primary)]">{{ user.username }}</strong>
+						<span class="block truncate text-[10px] text-[var(--color-text-tertiary)]">
 							{{ formatMessage(messages.idLabel) }} {{ user.id }} · {{ user.email }}
 						</span>
 					</span>
@@ -232,12 +232,12 @@ function formatTime(ts: number): string {
 				</span>
 				<span
 					v-else-if="model?.uuid === user.uuid"
-					class="shrink-0 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold text-contrast"
+					class="shrink-0 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 				>
 					{{ formatMessage(messages.selected) }}
 				</span>
 			</button>
-			<p v-if="!results.length" class="m-0 py-4 text-center text-xs text-secondary">
+			<p v-if="!results.length" class="m-0 py-4 text-center text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.empty) }}
 			</p>
 		</div>
@@ -248,41 +248,41 @@ function formatTime(ts: number): string {
 		>
 			<div class="flex items-start justify-between gap-3">
 				<div>
-					<h3 class="m-0 text-sm font-bold text-contrast">{{ preview.username }}</h3>
-					<p class="m-0 text-[11px] text-secondary">
+					<h3 class="m-0 text-sm font-bold text-[var(--color-text-primary)]">{{ preview.username }}</h3>
+					<p class="m-0 text-[11px] text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.idLabel) }} {{ preview.id }}
 					</p>
 				</div>
 				<span
 					class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-					:class="preview.banned ? 'bg-red text-contrast' : 'bg-green text-contrast'"
+					:class="preview.banned ? 'bg-red text-[var(--color-text-primary)]' : 'bg-green text-[var(--color-text-primary)]'"
 				>
 					{{ formatMessage(preview.banned ? messages.bannedStatus : messages.activeStatus) }}
 				</span>
 			</div>
 			<div class="grid gap-2 text-[11px] sm:grid-cols-2">
 				<div class="min-w-0">
-					<span class="block text-secondary">UUID</span>
-					<span class="block break-all font-mono text-contrast">{{ preview.uuid }}</span>
+					<span class="block text-[var(--color-text-tertiary)]">UUID</span>
+					<span class="block break-all font-mono text-[var(--color-text-primary)]">{{ preview.uuid }}</span>
 				</div>
 				<div>
-					<span class="block text-secondary">{{ formatMessage(messages.emailLabel) }}</span>
-					<span class="block break-all text-contrast">{{ preview.email }}</span>
+					<span class="block text-[var(--color-text-tertiary)]">{{ formatMessage(messages.emailLabel) }}</span>
+					<span class="block break-all text-[var(--color-text-primary)]">{{ preview.email }}</span>
 				</div>
 				<div>
-					<span class="block text-secondary">QQ</span>
-					<span class="block text-contrast">{{ preview.qq ?? '—' }}</span>
+					<span class="block text-[var(--color-text-tertiary)]">QQ</span>
+					<span class="block text-[var(--color-text-primary)]">{{ preview.qq ?? '—' }}</span>
 				</div>
 				<div>
-					<span class="block text-secondary">{{ formatMessage(messages.registeredLabel) }}</span>
-					<span class="block text-contrast">{{ formatTime(preview.registerTime) }}</span>
+					<span class="block text-[var(--color-text-tertiary)]">{{ formatMessage(messages.registeredLabel) }}</span>
+					<span class="block text-[var(--color-text-primary)]">{{ formatTime(preview.registerTime) }}</span>
 				</div>
 			</div>
 			<div class="flex flex-wrap gap-1.5">
 				<span
 					v-for="perm in preview.permissions"
 					:key="perm"
-					class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-secondary"
+					class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-[var(--color-text-tertiary)]"
 				>
 					{{ perm }}
 				</span>
@@ -292,7 +292,7 @@ function formatTime(ts: number): string {
 			</p>
 			<button
 				type="button"
-				class="w-full rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="w-full rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="Boolean(unavailableReason(preview))"
 				@click="selectPreview"
 			>

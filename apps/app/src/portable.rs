@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const PORTABLE_DIR_NAME: &str = ".Axolotl";
@@ -68,6 +71,7 @@ fn try_write_test(dir: &std::path::Path) -> bool {
 }
 
 /// Tauri 命令：检查应用程序是否运行在便携模式下
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn is_portable_mode() -> bool {
     PORTABLE_MODE.load(Ordering::Relaxed)

@@ -1,28 +1,24 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Theseus instance management interface
 
 mod backup;
 mod content;
 mod core_components;
-mod export_mrpack;
+
 mod get;
 mod groups;
 mod home;
 mod install;
 mod lifecycle;
-mod mcarchive;
 mod paths;
-mod planet_minecraft;
-mod projects;
+pub(crate) mod projects;
 mod run;
 mod screenshot_groups;
 mod screenshots;
 pub(crate) mod synced_options;
-mod upgrade;
-pub(crate) mod version_change;
-pub use version_change::{
-    VersionChangeConfirmation, VersionChangePreview, VersionChangeRequest,
-    VersionEnvironment, change_version, preview_version_change,
-};
 pub(crate) mod synced_packs {
     pub(crate) use super::synced_packs_axolotl::{
         capture_resource_pack_selection_change, detach,
@@ -31,23 +27,45 @@ pub(crate) mod synced_packs {
 }
 mod synced_packs_axolotl;
 pub(crate) mod synced_servers;
+mod upgrade;
+pub(crate) mod version_change;
+pub use version_change::{
+    VersionChangeConfirmation, VersionChangePreview, VersionChangeRequest,
+    VersionEnvironment, change_version, preview_version_change,
+};
+
+/// Coordinate direct file edits with installation admission and content writers.
+/// Keep the opaque guard alive until the filesystem operation has finished.
+pub async fn lock_content_file_edit(
+    instance_id: &str,
+) -> crate::Result<impl Send + use<>> {
+    let state = crate::State::get().await?;
+    let admission =
+        crate::install::runner::interactive_content_guard(&state, instance_id)
+            .await?;
+    let content = state.lock_instance_content_exclusive(instance_id).await;
+    Ok((admission, content))
+}
 
 pub use self::backup::{
     BackupDeleteSummary, BackupExclusion, BackupExclusionKind, BackupOperation,
     BackupOperationState, BackupOperationType, BackupRepositoryStatus,
     BackupRestorePreview, BackupSnapshot, InstanceBackupConfig,
-    InstanceBackupEligibility, cancel_backup,
+    InstanceBackupEligibility, RetainedBackupExport, cancel_backup,
     delete_snapshot as delete_backup_snapshot, disable as disable_backups,
     enable as enable_backups,
     exclusion_from_absolute_path as get_backup_exclusion_from_path,
+    export_retained_snapshot as export_retained_backup,
     has_active_operations as has_active_backup_operations,
     has_active_repository_move as has_active_backup_repository_move,
     instance_config as get_backup_config,
     instance_delete_summary as get_backup_delete_summary,
     interrupt_active_operations as interrupt_active_backup_operations,
     list_operations as list_backup_operations,
+    list_retained_snapshots as list_retained_backups,
     list_snapshots as list_backup_snapshots,
     maintain_repository as maintain_backup_repository,
+    recover_repository as recover_backup_repository,
     repository_status as get_backup_repository_status, restore_snapshot,
     start_repository_move as move_backup_repository,
     start_restore_preview as get_backup_restore_preview,
@@ -59,9 +77,11 @@ pub(crate) use self::backup::{
     ensure_backup_eligible_edit, has_active_instance_operation,
     lock_instance_maintenance, move_default_repository_for_launcher_directory,
 };
+pub(crate) use self::content::resolve_content_change_actions;
 pub use self::content::{
-    apply_content_update_plan, get_content_items, get_content_items_by_paths,
-    get_content_snapshot, get_dependencies_as_content_items,
+    ContentUpdateApplyResult, apply_content_update_plan, get_content_items,
+    get_content_items_by_paths, get_content_snapshot,
+    get_content_snapshot_for_display, get_dependencies_as_content_items,
     get_install_candidates, get_installed_project_ids,
     get_linked_modpack_content, get_linked_modpack_info, get_projects,
     list_content_sets, plan_content_updates, refresh_content,
@@ -74,47 +94,28 @@ pub use self::core_components::{
     preview_core_jar, remove_core_component, replace_core_jar,
     restore_core_component, set_core_component_enabled,
 };
-pub use self::export_mrpack::{
-    create_mrpack_json, export_mrpack, get_pack_export_candidates,
-};
 pub use self::get::{get, get_many, list};
-pub use self::groups::{
-    FAVORITES_GROUP_ID, InstanceGroup, InstanceGroupMembershipUpdate,
-    create_group, delete_group, list_groups, rename_group,
-    set_group_memberships, set_group_order,
-};
 pub use self::home::{
     get_daily_playtime, get_daily_playtime_details, set_pinned,
 };
 pub use self::install::get_optimal_jre_key;
 pub use self::lifecycle::{
-    cache_icon, create_with_direct_link, edit, edit_icon, remove,
-    sync_direct_links,
+    cache_icon, create_with_direct_link, edit, edit_icon, preview_removal,
+    remove, remove_confirmed, sync_direct_links,
 };
 pub(crate) use self::lifecycle::{create, edit_for_install};
-pub use self::mcarchive::{
-    McArchiveContentInstallRequest, McArchiveContentInstallResult,
-    import_mcarchive_content, install_mcarchive_content,
-};
-pub use self::paths::{get_full_path, get_mod_full_path};
-pub use self::planet_minecraft::{
-    PlanetMinecraftContentInstallRequest, PlanetMinecraftContentInstallResult,
-    import_planet_minecraft_content, install_planet_minecraft_content,
+pub use self::paths::{
+    full_path_for_instance, get_full_path, get_mod_full_path,
 };
 pub(crate) use self::projects::emit_content_changed;
 pub use self::projects::{
-    ContentToggleResult, InstallProjectWithDependenciesRequest,
-    add_project_from_path, add_project_from_version, import_world_save,
-    install_datapack_bytes_to_world, install_datapack_to_world,
-    install_project_with_dependencies, preview_project_with_dependencies,
-    preview_project_with_dependencies_for_target, queue_curseforge_content,
-    queue_curseforge_world, queue_project_with_dependencies,
+    ContentToggleResult, InstallContentBatchRequest, add_project_from_path,
+    import_world_save, install_datapack_bytes_to_world,
+    install_datapack_to_world, queue_content_batch, queue_curseforge_world,
     remove_content_entry, remove_project, repair_managed_modrinth,
-    restore_pack_member_default, rollback_project,
-    switch_content_entry_version, switch_project_version_with_dependencies,
-    toggle_content_entries, toggle_content_entry, toggle_disable_project,
-    update_all_projects, update_content_entry, update_managed_modrinth_version,
-    update_project,
+    restore_pack_member_default, rollback_project, toggle_content_entries,
+    toggle_content_entry, toggle_disable_project,
+    update_managed_modrinth_version,
 };
 pub use self::run::{
     GcLaunchIntent, GcLaunchReport, QuickPlayType, kill, run,
@@ -126,13 +127,14 @@ pub use self::screenshot_groups::{
     list_screenshot_groups, rename_screenshot_group,
     set_screenshot_group_memberships,
 };
-#[allow(unused_imports)]
-pub(crate) use self::screenshots::reconcile_screenshots;
 pub use self::screenshots::{
     InstanceScreenshot, ScreenshotEditSaveMode, ScreenshotKey,
     delete_screenshots, export_screenshots, get_screenshot_path,
-    list_all_screenshots, list_screenshots, list_synced_screenshots,
-    move_screenshots, save_edited_screenshot,
+    list_all_screenshots, list_all_screenshots_with_warnings, list_screenshots,
+    list_synced_screenshots, move_screenshots, save_edited_screenshot,
+};
+pub(crate) use self::screenshots::{
+    reconcile_screenshots, reconcile_screenshots_with_state,
 };
 pub use self::synced_options::game_options::{
     GameOptionsSourceCandidate, GameSettingLocaleLabels,
@@ -177,13 +179,22 @@ pub use self::synced_servers::{
     list_synced_servers, remove_synced_server, update_synced_server,
 };
 pub use self::upgrade::{
-    dismiss_instance_post_upgrade_notice, execute_instance_upgrade,
-    get_instance_post_upgrade_notice, get_instance_upgrade_plan,
-    plan_instance_upgrade, reset_instance_upgrade_resolution,
+    discard_instance_upgrade_plan, dismiss_instance_post_upgrade_notice,
+    execute_instance_upgrade, get_instance_post_upgrade_notice,
+    get_instance_upgrade_plan, plan_instance_upgrade,
+    reset_instance_upgrade_resolution,
     resolve_custom_instance_upgrade_solution, select_instance_upgrade_solution,
     update_instance_upgrade_resolution, update_instance_upgrade_resolutions,
 };
 pub use crate::state::{DailyPlaytime, DailyPlaytimeEntry};
 pub use crate::state::{InstanceSyncedOptions, SyncedOption};
 
-pub use upgrade::execute_instance_upgrade_with_confirmation;
+pub use self::groups::FAVORITES_GROUP_ID;
+pub use self::groups::{
+    InstanceGroup, InstanceGroupMembershipChange,
+    InstanceGroupMembershipUpdate, create_group, delete_group, list_groups,
+    rename_group, set_group_memberships, set_group_order,
+    update_group_memberships,
+};
+
+mod upgrade_plan_registry;

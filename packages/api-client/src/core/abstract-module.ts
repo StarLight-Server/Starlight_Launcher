@@ -1,15 +1,19 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: LGPL-3.0-only
+
 import type { AbstractModrinthClient } from './abstract-client'
 
 export abstract class AbstractModule {
-	protected client: AbstractModrinthClient
+    protected client: AbstractModrinthClient
 
-	public constructor(client: AbstractModrinthClient) {
-		this.client = client
-	}
+    public constructor(client: AbstractModrinthClient) {
+        this.client = client
+    }
 
-	/**
-	 * Get the module's name, used for error reporting & for module field generation.
-	 * @returns Module name
-	 */
-	public abstract getModuleID(): string
+    /**
+     * Get the module's name, used for error reporting & for module field generation.
+     * @returns Module name
+     */
+    public abstract getModuleID(): string
 }

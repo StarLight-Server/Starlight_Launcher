@@ -1,14 +1,7 @@
+# SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+# SPDX-License-Identifier: GPL-3.0-only
+
 packages:
   - 'apps/*'
   - 'packages/*'
 minimumReleaseAge: 10080 # 7 days
-allowBuilds:
-  '@parcel/watcher': true
-  '@sentry/cli': true
-  core-js: true
-  esbuild: true
-  protobufjs: true
-  sharp: true
-  unrs-resolver: true
-  vue-demi: true
-  workerd: true

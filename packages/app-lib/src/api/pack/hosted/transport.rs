@@ -2,9 +2,29 @@ use reqwest::{Client, Response, header};
 use std::error::Error as _;
 use std::time::{Duration, Instant};
 
-use crate::util::fetch::{
-    download_error_category, sanitize_download_error_text, sanitize_url_for_log,
+use crate::util::download::diagnostics::{
+    bounded_diagnostic_text, download_error_category,
 };
+use crate::util::fetch::sanitize_url_for_log;
+use std::sync::LazyLock;
+
+fn sanitize_download_error_text(value: &str) -> String {
+    static URLS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:https?|socks4a?|socks5h?)://[^\s]+")
+            .expect("download diagnostic URL pattern should be valid")
+    });
+    let sanitized = URLS.replace_all(value, |matched: &regex::Captures<'_>| {
+        let url = &matched[0];
+        // A malformed URL must not fall back to logging its userinfo. The
+        // normal helper also strips signed query strings and fragments.
+        if reqwest::Url::parse(url).is_ok() {
+            sanitize_url_for_log(url)
+        } else {
+            "[redacted URL]".to_string()
+        }
+    });
+    bounded_diagnostic_text(sanitized, 256)
+}
 
 const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
 

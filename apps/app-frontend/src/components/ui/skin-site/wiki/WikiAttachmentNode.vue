@@ -38,7 +38,7 @@ onMounted(async () => {
 		v-if="loading"
 		class="inline-flex min-h-20 min-w-32 items-center justify-center rounded-lg border border-solid border-surface-5"
 	>
-		<span class="text-xs text-secondary">…</span>
+		<span class="text-xs text-[var(--color-text-tertiary)]">…</span>
 	</span>
 	<figure v-else-if="attachment?.image" class="my-5 inline-block max-w-full">
 		<button type="button" class="block max-w-full cursor-zoom-in rounded-lg" @click="viewerOpen = true">
@@ -50,7 +50,7 @@ onMounted(async () => {
 				decoding="async"
 			/>
 		</button>
-		<figcaption v-if="imageCaption" class="mt-2 text-center text-sm text-secondary">
+		<figcaption v-if="imageCaption" class="mt-2 text-center text-sm text-[var(--color-text-tertiary)]">
 			{{ imageCaption }}
 		</figcaption>
 	</figure>

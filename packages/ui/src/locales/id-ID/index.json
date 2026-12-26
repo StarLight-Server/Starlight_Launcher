@@ -176,9 +176,6 @@
   "button.reset": {
     "defaultMessage": "Atur Ulang"
   },
-  "button.reset-server": {
-    "defaultMessage": "Jalankan ulang server"
-  },
   "button.retry": {
     "defaultMessage": "Coba Lagi"
   },
@@ -428,9 +425,6 @@
   "creation-flow.button.import-instances": {
     "defaultMessage": "Impor {count, plural, other {# instans}}"
   },
-  "creation-flow.button.setup-server": {
-    "defaultMessage": "Buat server"
-  },
   "creation-flow.modal.custom-setup.content-loader.label": {
     "defaultMessage": "Pemuat konten"
   },
@@ -659,12 +653,6 @@
   "files.navbar.search-files": {
     "defaultMessage": "Cari berkas"
   },
-  "files.navbar.upload-from-zip": {
-    "defaultMessage": "Unggah dari berkas .zip"
-  },
-  "files.navbar.upload-from-zip-url": {
-    "defaultMessage": "Unggah dari URL .zip"
-  },
   "files.rename-modal.header": {
     "defaultMessage": "Ganti nama {name}"
   },
@@ -806,18 +794,6 @@
   "header.category.resolutions": {
     "defaultMessage": "Resolusi"
   },
-  "icon-select.edit": {
-    "defaultMessage": "Sunting ikon"
-  },
-  "icon-select.remove": {
-    "defaultMessage": "Hapus ikon"
-  },
-  "icon-select.replace": {
-    "defaultMessage": "Ganti ikon"
-  },
-  "icon-select.select": {
-    "defaultMessage": "Pilih ikon"
-  },
   "input.search.placeholder": {
     "defaultMessage": "Cari..."
   },
@@ -844,24 +820,6 @@
   },
   "instance.worlds.game_mode.unknown": {
     "defaultMessage": "Mode permainan tak dikenal"
-  },
-  "instances.modpack-content-modal.empty-description": {
-    "defaultMessage": "Paket mod ini tidak termasuk konten tambahan."
-  },
-  "instances.modpack-content-modal.empty-title": {
-    "defaultMessage": "Konten tidak ditemukan"
-  },
-  "instances.modpack-content-modal.header": {
-    "defaultMessage": "Konten paket mod"
-  },
-  "instances.modpack-content-modal.loading": {
-    "defaultMessage": "Sedang memuat konten..."
-  },
-  "instances.modpack-content-modal.no-results": {
-    "defaultMessage": "Tidak ada proyek yang cocok dengan pencarian Anda."
-  },
-  "instances.modpack-content-modal.search-placeholder": {
-    "defaultMessage": "Cari {count, number} {count, plural, other {proyek}}"
   },
   "instances.updater-modal.badge.current": {
     "defaultMessage": "Saat ini"
@@ -1207,24 +1165,6 @@
   },
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "Salin kode ke papan klip"
-  },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "Klien"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "Klien dan server"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "Klien atau server"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "Server"
-  },
-  "omorphia.component.environment-indicator.label.type": {
-    "defaultMessage": "{type}"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "Tidak didukung"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -1901,17 +1841,8 @@
   "search.filter_type.shader_loader": {
     "defaultMessage": "Pemuat"
   },
-  "servers.notice.dismiss": {
-    "defaultMessage": "Abaikan"
-  },
   "servers.notice.dismissable": {
     "defaultMessage": "Dapat diabaikan"
-  },
-  "servers.notice.heading.attention": {
-    "defaultMessage": "Perhatian"
-  },
-  "servers.notice.heading.info": {
-    "defaultMessage": "Info"
   },
   "servers.notice.level.critical.name": {
     "defaultMessage": "Kritis"
@@ -1988,29 +1919,14 @@
   "settings.display.theme.title": {
     "defaultMessage": "Tema warna"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "Bahasa standar"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "Hasil pencarian"
-  },
   "settings.language.description": {
     "defaultMessage": "Pilih bahasa pilihan Anda untuk {platform} ini. Terjemahan disumbangkan oleh para sukarelawan <crowdin-link>di Crowdin</crowdin-link>."
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "Cari bahasa..."
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "{matches, plural, =0 {Tidak ada bahasa yang cocok} other {# bahasa cocok}} dengan pencarian Anda."
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "Tidak ada bahasa yang cocok dengan pencarian Anda."
-  },
   "settings.language.platform.app": {
     "defaultMessage": "aplikasi"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "situs"
   },
   "settings.language.title": {
     "defaultMessage": "Bahasa"
@@ -2437,8 +2353,5 @@
   },
   "tag.loader.waterfall": {
     "defaultMessage": "Waterfall"
-  },
-  "ui.component.unsaved-changes-popup.body": {
-    "defaultMessage": "Anda memiliki perubahan yang belum tersimpan."
   }
 }

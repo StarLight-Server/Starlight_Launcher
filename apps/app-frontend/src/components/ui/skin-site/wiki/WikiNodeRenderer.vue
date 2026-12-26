@@ -57,15 +57,15 @@ function navigate(title?: string | null) {
 		<s v-else-if="node.type === 'strike'">
 			<WikiNodeRenderer :nodes="node.children" @navigate="navigate" />
 		</s>
-		<mark v-else-if="node.type === 'highlight'" class="rounded bg-yellow/25 px-0.5 text-contrast">
+		<mark v-else-if="node.type === 'highlight'" class="rounded bg-yellow/25 px-0.5 text-[var(--color-text-primary)]">
 			<WikiNodeRenderer :nodes="node.children" @navigate="navigate" />
 		</mark>
-		<code v-else-if="node.type === 'inlineCode'" class="rounded bg-button-bg px-1 font-mono text-sm">
+		<code v-else-if="node.type === 'inlineCode'" class="rounded bg-surface-4 px-1 font-mono text-sm">
 			<WikiNodeRenderer :nodes="node.children" @navigate="navigate" />
 		</code>
 		<span
 			v-else-if="node.type === 'spoiler'"
-			class="cursor-help rounded bg-contrast text-contrast transition-colors hover:bg-transparent hover:text-inherit"
+			class="cursor-help rounded bg-[var(--color-text-primary)] text-[var(--color-text-primary)] transition-colors hover:bg-transparent hover:text-inherit"
 			:title="node.tooltip || '我知道你在偷看'"
 			tabindex="0"
 		>

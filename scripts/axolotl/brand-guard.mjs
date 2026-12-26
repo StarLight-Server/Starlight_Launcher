@@ -3,73 +3,98 @@ import path from 'node:path'
 
 const roots = ['apps/app', 'apps/app-frontend', 'packages/app-lib']
 const ignoredNames = new Set(['LICENSE', 'COPYING.md'])
-const ignoredDirectories = new Set(['dist', 'build', 'node_modules', 'target', '.gradle', '.sqlx', 'bin'])
+const ignoredDirectories = new Set([
+    'dist',
+    'build',
+    'node_modules',
+    'target',
+    '.gradle',
+    '.sqlx',
+    'bin',
+])
 const forbiddenPatterns = [
-	['official product name', /Modrinth App/g],
-	['official API identity', /modrinth\/theseus/gi],
-	['official support identity', /support@modrinth\.com/gi],
-	['official deep link', /modrinth:\/\//gi],
-	[
-		'official telemetry',
-		/phc_9Iqi6lFs9sr5BSqh9RRNRSJ0mATS9PSgirDiX3iOYJ|posthog\.modrinth\.com|ingest\.us\.sentry\.io/gi,
-	],
-	['advertising bridge', /plugin:ads|api::ads|Aditude/gi],
-	['official update feed', /launcher-files\.modrinth\.com\/updates\.json/gi],
-	['official signing service', /DIGICERT_ONE_SIGNER_CREDENTIALS/gi],
+    ['official product name', /Modrinth App/g],
+    ['official API identity', /modrinth\/theseus/gi],
+    ['official support identity', /support@modrinth\.com/gi],
+    ['official deep link', /modrinth:\/\//gi],
+    [
+        'official telemetry',
+        /phc_9Iqi6lFs9sr5BSqh9RRNRSJ0mATS9PSgirDiX3iOYJ|posthog\.modrinth\.com|ingest\.us\.sentry\.io/gi,
+    ],
+    ['advertising bridge', /plugin:ads|api::ads|Aditude/gi],
+    ['official update feed', /launcher-files\.modrinth\.com\/updates\.json/gi],
+    ['official signing service', /DIGICERT_ONE_SIGNER_CREDENTIALS/gi],
 ]
 
 async function* files(directory) {
-	for (const entry of await readdir(directory, { withFileTypes: true })) {
-		if (ignoredDirectories.has(entry.name)) continue
-		const entryPath = path.join(directory, entry.name)
-		if (entry.isDirectory()) yield* files(entryPath)
-		else if (!ignoredNames.has(entry.name)) yield entryPath
-	}
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (ignoredDirectories.has(entry.name)) continue
+        const entryPath = path.join(directory, entry.name)
+        if (entry.isDirectory()) yield* files(entryPath)
+        else if (!ignoredNames.has(entry.name)) yield entryPath
+    }
 }
 
 const failures = []
 for (const root of roots) {
-	for await (const file of files(root)) {
-		let contents
-		try {
-			contents = await readFile(file, 'utf8')
-		} catch {
-			continue
-		}
+    for await (const file of files(root)) {
+        let contents
+        try {
+            contents = await readFile(file, 'utf8')
+        } catch {
+            continue
+        }
 
-		for (const [label, pattern] of forbiddenPatterns) {
-			pattern.lastIndex = 0
-			if (pattern.test(contents)) failures.push(`${file}: ${label}`)
-		}
-	}
+        for (const [label, pattern] of forbiddenPatterns) {
+            pattern.lastIndex = 0
+            if (pattern.test(contents)) failures.push(`${file}: ${label}`)
+        }
+    }
 }
 
 const tauriConfig = JSON.parse(await readFile('apps/app/tauri.conf.json', 'utf8'))
 const frontendConfig = await readFile('apps/app-frontend/src/config.ts', 'utf8')
+const shellMain = await readFile('apps/app/src/main.rs', 'utf8')
+const shellBuild = await readFile('apps/app/build.rs', 'utf8')
+const pluginCapabilities = JSON.parse(await readFile('apps/app/capabilities/plugins.json', 'utf8'))
 const requiredInvariants = [
-	['product name', tauriConfig.productName === 'Starlight Launcher'],
-	['bundle identifier', tauriConfig.identifier === 'cool.starlight.launcher'],
-	[
-		'deep-link scheme',
-		tauriConfig.plugins?.['deep-link']?.desktop?.schemes?.includes('starlight') === true,
-	],
-	[
-		'User-Agent format',
-		frontendConfig.includes('garbage-human-studio/starlight/${version} (${os})'),
-	],
-	[
-		'private Modrinth services disabled',
-		frontendConfig.includes('privateModrinthServices: false'),
-	],
-	['GHS telemetry disabled', frontendConfig.includes('ghsTelemetry: false')],
+    ['product name', tauriConfig.productName === 'Starlight Launcher'],
+    ['bundle identifier', tauriConfig.identifier === 'cool.starlight.launcher'],
+    [
+        'deep-link scheme',
+        tauriConfig.plugins?.['deep-link']?.desktop?.schemes?.includes('starlight') === true,
+    ],
+    [
+        'User-Agent format',
+        frontendConfig.includes('garbage-human-studio/starlight/${version} (${os})'),
+    ],
+    [
+        'private Modrinth services disabled',
+        frontendConfig.includes('privateModrinthServices: false'),
+    ],
+    [
+        'private Modrinth login removed',
+        !shellMain.includes('api::mr_auth::init') &&
+            !shellBuild.includes('"mr-auth"') &&
+            !pluginCapabilities.permissions.some((permission) => {
+                const identifier =
+                    typeof permission === 'string' ? permission : permission?.identifier
+                return typeof identifier === 'string' && identifier.startsWith('mr-auth:')
+            }),
+    ],
+    [
+        'GHS telemetry disabled',
+        frontendConfig.includes('ghsTelemetry: false') &&
+            !/ghsTelemetry\s*:\s*true/.test(frontendConfig),
+    ],
 ]
 for (const [label, valid] of requiredInvariants) {
-	if (!valid) failures.push(`configuration: missing ${label}`)
+    if (!valid) failures.push(`configuration: missing ${label}`)
 }
 
 if (failures.length > 0) {
-	console.error(`Starlight brand guard failed:\n${failures.join('\n')}`)
-	process.exit(1)
+    console.error(`Starlight brand guard failed:\n${failures.join('\n')}`)
+    process.exit(1)
 }
 
 console.log('Starlight brand guard passed.')

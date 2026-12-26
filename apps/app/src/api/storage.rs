@@ -1,32 +1,29 @@
-use serde::Serialize;
-use std::path::PathBuf;
-use tauri::{Emitter, Runtime};
-use tauri_plugin_opener::OpenerExt;
-use theseus::storage::{
-    StorageNode, StoragePath, StoragePathKind, StorageSize, StorageTree,
-    assemble_storage_tree, load_storage_cache, save_storage_cache,
-    scan_cache_category, scan_database_category, scan_instances_category,
-    scan_meta_category, scan_root_other,
-};
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
 
 use crate::api::Result;
+use crate::api::search_cancellation::{self, SearchCancellation};
+use serde::Serialize;
+use std::path::PathBuf;
+use tauri::Runtime;
+use tauri_plugin_opener::OpenerExt;
+use theseus::storage::{
+    CacheCleanupResult, MetaAnalysis, MetaCleanupResult, RecoveryHistoryReport,
+    StoragePath, StoragePathKind, StorageScanEvent, StorageTree,
+};
 
 pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("storage")
         .invoke_handler(tauri::generate_handler![
-            storage_scan_start,
-            storage_open_paths,
+            storage_scan,
+            storage_scan_cancel,
+            storage_cache_clear,
+            storage_meta_analyze,
+            storage_meta_clean,
+            storage_recovery_history,
+            storage_open_paths
         ])
         .build()
-}
-
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", content = "payload", rename_all = "snake_case")]
-enum StorageScanEvent {
-    Started,
-    Category { category: StorageNode },
-    Complete { tree: StorageTree },
-    Error { message: String },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -43,96 +40,79 @@ pub struct StorageOpenFailure {
     pub reason: String,
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn storage_scan_start<R: Runtime>(
-    app: tauri::AppHandle<R>,
+pub async fn storage_scan(
     force: bool,
-) -> Result<()> {
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = run_scan(&app, force).await {
-            let _ = app.emit(
-                "storage-scan",
-                StorageScanEvent::Error {
-                    message: error.to_string(),
-                },
-            );
-        }
-    });
-    Ok(())
+    request_id: uuid::Uuid,
+    on_progress: tauri::ipc::Channel<StorageScanEvent>,
+) -> Result<Option<StorageTree>> {
+    let cancellation =
+        SearchCancellation::register(format!("storage-scan:{request_id}"));
+    Ok(theseus::storage::scan_storage_until_cancelled(
+        force,
+        &move |event| {
+            let _ = on_progress.send(event);
+        },
+        cancellation.cancelled(),
+    )
+    .await?)
 }
 
-async fn run_scan<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    force: bool,
-) -> crate::api::Result<()> {
-    if !force {
-        if let Some(tree) = load_storage_cache().await {
-            let _ =
-                app.emit("storage-scan", StorageScanEvent::Complete { tree });
-            return Ok(());
-        }
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub fn storage_scan_cancel(request_id: uuid::Uuid) {
+    if let Some(pending) =
+        search_cancellation::cancel(&format!("storage-scan:{request_id}"))
+    {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            pending.expire();
+        });
     }
-
-    let _ = app.emit("storage-scan", StorageScanEvent::Started);
-
-    let mut categories = Vec::new();
-    let mut known = StorageSize::default();
-
-    if let Some(node) = scan_instances_category().await? {
-        known += node.size;
-        categories.push(node.clone());
-        let _ = app.emit(
-            "storage-scan",
-            StorageScanEvent::Category { category: node },
-        );
-    }
-    if let Some(node) = scan_cache_category().await? {
-        known += node.size;
-        categories.push(node.clone());
-        let _ = app.emit(
-            "storage-scan",
-            StorageScanEvent::Category { category: node },
-        );
-    }
-    if let Some(node) = scan_meta_category().await? {
-        known += node.size;
-        categories.push(node.clone());
-        let _ = app.emit(
-            "storage-scan",
-            StorageScanEvent::Category { category: node },
-        );
-    }
-    if let Some(node) = scan_database_category().await? {
-        known += node.size;
-        categories.push(node.clone());
-        let _ = app.emit(
-            "storage-scan",
-            StorageScanEvent::Category { category: node },
-        );
-    }
-
-    let root_other = scan_root_other(known).await?;
-    if let Some(node) = &root_other {
-        let _ = app.emit(
-            "storage-scan",
-            StorageScanEvent::Category {
-                category: node.clone(),
-            },
-        );
-    }
-
-    let tree = assemble_storage_tree(categories, root_other);
-    if let Err(error) = save_storage_cache(&tree).await {
-        tracing::warn!(
-            error = %error,
-            "Failed to persist launcher storage cache; continuing without cache"
-        );
-    }
-
-    let _ = app.emit("storage-scan", StorageScanEvent::Complete { tree });
-    Ok(())
 }
 
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn storage_cache_clear() -> Result<CacheCleanupResult> {
+    Ok(theseus::storage::clear_cache().await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn storage_meta_analyze(
+    request_id: uuid::Uuid,
+    on_progress: tauri::ipc::Channel<u64>,
+) -> Result<Option<MetaAnalysis>> {
+    let cancellation =
+        SearchCancellation::register(format!("storage-scan:{request_id}"));
+    Ok(theseus::storage::analyze_meta_until_cancelled(
+        move |visited| {
+            let _ = on_progress.send(visited);
+        },
+        cancellation.cancelled(),
+    )
+    .await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn storage_meta_clean(
+    id: String,
+    groups: Vec<String>,
+) -> Result<MetaCleanupResult> {
+    Ok(theseus::storage::clean_meta(id, groups).await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn storage_recovery_history(
+    approved: Vec<String>,
+) -> Result<RecoveryHistoryReport> {
+    Ok(theseus::storage::review_recovery_history(&approved).await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn storage_open_paths<R: Runtime>(
     app: tauri::AppHandle<R>,

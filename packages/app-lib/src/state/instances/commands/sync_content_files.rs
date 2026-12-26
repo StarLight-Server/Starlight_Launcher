@@ -1,11 +1,19 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::State;
-use crate::state::instances::adapters::{filesystem, sqlite};
+use crate::state::instances::adapters::filesystem;
 use crate::state::instances::{Instance, InstanceFile};
+use crate::state::store::content_file_fingerprints::ContentFileFingerprints;
+use crate::state::store::content_refresh_scan_failures::{
+    ContentRefreshScanFailures, ScanFailureKey, ScanFailureRecord,
+};
+use crate::state::store::{Collection as _, instance_content_files};
 use crate::state::{
-    CacheBehaviour, CachedEntry, CachedFileUpdate, ContentProvider,
     ContentProviderRef, DirectoryInfo, ModrinthVersionId, ProjectType,
 };
-use crate::util::fetch::{self, FetchSemaphore};
+use crate::util::fetch;
 use crate::util::io;
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
@@ -57,74 +65,312 @@ pub(crate) async fn sync_content_files(
     instance_id: &str,
     state: &State,
 ) -> crate::Result<Vec<InstanceFile>> {
+    sync_content_files_with_verification(
+        instance_id,
+        state,
+        false,
+        ScanConsistency::RequireStable,
+    )
+    .await
+    .map(|outcome| outcome.files)
+}
+
+pub(crate) async fn sync_content_files_for_display(
+    instance_id: &str,
+    state: &State,
+) -> crate::Result<ScanOutcome> {
+    sync_content_files_with_verification(
+        instance_id,
+        state,
+        false,
+        ScanConsistency::AllowCommittedSnapshot,
+    )
+    .await
+}
+
+pub(crate) async fn sync_content_files_for_operation(
+    instance_id: &str,
+    state: &State,
+) -> crate::Result<Vec<InstanceFile>> {
+    sync_content_files_with_verification(
+        instance_id,
+        state,
+        true,
+        ScanConsistency::RequireStable,
+    )
+    .await
+    .map(|outcome| outcome.files)
+}
+
+async fn sync_content_files_with_verification(
+    instance_id: &str,
+    state: &State,
+    verify_all: bool,
+    consistency: ScanConsistency,
+) -> crate::Result<ScanOutcome> {
     let instance =
-        sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool)
+        instance_content_files::get_instance(&state.data, instance_id)
             .await?
             .ok_or_else(|| {
                 crate::ErrorKind::InputError("Unknown instance".to_string())
             })?;
 
-    sync_instance_content_files(&instance, state).await
+    sync_instance_content_files_with_verification(
+        &instance,
+        state,
+        verify_all,
+        consistency,
+    )
+    .await
 }
 
 pub(crate) async fn sync_instance_content_files(
     instance: &Instance,
     state: &State,
 ) -> crate::Result<Vec<InstanceFile>> {
-    // Keep the filesystem snapshot stable until its database rows commit.
-    let _instance_lock = state.lock_instance_content(&instance.id).await;
+    sync_instance_content_files_with_verification(
+        instance,
+        state,
+        false,
+        ScanConsistency::RequireStable,
+    )
+    .await
+    .map(|outcome| outcome.files)
+}
+
+async fn sync_instance_content_files_with_verification(
+    instance: &Instance,
+    state: &State,
+    verify_all: bool,
+    consistency: ScanConsistency,
+) -> crate::Result<ScanOutcome> {
+    Box::pin(sync_with_retry_progress(
+        instance,
+        state,
+        verify_all,
+        consistency,
+        || std::future::ready(()),
+        None,
+    ))
+    .await
+}
+
+enum ScanAttempt {
+    Committed(Vec<InstanceFile>),
+    Retry(HashSet<String>),
+}
+
+#[derive(Debug)]
+pub(crate) struct ScanOutcome {
+    pub files: Vec<InstanceFile>,
+    pub stable: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ScanConsistency {
+    RequireStable,
+    AllowCommittedSnapshot,
+}
+
+#[cfg(test)]
+async fn sync_with_retry<F, Fut>(
+    instance: &Instance,
+    state: &State,
+    verify_all: bool,
+    before_commit: F,
+) -> crate::Result<Vec<InstanceFile>>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    sync_with_retry_progress(
+        instance,
+        state,
+        verify_all,
+        ScanConsistency::RequireStable,
+        before_commit,
+        None,
+    )
+    .await
+    .map(|outcome| outcome.files)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ScanProgress {
+    Files(Vec<InstanceFile>),
+    Failed { path: String, error: String },
+}
+
+pub(crate) struct ScanPublication<'a> {
+    pub sender: &'a tokio::sync::mpsc::Sender<ScanProgress>,
+    pub cancel: &'a tokio_util::sync::CancellationToken,
+    pub mode: crate::resources::refresh::RefreshMode,
+}
+
+pub(crate) async fn sync_content_files_progressively(
+    instance_id: &str,
+    state: &State,
+    sender: &tokio::sync::mpsc::Sender<ScanProgress>,
+    cancel: &tokio_util::sync::CancellationToken,
+    mode: crate::resources::refresh::RefreshMode,
+) -> crate::Result<ScanOutcome> {
+    let instance =
+        instance_content_files::get_instance(&state.data, instance_id)
+            .await?
+            .ok_or_else(|| {
+                crate::ErrorKind::InputError("Unknown instance".into())
+            })?;
+    sync_with_retry_progress(
+        &instance,
+        state,
+        false,
+        ScanConsistency::AllowCommittedSnapshot,
+        || std::future::ready(()),
+        Some(ScanPublication {
+            sender,
+            cancel,
+            mode,
+        }),
+    )
+    .await
+}
+
+async fn sync_with_retry_progress<F, Fut>(
+    instance: &Instance,
+    state: &State,
+    verify_all: bool,
+    consistency: ScanConsistency,
+    mut before_commit: F,
+    publication: Option<ScanPublication<'_>>,
+) -> crate::Result<ScanOutcome>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    {
+        let _lock = state
+            .lock_instance_content_with_timeout(
+                &instance.id,
+                std::time::Duration::from_secs(20),
+            )
+            .await?;
+        let root = instance_content_root(&state.directories, instance)?;
+        super::content_file_operations::recover(state, &instance.id, &root)
+            .await?;
+    }
+    let mut changed = HashSet::new();
+    for _ in 0..3 {
+        match scan_and_commit(
+            instance,
+            state,
+            verify_all,
+            &changed,
+            &mut before_commit,
+            publication.as_ref(),
+        )
+        .await?
+        {
+            ScanAttempt::Committed(files) => {
+                return Ok(ScanOutcome {
+                    files,
+                    stable: true,
+                });
+            }
+            ScanAttempt::Retry(paths) => changed.extend(paths),
+        }
+    }
+    if publication
+        .as_ref()
+        .is_some_and(|publication| publication.cancel.is_cancelled())
+    {
+        return Err(crate::resources::ResourceError::Canceled.into());
+    }
+    if consistency == ScanConsistency::AllowCommittedSnapshot {
+        ensure_scan_location(instance, state).await?;
+        let files =
+            instance_content_files::get_files(&state.data, &instance.id)
+                .await?
+                .into_iter()
+                .filter(|file| !file.missing)
+                .collect::<Vec<_>>();
+        tracing::warn!(instance_id = %instance.id, files = files.len(),
+            "Content remained unstable after three scans; using the last committed snapshot");
+        // The coordinator already has the last committed snapshot. Do not
+        // publish the fallback file list: doing so would schedule recognition
+        // against stale hashes while the physical directory is still changing.
+        return Ok(ScanOutcome {
+            files,
+            stable: false,
+        });
+    }
+    Err(crate::ErrorKind::InputError(
+        "Content changed repeatedly during scanning; retry after file operations finish".into(),
+    ).into())
+}
+
+async fn scan_and_commit<F, Fut>(
+    instance: &Instance,
+    state: &State,
+    verify_all: bool,
+    _changed: &HashSet<String>,
+    before_commit: &mut F,
+    publication: Option<&ScanPublication<'_>>,
+) -> crate::Result<ScanAttempt>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut content_set =
+        instance_content_files::get_content_set(&state.data, &instance.id)
+            .await?;
+    let resource_cache = state.resource_cache();
+    let cache_generation = resource_cache.generation().await;
+    let watch_snapshot = state
+        .file_watcher
+        .content_watch_snapshot(&instance.id)
+        .await;
     let content_root = instance_content_root(&state.directories, instance)?;
-    // The hash-cache layer resolves key paths against Axolotl's own instances
-    // folder (`state/cache.rs`). For directly associated instances the
-    // absolute linked root is passed as the "instance path": joining an
-    // absolute path replaces the base, so the cache layer hashes the linked
-    // files instead of failing on the nonexistent profile path. Managed
-    // instances keep the relative profile path so the cache layer can resolve
-    // a `game_dir_override` target from the database.
-    let is_direct_linked = crate::launcher::linked_game_dir(instance).is_some()
-        || instance
-            .linked_dot_minecraft
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|linked| !linked.is_empty());
-    let cache_key_path = if is_direct_linked {
-        content_root.to_string_lossy().into_owned()
-    } else {
-        instance.path.clone()
-    };
-    let scanned =
-        filesystem::scan_content_files_from(&content_root, &cache_key_path)?;
+    let instance_files_root = content_root.clone();
+    let scan_root = content_root.clone();
+    let scan_started = std::time::Instant::now();
+    let scanned = tokio::task::spawn_blocking(move || {
+        filesystem::scan_content_files_from(&scan_root, "")
+    })
+    .await??;
+    tracing::debug!(instance_id = %instance.id, files = scanned.len(),
+        elapsed_us = scan_started.elapsed().as_micros() as u64,
+        "Scanned content file attributes");
+    let scanned_state = scan_state(&scanned);
     let scanned_paths = scanned
         .iter()
         .map(|file| file.relative_path.clone())
         .collect::<HashSet<_>>();
-    let cache_keys = scanned
-        .iter()
-        .map(|file| file.hash_cache_key.as_str())
-        .collect::<Vec<_>>();
-    let hashes = CachedEntry::get_file_hash_many(
-        &cache_keys,
-        None,
-        &state.pool,
-        &state.api_semaphore,
-    )
-    .await?;
-    let hashes_by_key = hashes
-        .into_iter()
-        .map(|hash| {
-            (
-                format!(
-                    "{}-{}",
-                    hash.size,
-                    hash.path.trim_end_matches(".disabled")
-                ),
-                hash,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let failure_location = serde_json::to_string(&(
+        crate::state::store::content_refresh_checks::location_key(instance),
+        content_root.to_string_lossy(),
+    ))?;
+    let mut saved_failures = HashMap::new();
+    if publication.is_some() {
+        for (key, record) in
+            ContentRefreshScanFailures::failed(resource_cache, &instance.id)
+                .await?
+        {
+            if key.location_key != failure_location
+                || !scanned_paths.contains(&key.relative_path)
+            {
+                ContentRefreshScanFailures::remove_at(
+                    resource_cache,
+                    &key,
+                    cache_generation,
+                )
+                .await?;
+            } else {
+                saved_failures.insert(key.relative_path, record);
+            }
+        }
+    }
     let existing_files =
-        sqlite::content_rows::get_instance_files(&instance.id, &state.pool)
-            .await?;
+        instance_content_files::get_files(&state.data, &instance.id).await?;
     let mut existing_files_by_path = HashMap::new();
     let mut existing_files_by_sha1: HashMap<String, Vec<InstanceFile>> =
         HashMap::new();
@@ -135,22 +381,23 @@ pub(crate) async fn sync_instance_content_files(
             .push(file.clone());
         existing_files_by_path.insert(file.relative_path.clone(), file);
     }
-    let content_set = sqlite::content_rows::get_applied_content_set(
-        &instance.id,
-        &state.pool,
-    )
-    .await?;
+    let saved_fingerprints =
+        ContentFileFingerprints::get_scoped(&state.data, &instance.id)
+            .await?
+            .into_iter()
+            .map(|(key, record)| (key.file_id, record))
+            .collect::<HashMap<_, _>>();
     let entry_file_ids = match content_set.as_ref() {
-        Some(content_set) => sqlite::content_rows::get_content_entries(
-            &content_set.id,
-            &state.pool,
-        )
-        .await?
-        .into_iter()
-        .filter_map(|entry| entry.file_id)
-        .collect(),
+        Some(content_set) => {
+            instance_content_files::get_entry_file_ids(
+                &state.data,
+                &content_set.id,
+            )
+            .await?
+        }
         None => HashSet::new(),
     };
+    let mut fingerprint_records = HashMap::new();
 
     let now = Utc::now();
     let mut files: Vec<InstanceFile> = Vec::new();
@@ -158,22 +405,138 @@ pub(crate) async fn sync_instance_content_files(
     let mut merges: HashMap<String, String> = HashMap::new();
     let mut claimed_reclaim_ids = HashSet::new();
     let mut externally_changed_file_ids = HashSet::new();
+    let mut refreshed_metadata_file_ids = HashSet::new();
+    let mut published_count = 0;
+    let mut failed_files = Vec::new();
+    let mut last_publish = std::time::Instant::now();
+    let no_cancel = tokio_util::sync::CancellationToken::new();
+    let cancel = publication
+        .map(|publication| publication.cancel)
+        .unwrap_or(&no_cancel);
 
-    for file in scanned {
-        let hash_key = file.hash_cache_key.trim_end_matches(".disabled");
+    let mut scanned = scanned;
+    scanned.sort_by_key(|file| {
+        let known = existing_files_by_path.get(&file.relative_path)
+            .and_then(|file| saved_fingerprints.get(&file.id))
+            .is_some_and(|record| record.matches(&instance_files_root.to_string_lossy(), &file.relative_path, file.size,
+                file.modified.and_then(crate::state::store::content_file_fingerprints::FileModifiedTime::from_system_time).as_ref()));
+        !known
+    });
+    let mut scanned = scanned.into_iter().peekable();
+    while let Some(file) = scanned.next() {
+        if cancel.is_cancelled() {
+            return Err(crate::ErrorKind::ResourceError(
+                crate::resources::ResourceError::Canceled,
+            )
+            .into());
+        }
         let existing_file = existing_files_by_path.get(&file.relative_path);
-        let (scanned_sha1, scanned_size) = if existing_file.is_some() {
-            // Read from the resolved game directory. Managed StarLight
-            // instances may keep their files outside the launcher data root.
-            let path = join_content_path(&content_root, &file.relative_path);
-            let (_, sha1) = fetch::sha1_file_async(&path).await?;
-            (sha1, file.size)
-        } else {
-            let Some(hash) = hashes_by_key.get(hash_key) else {
-                continue;
-            };
-            (hash.hash.clone(), hash.size)
+        let failure_key = ScanFailureKey {
+            instance_id: instance.id.clone(),
+            location_key: failure_location.clone(),
+            relative_path: file.relative_path.clone(),
         };
+        if let Some(publication) = publication
+            && publication.mode
+                == crate::resources::refresh::RefreshMode::Normal
+            && let Some(failed) = saved_failures.get(&file.relative_path)
+            && Utc::now().timestamp().saturating_sub(failed.attempted_at) < 30
+        {
+            let _ = publication
+                .sender
+                .send(ScanProgress::Failed {
+                    path: file.relative_path.clone(),
+                    error: failed.error.clone(),
+                })
+                .await;
+            if let Some(existing) = existing_file {
+                failed_files.push(existing.clone());
+            }
+            continue;
+        }
+        let previous =
+            existing_file.and_then(|file| saved_fingerprints.get(&file.id));
+        let attributes_known = previous.is_some_and(|record| record.matches(&instance_files_root.to_string_lossy(), &file.relative_path, file.size,
+            file.modified.and_then(crate::state::store::content_file_fingerprints::FileModifiedTime::from_system_time).as_ref()));
+        let resolved = state
+            .file_fingerprints
+            .resolve_scan(
+                &instance_files_root,
+                &file.relative_path,
+                previous,
+                verify_all,
+                cancel,
+            )
+            .await;
+        let resolved = resolved.and_then(|resolved| {
+            if publication.is_some() && resolved.record.is_none() {
+                Err(crate::resources::ResourceError::InvalidRequest(format!(
+                    "{}: file modification time is unavailable",
+                    file.relative_path
+                )))
+            } else {
+                Ok(resolved)
+            }
+        });
+        let resolved = match resolved {
+            Ok(resolved) => resolved,
+            Err(error)
+                if publication.is_some()
+                    && error != crate::resources::ResourceError::Canceled =>
+            {
+                ContentRefreshScanFailures::upsert_at(
+                    resource_cache,
+                    &failure_key,
+                    &ScanFailureRecord {
+                        attempted_at: Utc::now().timestamp(),
+                        error: error.to_string(),
+                    },
+                    cache_generation,
+                )
+                .await?;
+                let _ = publication
+                    .unwrap()
+                    .sender
+                    .send(ScanProgress::Failed {
+                        path: file.relative_path.clone(),
+                        error: error.to_string(),
+                    })
+                    .await;
+                if let Some(existing) = existing_file {
+                    failed_files.push(existing.clone());
+                }
+                continue;
+            }
+            Err(error) => {
+                return Err(crate::ErrorKind::ResourceError(error).into());
+            }
+        };
+        if publication.is_some()
+            && saved_failures.contains_key(&file.relative_path)
+        {
+            ContentRefreshScanFailures::remove_at(
+                resource_cache,
+                &failure_key,
+                cache_generation,
+            )
+            .await?;
+        }
+        let scanned_size =
+            resolved.identity.integrity.size.unwrap_or(file.size);
+        let scanned_sha1 = resolved
+            .identity
+            .integrity
+            .hashes
+            .iter()
+            .find(|hash| {
+                hash.algorithm == crate::resources::HashAlgorithm::Sha1
+            })
+            .expect("fingerprint service always supplies SHA-1")
+            .value
+            .clone();
+        if let Some(record) = resolved.record {
+            fingerprint_records.insert(file.relative_path.clone(), record);
+        }
         let reclaim_candidate = if existing_file.is_some() {
             None
         } else {
@@ -220,6 +583,9 @@ pub(crate) async fn sync_instance_content_files(
             merges.insert(file.relative_path.clone(), candidate.id.clone());
         }
 
+        let metadata_source = source_file.filter(|file| {
+            !physical_file_identity_changed(file, &scanned_sha1, scanned_size)
+        });
         files.push(InstanceFile {
             id: source_file
                 .map(|file| file.id.clone())
@@ -233,170 +599,310 @@ pub(crate) async fn sync_instance_content_files(
             missing: false,
             added_at: source_file.map(|file| file.added_at).unwrap_or(now),
             modified_at: now,
-            local_mod_data: source_file.and_then(|f| f.local_mod_data.clone()),
-            icon_path: source_file.and_then(|f| f.icon_path.clone()),
+            local_mod_data: metadata_source
+                .and_then(|file| file.local_mod_data.clone()),
+            icon_path: metadata_source.and_then(|file| file.icon_path.clone()),
         });
-    }
-
-    // Extract local mod metadata (Mod JARs) and cached icons (Mod JARs and
-    // resource packs) for files that don't have them yet. This also backfills
-    // rows created before these features existed; `icon_path` distinguishes
-    // not-attempted (NULL), no-icon (empty string), and cached (path).
-    // `content_root` already resolves the override / linked root consistently
-    // for both managed and directly associated instances.
-    let instance_dir = content_root;
-    let icon_cache_dir = state.directories.caches_dir().join("icons");
-    for file in &mut files {
-        let Some(project_type) = project_type_for_file(file) else {
-            continue;
-        };
-        // Re-extract metadata written before dependency extraction existed:
-        // legacy JSON parses with `dependencies: None` and needs one pass
-        // through the updated extractor.
-        let extract_metadata = project_type == ProjectType::Mod
-            && file
-                .local_mod_data
-                .as_ref()
-                .and_then(|json| {
-                    serde_json::from_str::<
-                        crate::mod_metadata::LocalModMetadata,
-                    >(json)
-                    .ok()
-                })
-                .and_then(|metadata| metadata.dependencies)
-                .is_none();
-        let extract_icon = file.icon_path.is_none()
-            && matches!(
-                project_type,
-                ProjectType::Mod | ProjectType::ResourcePack
-            );
-        if !extract_metadata && !extract_icon {
-            continue;
-        }
-
-        let path = join_content_path(&instance_dir, &file.relative_path);
-
-        // Resource packs are read entry-wise so large archives are not
-        // materialized in memory just to fetch `pack.png`.
-        if extract_icon && project_type == ProjectType::ResourcePack {
-            let icon =
-                crate::mod_metadata::icon::extract_resource_pack_icon(&path);
-            file.icon_path = Some(
-                cache_extracted_icon(icon, &file.sha1, &icon_cache_dir, state)
-                    .await,
-            );
-            continue;
-        }
-
-        // Mods: one in-memory read serves both metadata and icon extraction.
-        let bytes = match tokio::fs::read(&path).await {
-            Ok(data) => bytes::Bytes::from(data),
-            Err(_) => {
-                // File temporarily inaccessible; skip silently.
-                continue;
+        if publication.is_some() {
+            let current = files.last_mut().unwrap();
+            let previous = current.local_mod_data.clone();
+            enrich_local_file(current, &instance_files_root, state).await;
+            if previous != current.local_mod_data {
+                refreshed_metadata_file_ids.insert(current.id.clone());
             }
-        };
-
-        if extract_metadata
-            && let Some(meta) =
-                crate::mod_metadata::extract_mod_metadata(&bytes)
-            && let Ok(json) = serde_json::to_string(&meta)
-        {
-            file.local_mod_data = Some(json);
-        }
-
-        if extract_icon {
-            let meta = file.local_mod_data.as_ref().and_then(|json| {
-                serde_json::from_str::<crate::mod_metadata::LocalModMetadata>(
-                    json,
-                )
-                .ok()
+            let next_needs_hash = scanned.peek().is_some_and(|next| {
+                existing_files_by_path.get(&next.relative_path).and_then(|file| saved_fingerprints.get(&file.id)).is_none_or(|record| {
+                    !record.matches(&instance_files_root.to_string_lossy(), &next.relative_path, next.size,
+                        next.modified.and_then(crate::state::store::content_file_fingerprints::FileModifiedTime::from_system_time).as_ref())
+                })
             });
-            let icon = crate::mod_metadata::icon::extract_mod_icon(
-                &bytes,
-                meta.as_ref(),
-            );
-            file.icon_path = Some(
-                cache_extracted_icon(icon, &file.sha1, &icon_cache_dir, state)
-                    .await,
-            );
-        }
-    }
-
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
-    sqlite::content_rows::ensure_instance_exists(&instance.id, &mut tx).await?;
-    sqlite::content_rows::mark_instance_files_missing(&instance.id, &mut tx)
-        .await?;
-    let mut invalidated_provider_identity = false;
-    if let Some(content_set) = content_set.as_ref() {
-        for file_id in &externally_changed_file_ids {
-            invalidated_provider_identity |= sqlite::content_rows::invalidate_exact_provider_refs_for_file_in_transaction(
-                &content_set.id,
-                file_id,
-                &mut tx,
-            )
-            .await?;
-        }
-    }
-
-    // Upsert with a fresh id lookup inside the transaction. The ids assigned
-    // during the scan may be stale if a concurrent operation (e.g. batch
-    // disable renaming files to `.disabled`) moved a row after the snapshot;
-    // reusing a stale id against the moved row would trip the UNIQUE
-    // constraint on `instance_files.id` (code 1555).
-    let mut synced_files: Vec<InstanceFile> = Vec::with_capacity(files.len());
-    for file in &files {
-        let synced =
-            if let Some(tracked_file_id) = merges.get(&file.relative_path) {
-                sqlite::content_rows::adopt_untracked_file_in_transaction(
+            if published_count == 0
+                || (attributes_known && next_needs_hash)
+                || files.len() - published_count >= 32
+                || last_publish.elapsed()
+                    >= std::time::Duration::from_millis(50)
+            {
+                let batch = &files[published_count..];
+                let _lock =
+                    state.lock_instance_content_exclusive(&instance.id).await;
+                ensure_scan_location(instance, state).await?;
+                let latest = instance_content_files::get_content_set(
+                    &state.data,
                     &instance.id,
-                    &file.relative_path,
-                    tracked_file_id,
-                    &mut tx,
                 )
                 .await?;
-                upsert_scanned_file(&instance.id, file, &mut tx).await?
-            } else if let Some(old_relative_path) =
-                reclaims.get(&file.relative_path)
-            {
-                match sqlite::content_rows::move_instance_file_in_transaction(
-                    &instance.id,
-                    old_relative_path,
-                    &file.relative_path,
-                    &file.file_name,
-                    file.enabled,
-                    &file.sha1,
-                    file.size,
-                    file.local_mod_data.as_deref(),
-                    file.icon_path.as_deref(),
-                    &mut tx,
+                if latest.as_ref().map(|set| (&set.id, set.revision))
+                    != content_set.as_ref().map(|set| (&set.id, set.revision))
+                {
+                    return Ok(ScanAttempt::Retry(HashSet::new()));
+                }
+                let valid = batch.iter().all(|file| {
+                    let path = join_content_path(
+                        &instance_files_root,
+                        &file.relative_path,
+                    );
+                    std::fs::metadata(path).ok().is_some_and(|metadata| {
+                        metadata.len() == file.size
+                            && metadata.modified().ok()
+                                == scanned_state
+                                    .get(&file.relative_path)
+                                    .and_then(|state| state.1)
+                    })
+                });
+                if !valid {
+                    return Ok(ScanAttempt::Retry(HashSet::new()));
+                }
+                if let Some(committed) = instance_content_files::set_scanned(
+                    &state.data,
+                    instance_content_files::ScannedFiles {
+                        cache_generation,
+                        instance_id: &instance.id,
+                        content_set: &content_set,
+                        files: batch,
+                        reclaims: &reclaims,
+                        merges: &merges,
+                        externally_changed_file_ids:
+                            &externally_changed_file_ids,
+                        refreshed_metadata_file_ids:
+                            &refreshed_metadata_file_ids,
+                        fingerprints: &fingerprint_records,
+                        complete: false,
+                        create_entries: true,
+                    },
+                    || std::future::ready(!cancel.is_cancelled()),
                 )
                 .await?
                 {
-                    Some(file) => file,
-                    None => {
-                        upsert_scanned_file(&instance.id, file, &mut tx).await?
-                    }
+                    content_set = instance_content_files::get_content_set(
+                        &state.data,
+                        &instance.id,
+                    )
+                    .await?;
+                    published_count = files.len();
+                    last_publish = std::time::Instant::now();
+                    externally_changed_file_ids.clear();
+                    refreshed_metadata_file_ids.clear();
+                    drop(_lock);
+                    let _ = publication
+                        .unwrap()
+                        .sender
+                        .send(ScanProgress::Files(committed))
+                        .await;
                 }
-            } else {
-                upsert_scanned_file(&instance.id, file, &mut tx).await?
-            };
-        synced_files.push(synced);
+            }
+        }
     }
 
-    if invalidated_provider_identity
-        && let Some(content_set) = content_set.as_ref()
-    {
-        sqlite::content_rows::bump_content_set_revision_in_transaction(
-            &content_set.id,
-            &mut tx,
+    if publication.is_none() {
+        for file in &mut files {
+            let old = file.local_mod_data.clone();
+            enrich_local_file(file, &content_root, state).await;
+            if old != file.local_mod_data {
+                refreshed_metadata_file_ids.insert(file.id.clone());
+            }
+        }
+    }
+    files.extend(failed_files);
+
+    // Hashing is deliberately outside the instance lock. The lock only
+    // protects the short database reconciliation transaction, so a large
+    // modpack cannot block disable/delete operations for its entire scan.
+    if cancel.is_cancelled() {
+        return Err(crate::ErrorKind::ResourceError(
+            crate::resources::ResourceError::Canceled,
+        )
+        .into());
+    }
+    before_commit().await;
+    let _instance_lock = state
+        .lock_instance_content_with_timeout(
+            &instance.id,
+            std::time::Duration::from_secs(20),
         )
         .await?;
+    super::content_file_operations::recover(
+        state,
+        &instance.id,
+        &instance_files_root,
+    )
+    .await?;
+    ensure_scan_location(instance, state).await?;
+    let latest_set =
+        instance_content_files::get_content_set(&state.data, &instance.id)
+            .await?;
+    let latest_watch = state
+        .file_watcher
+        .content_watch_snapshot(&instance.id)
+        .await;
+    let verify_root = instance_files_root.clone();
+    let latest_files = tokio::task::spawn_blocking(move || {
+        filesystem::scan_content_files_from(&verify_root, "")
+    })
+    .await??;
+    let latest_state = scan_state(&latest_files);
+    let changed_paths = changed_scan_paths(&scanned_state, &latest_state);
+    let revision = |set: &Option<crate::state::ContentSet>| {
+        set.as_ref().map(|set| (set.id.clone(), set.revision))
+    };
+    if !changed_paths.is_empty()
+        || watch_snapshot != latest_watch
+        || revision(&content_set) != revision(&latest_set)
+    {
+        return Ok(ScanAttempt::Retry(changed_paths));
+    }
+    let Some(synced_files) =
+        crate::state::store::instance_content_files::set_scanned(
+            &state.data,
+            crate::state::store::instance_content_files::ScannedFiles {
+                cache_generation,
+                instance_id: &instance.id,
+                content_set: &content_set,
+                files: &files,
+                reclaims: &reclaims,
+                merges: &merges,
+                externally_changed_file_ids: &externally_changed_file_ids,
+                refreshed_metadata_file_ids: &refreshed_metadata_file_ids,
+                fingerprints: &fingerprint_records,
+                complete: true,
+                create_entries: publication.is_some(),
+            },
+            || async {
+                state
+                    .file_watcher
+                    .content_watch_snapshot(&instance.id)
+                    .await
+                    == watch_snapshot
+            },
+        )
+        .await?
+    else {
+        return Ok(ScanAttempt::Retry(HashSet::new()));
+    };
+
+    if let Some(snapshot) = watch_snapshot {
+        state
+            .file_watcher
+            .clear_content_changes_if_generation(
+                &instance.id,
+                snapshot.generation,
+            )
+            .await;
     }
 
-    tx.commit().await?;
+    if let Some(publication) = publication {
+        drop(_instance_lock);
+        let _ = publication
+            .sender
+            .send(ScanProgress::Files(synced_files.clone()))
+            .await;
+    }
+    Ok(ScanAttempt::Committed(synced_files))
+}
 
-    Ok(synced_files)
+type ScanState = HashMap<String, (u64, Option<std::time::SystemTime>)>;
+
+async fn ensure_scan_location(
+    instance: &Instance,
+    state: &State,
+) -> crate::Result<()> {
+    let current =
+        instance_content_files::get_instance(&state.data, &instance.id).await?;
+    if current.as_ref().is_none_or(|current| {
+        crate::state::store::content_refresh_checks::location_key(current)
+            != crate::state::store::content_refresh_checks::location_key(
+                instance,
+            )
+    }) {
+        return Err(crate::ErrorKind::ResourceError(
+            crate::resources::ResourceError::Canceled,
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn scan_state(files: &[filesystem::ScannedContentFile]) -> ScanState {
+    files
+        .iter()
+        .map(|file| (file.relative_path.clone(), (file.size, file.modified)))
+        .collect()
+}
+
+fn changed_scan_paths(
+    before: &ScanState,
+    after: &ScanState,
+) -> HashSet<String> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect()
+}
+
+pub(crate) async fn enrich_local_file(
+    file: &mut InstanceFile,
+    instance_dir: &Path,
+    state: &State,
+) {
+    let icon_cache_dir = state.directories.caches_dir().join("icons");
+    let Some(project_type) = project_type_for_file(file) else {
+        return;
+    };
+    let extract_metadata = project_type == ProjectType::Mod
+        && file.local_mod_data.as_ref().is_none_or(|json| {
+            serde_json::from_str::<crate::mod_metadata::LocalModMetadata>(json)
+                .ok()
+                .map_or(!json.is_empty(), |metadata| metadata.needs_refresh())
+        });
+    let extract_icon = file.icon_path.is_none()
+        && matches!(project_type, ProjectType::Mod | ProjectType::ResourcePack);
+    if !extract_metadata && !extract_icon {
+        return;
+    }
+
+    let path = join_content_path(instance_dir, &file.relative_path);
+
+    // Resource packs are read entry-wise so large archives are not
+    // materialized in memory just to fetch `pack.png`.
+    if extract_icon && project_type == ProjectType::ResourcePack {
+        let icon = crate::mod_metadata::icon::extract_resource_pack_icon(&path);
+        file.icon_path = Some(
+            cache_extracted_icon(icon, &file.sha1, &icon_cache_dir, state)
+                .await,
+        );
+        return;
+    }
+
+    // Mods: one in-memory read serves both metadata and icon extraction.
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(data) => bytes::Bytes::from(data),
+        Err(_) => {
+            // File temporarily inaccessible; skip silently.
+            return;
+        }
+    };
+
+    if extract_metadata {
+        file.local_mod_data = Some(
+            crate::mod_metadata::extract_mod_metadata(&bytes)
+                .and_then(|metadata| serde_json::to_string(&metadata).ok())
+                .unwrap_or_default(),
+        );
+    }
+
+    if extract_icon {
+        let meta = file.local_mod_data.as_ref().and_then(|json| {
+            serde_json::from_str::<crate::mod_metadata::LocalModMetadata>(json)
+                .ok()
+        });
+        let icon =
+            crate::mod_metadata::icon::extract_mod_icon(&bytes, meta.as_ref());
+        file.icon_path = Some(
+            cache_extracted_icon(icon, &file.sha1, &icon_cache_dir, state)
+                .await,
+        );
+    }
 }
 
 async fn cache_extracted_icon(
@@ -452,65 +958,6 @@ pub(crate) fn installed_modrinth_version_id(
     })
 }
 
-pub(crate) async fn fetch_content_file_updates(
-    update_key_refs: &[&str],
-    cache_behaviour: Option<CacheBehaviour>,
-    refresh: bool,
-    pool: &sqlx::SqlitePool,
-    fetch_semaphore: &FetchSemaphore,
-) -> crate::Result<Vec<CachedFileUpdate>> {
-    let update_behaviour = if refresh {
-        Some(CacheBehaviour::Bypass)
-    } else {
-        cache_behaviour
-    };
-
-    match CachedEntry::get_file_update_many(
-        update_key_refs,
-        update_behaviour,
-        pool,
-        fetch_semaphore,
-    )
-    .await
-    {
-        Ok(updates) => Ok(updates),
-        Err(error) if refresh => {
-            tracing::warn!(
-                "Content update refresh failed, using cached update data: {error}"
-            );
-            CachedEntry::get_file_update_many(
-                update_key_refs,
-                Some(CacheBehaviour::CacheOnly),
-                pool,
-                fetch_semaphore,
-            )
-            .await
-        }
-        Err(error) => Err(error),
-    }
-}
-
-/// Whether a file may receive Modrinth update suggestions.
-///
-/// Files installed from Modrinth (origin `Modrinth`) always qualify. Untracked
-/// or locally recorded files (no origin) qualify as long as no CurseForge
-/// reference ties them to a different provider; CurseForge-origin files are
-/// handled by the CurseForge update path instead.
-pub(crate) fn modrinth_update_enabled(
-    origin_provider: Option<ContentProvider>,
-    provider_refs: &[ContentProviderRef],
-) -> bool {
-    match origin_provider {
-        Some(ContentProvider::Modrinth) => true,
-        Some(ContentProvider::CurseForge)
-        | Some(ContentProvider::McArchive)
-        | Some(ContentProvider::Local) => false,
-        None => provider_refs.iter().all(|reference| {
-            matches!(reference, ContentProviderRef::Modrinth { .. })
-        }),
-    }
-}
-
 fn instance_file_id() -> String {
     format!("instance-file:{}", Uuid::new_v4())
 }
@@ -521,28 +968,6 @@ fn physical_file_identity_changed(
     scanned_size: u64,
 ) -> bool {
     existing.sha1 != scanned_sha1 || existing.size != scanned_size
-}
-
-async fn upsert_scanned_file(
-    instance_id: &str,
-    file: &InstanceFile,
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-) -> crate::Result<InstanceFile> {
-    sqlite::content_rows::upsert_instance_file_from_parts_in_transaction(
-        sqlite::content_rows::UpsertInstanceFile {
-            instance_id,
-            relative_path: &file.relative_path,
-            file_name: &file.file_name,
-            enabled: file.enabled,
-            sha1: &file.sha1,
-            size: file.size,
-            missing: false,
-            local_mod_data: file.local_mod_data.as_deref(),
-            icon_path: file.icon_path.as_deref(),
-        },
-        tx,
-    )
-    .await
 }
 
 /// Finds the single missing file row that can safely inherit a scanned file's
@@ -626,49 +1051,9 @@ fn mergeable_tracked_file<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::test_fixtures::{global_state, unmanaged_instance};
-    use crate::state::{
-        CurseForgeFileId, CurseForgeProjectId, ModrinthProjectId,
-        ModrinthVersionId,
-    };
+    use crate::state::instances::adapters::sqlite;
     use std::fs;
-
-    fn modrinth_ref() -> ContentProviderRef {
-        ContentProviderRef::Modrinth {
-            project_id: ModrinthProjectId::new("project").unwrap(),
-            version_id: Some(ModrinthVersionId::new("version").unwrap()),
-        }
-    }
-
-    fn curseforge_ref() -> ContentProviderRef {
-        ContentProviderRef::CurseForge {
-            project_id: CurseForgeProjectId::new(42).unwrap(),
-            file_id: Some(CurseForgeFileId::new(7).unwrap()),
-        }
-    }
-
-    #[test]
-    fn untracked_files_qualify_for_modrinth_updates() {
-        assert!(modrinth_update_enabled(None, &[]));
-        assert!(modrinth_update_enabled(None, &[modrinth_ref()]));
-    }
-
-    #[test]
-    fn curseforge_tracked_files_do_not_qualify_for_modrinth_updates() {
-        assert!(!modrinth_update_enabled(
-            Some(ContentProvider::CurseForge),
-            &[curseforge_ref()],
-        ));
-        assert!(!modrinth_update_enabled(None, &[curseforge_ref()]));
-    }
-
-    #[test]
-    fn modrinth_origin_always_qualifies() {
-        assert!(modrinth_update_enabled(
-            Some(ContentProvider::Modrinth),
-            &[curseforge_ref(), modrinth_ref()],
-        ));
-    }
+    use std::sync::Arc;
 
     #[test]
     fn content_scan_preserves_install_temporary_files() {
@@ -697,6 +1082,19 @@ mod tests {
     // Directly associated instances scan their linked installation
     // -----------------------------------------------------------------------
 
+    /// The launcher state is a process-wide singleton; initialize it once and
+    /// reuse it so `State::get()` (used by the hash cache) resolves inside
+    /// these APIs. The state root is intentionally leaked (`.keep()`) because
+    /// the shared state outlives this function.
+    async fn global_state() -> Arc<State> {
+        if !State::initialized() {
+            let root = tempfile::TempDir::new().unwrap().keep();
+            let _ =
+                State::init_for_test(root.to_string_lossy().to_string()).await;
+        }
+        State::get().await.unwrap()
+    }
+
     fn write_self_contained_version(minecraft: &Path, version_id: &str) {
         let version_dir = minecraft.join("versions").join(version_id);
         fs::create_dir_all(&version_dir).unwrap();
@@ -709,6 +1107,88 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn sync_reconciliation_removes_rows_outside_the_scan_scope() {
+        let state = global_state().await;
+        let minecraft = tempfile::TempDir::new().unwrap();
+        write_self_contained_version(minecraft.path(), "1.12.2-scope");
+        fs::create_dir_all(minecraft.path().join("mods")).unwrap();
+        fs::write(minecraft.path().join("mods/live-mod.jar"), b"live").unwrap();
+
+        let instance = crate::state::create_direct_link_instance(
+            crate::state::CreateDirectLinkInstance {
+                name: None,
+                launcher_type:
+                    crate::api::pack::import::ImportLauncherType::Generic,
+                base_path: minecraft.path().to_path_buf(),
+                instance_folder: "versions/1.12.2-scope".to_string(),
+                instance_path: None,
+                game_dir_mode: Some(
+                    crate::launcher::ExternalGameDirMode::Shared,
+                ),
+            },
+            &state,
+        )
+        .await
+        .unwrap();
+
+        let now = Utc::now();
+        for (id, relative_path) in [
+            ("stale", "shaderpacks/BSL_v10.1.3.zip.txt"),
+            ("world", "saves/My World/level.dat"),
+            ("plugin", "plugins/example.jar"),
+            ("disabled-plugin", "plugins/example.jar.disabled"),
+        ] {
+            let file = InstanceFile {
+                id: format!("{}-{id}", instance.id),
+                instance_id: instance.id.clone(),
+                relative_path: relative_path.into(),
+                file_name: relative_path.rsplit('/').next().unwrap().into(),
+                enabled: !relative_path.ends_with(".disabled"),
+                sha1: format!("seeded-{id}"),
+                size: 4,
+                missing: false,
+                added_at: now,
+                modified_at: now,
+                local_mod_data: None,
+                icon_path: None,
+            };
+            let mut tx = state.pool.begin().await.unwrap();
+            sqlite::files::upsert_instance_file(&file, &mut tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        sync_instance_content_files(&instance, &state)
+            .await
+            .unwrap();
+        let remaining: Vec<_> =
+            instance_content_files::get_files(&state.data, &instance.id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|file| file.relative_path)
+                .collect();
+
+        assert!(
+            !remaining
+                .iter()
+                .any(|id| id == "shaderpacks/BSL_v10.1.3.zip.txt"),
+            "rows the scan can never report must be reconciled away, got: {remaining:?}",
+        );
+        assert!(
+            remaining.iter().any(|id| id == "saves/My World/level.dat"),
+            "tracked world rows must survive reconciliation, got: {remaining:?}",
+        );
+        for retained in ["plugins/example.jar", "plugins/example.jar.disabled"]
+        {
+            assert!(
+                remaining.iter().any(|path| path == retained),
+                "installed plugins must survive reconciliation: {retained}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -755,7 +1235,7 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
 
-        // A second refresh re-hashes the existing row. It must continue to
+        // A second refresh reuses the fingerprint baseline. It must continue to
         // use the linked external root rather than the Axolotl profile path.
         let refreshed = sync_instance_content_files(&instance, &state)
             .await
@@ -822,7 +1302,18 @@ mod tests {
     #[tokio::test]
     async fn ordinary_instance_refresh_still_scans_its_profile_directory() {
         let state = global_state().await;
-        let metadata = unmanaged_instance(&state, "sync-normal").await;
+        let metadata = crate::api::instance::create(
+            format!("sync-normal {}", uuid::Uuid::new_v4()),
+            "1.20.1".to_string(),
+            crate::state::ModLoader::Vanilla,
+            None,
+            None,
+            crate::state::InstanceLink::Unmanaged,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         let mods = state
             .directories
@@ -847,48 +1338,6 @@ mod tests {
                 .map(|file| &file.relative_path)
                 .collect::<Vec<_>>(),
         );
-    }
-
-    #[tokio::test]
-    async fn refresh_reconciles_externally_replaced_profile_mods() {
-        let state = global_state().await;
-        let metadata = unmanaged_instance(&state, "sync-external").await;
-        let instance = &metadata.instance;
-        let mods = state.directories.instance_game_dir(instance).join("mods");
-        fs::create_dir_all(&mods).unwrap();
-        fs::write(mods.join("old-version.jar"), "old").unwrap();
-        fs::write(mods.join("same-name.jar"), "old").unwrap();
-        let initial =
-            sync_instance_content_files(instance, &state).await.unwrap();
-        assert_eq!(initial.len(), 2);
-
-        fs::remove_file(mods.join("old-version.jar")).unwrap();
-        fs::write(mods.join("new-version.jar"), "new version").unwrap();
-        fs::write(mods.join("same-name.jar"), "new").unwrap();
-        let refreshed =
-            sync_instance_content_files(instance, &state).await.unwrap();
-        assert_eq!(refreshed.len(), 2);
-        assert!(
-            refreshed
-                .iter()
-                .any(|file| file.relative_path == "mods/new-version.jar")
-        );
-        assert!(
-            !refreshed
-                .iter()
-                .any(|file| file.relative_path == "mods/old-version.jar")
-        );
-        let before = initial
-            .iter()
-            .find(|file| file.relative_path == "mods/same-name.jar")
-            .unwrap();
-        let after = refreshed
-            .iter()
-            .find(|file| file.relative_path == "mods/same-name.jar")
-            .unwrap();
-        assert_eq!(before.id, after.id);
-        assert_ne!(before.sha1, after.sha1);
-        assert_eq!(before.size, after.size);
     }
 
     /// Regression probe: an instance whose `game_dir_override` points to an
@@ -963,48 +1412,60 @@ mod tests {
             "expected the override-root mod to be scanned"
         );
         assert!(files[0].relative_path.ends_with("mods/my-mod.jar"));
-
-        let refreshed =
-            sync_instance_content_files(&instance, &state).await.expect(
-                "repeat refresh must hash files in the actual game directory",
-            );
-        assert_eq!(refreshed[0].sha1, files[0].sha1);
-
-        fs::write(mods_dir.join("my-mod.jar"), "new").unwrap();
-        fs::write(mods_dir.join("added.jar"), "added mod").unwrap();
-        let replaced = sync_instance_content_files(&instance, &state)
-            .await
-            .unwrap();
-        assert_eq!(replaced.len(), 2);
-        let updated = replaced
-            .iter()
-            .find(|file| file.relative_path == "mods/my-mod.jar")
-            .unwrap();
-        assert_eq!(updated.id, files[0].id);
-        assert_ne!(updated.sha1, files[0].sha1);
-        assert_eq!(updated.size, files[0].size);
-
-        fs::remove_file(mods_dir.join("my-mod.jar")).unwrap();
-        fs::rename(
-            mods_dir.join("added.jar"),
-            mods_dir.join("added.jar.disabled"),
+        crate::resources::installed::refresh_snapshot(
+            &state,
+            &instance.id,
+            &tokio_util::sync::CancellationToken::new(),
         )
+        .await
         .unwrap();
-        let removed = sync_instance_content_files(&instance, &state)
-            .await
-            .unwrap();
-        assert_eq!(removed.len(), 1);
-        assert_eq!(removed[0].relative_path, "mods/added.jar.disabled");
-        assert!(!removed[0].enabled);
-        let stored =
-            sqlite::content_rows::get_instance_files(&instance.id, &state.pool)
+        let entries =
+            crate::resources::plans::installed(&state.pool, &instance.id)
                 .await
                 .unwrap();
-        assert!(
-            stored
-                .iter()
-                .any(|file| file.id == files[0].id && file.missing)
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].relative_path, "mods/my-mod.jar");
+        assert_eq!(
+            entries[0].ownership,
+            crate::resources::ResourceOwnership::UserAdded
         );
+        assert!(entries[0].artifact.is_none());
+        crate::resources::installed::refresh_snapshot(
+            &state,
+            &instance.id,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            crate::resources::plans::installed(&state.pool, &instance.id)
+                .await
+                .unwrap()[0]
+                .entry_id,
+            entries[0].entry_id
+        );
+        fs::write(mods_dir.join("my-mod.jar"), "updated mod bytes").unwrap();
+        let updated = sync_instance_content_files(&instance, &state)
+            .await
+            .unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].size, 17);
+        assert_ne!(updated[0].sha1, files[0].sha1);
+        assert_eq!(updated[0].id, files[0].id);
+        fs::write(mods_dir.join("my-mod.jar"), "changed mod bytes").unwrap();
+        crate::resources::installed::refresh_snapshot(
+            &state,
+            &instance.id,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let refreshed =
+            crate::resources::plans::installed(&state.pool, &instance.id)
+                .await
+                .unwrap();
+        assert_eq!(refreshed[0].integrity.size, Some(updated[0].size));
+        assert_ne!(refreshed[0].integrity.hashes[0].value, updated[0].sha1);
     }
 
     #[test]
@@ -1028,5 +1489,414 @@ mod tests {
         assert!(!physical_file_identity_changed(&file, "official", 10));
         assert!(physical_file_identity_changed(&file, "external", 10));
         assert!(physical_file_identity_changed(&file, "official", 11));
+    }
+
+    async fn isolated_scan_fixture()
+    -> (tempfile::TempDir, Arc<State>, Instance, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let directories = DirectoryInfo {
+            settings_dir: temp.path().to_owned(),
+            config_dir: temp.path().to_owned(),
+            app_identifier: "content-scan-test".into(),
+        };
+        let root = directories.instances_dir().join("example");
+        fs::create_dir_all(root.join("mods")).unwrap();
+        fs::write(root.join("mods/example.jar"), b"old bytes").unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(temp.path().join("state.db"))
+                    .create_if_missing(true)
+                    .foreign_keys(true),
+            )
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO instances(id, path, install_stage, launcher_feature_version, name, created, modified) VALUES ('instance', 'example', 'installed', '1', 'Example', 1, 1); INSERT INTO instance_content_sets(id, instance_id, name, source_kind, status, game_version, loader, created, modified) VALUES ('set', 'instance', 'Example', 'local', 'available', '1.20.1', 'fabric', 1, 1); UPDATE instances SET applied_content_set_id = 'set' WHERE id = 'instance';").execute(&pool).await.unwrap();
+        let state = crate::state::test_state(directories, pool).await.unwrap();
+        let instance =
+            sqlite::instance_rows::get_instance_by_id("instance", &state.pool)
+                .await
+                .unwrap()
+                .unwrap();
+        sync_instance_content_files(&instance, &state)
+            .await
+            .unwrap();
+        (temp, state, instance, root)
+    }
+
+    #[tokio::test]
+    async fn watched_read_only_scan_commits_without_retrying() {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        crate::state::instances::watcher::watch_instance_folder(
+            "instance",
+            "example",
+            &root,
+            &state.file_watcher,
+        )
+        .await;
+        let before = state
+            .file_watcher
+            .content_watch_snapshot("instance")
+            .await
+            .unwrap();
+        let mut attempts = 0;
+        let files = sync_with_retry(&instance, &state, true, || {
+            attempts += 1;
+            // Let read events reach the watcher before the scan checks its
+            // generation; batch mode may take twice the debounce timeout.
+            tokio::time::sleep(std::time::Duration::from_secs(3))
+        })
+        .await
+        .unwrap();
+        assert_eq!(attempts, 1);
+        assert_eq!(files.len(), 1);
+        assert_eq!(
+            files[0].sha1,
+            sha1_smol::Sha1::from(b"old bytes").hexdigest()
+        );
+        assert_eq!(
+            state
+                .file_watcher
+                .content_watch_snapshot("instance")
+                .await
+                .unwrap(),
+            before
+        );
+        crate::state::instances::watcher::unwatch_instance_folder(
+            "example",
+            &root,
+            &state.file_watcher,
+        )
+        .await;
+        state.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn stale_scans_cannot_overwrite_toggle_delete_or_replacement() {
+        for operation in ["toggle", "delete", "replace"] {
+            let (_temp, state, instance, root) = isolated_scan_fixture().await;
+            let barrier = tokio::sync::Barrier::new(2);
+            let mut attempts = 0;
+            let scan = sync_with_retry(&instance, &state, false, || {
+                attempts += 1;
+                let pause = attempts == 1;
+                let barrier = &barrier;
+                async move {
+                    if pause {
+                        barrier.wait().await;
+                        barrier.wait().await;
+                    }
+                }
+            });
+            let mutate = async {
+                barrier.wait().await;
+                match operation {
+                    "toggle" => {
+                        crate::state::instances::commands::toggle_disable_project("instance", "mods/example.jar", Some(false), &state).await.unwrap();
+                    }
+                    "delete" => {
+                        crate::state::instances::commands::remove_project(
+                            "instance",
+                            "mods/example.jar",
+                            &state,
+                        )
+                        .await
+                        .unwrap();
+                    }
+                    _ => {
+                        let _lock =
+                            state.lock_instance_content("instance").await;
+                        fs::write(
+                            root.join("mods/example.jar"),
+                            b"replacement bytes",
+                        )
+                        .unwrap();
+                    }
+                }
+                barrier.wait().await;
+            };
+            let (files, _) = tokio::join!(scan, mutate);
+            let files = files.unwrap();
+            assert!(attempts >= 2);
+            match operation {
+                "toggle" => {
+                    assert_eq!(files.len(), 1);
+                    assert_eq!(
+                        files[0].relative_path,
+                        "mods/example.jar.disabled"
+                    );
+                    assert!(!files[0].enabled);
+                    assert!(!root.join("mods/example.jar").exists());
+                }
+                "delete" => {
+                    assert!(files.is_empty());
+                    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM instance_files WHERE instance_id = 'instance'").fetch_one(&state.pool).await.unwrap();
+                    assert_eq!(count, 0);
+                }
+                _ => {
+                    assert_eq!(files.len(), 1);
+                    assert_eq!(
+                        files[0].sha1,
+                        sha1_smol::Sha1::from(b"replacement bytes").hexdigest()
+                    );
+                    assert_eq!(files[0].size, 17);
+                }
+            }
+            assert!(
+                sqlx::query("PRAGMA foreign_key_check")
+                    .fetch_all(&state.pool)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            state.pool.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn repeatedly_changing_scan_leaves_database_untouched_and_is_retryable()
+     {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        let before = sqlite::files::get_instance_files("instance", &state.pool)
+            .await
+            .unwrap();
+        let mut count = 0;
+        let result = sync_with_retry(&instance, &state, false, || {
+            count += 1;
+            fs::write(root.join("mods/example.jar"), vec![b'x'; 20 + count])
+                .unwrap();
+            std::future::ready(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(count, 3);
+        let after = sqlite::files::get_instance_files("instance", &state.pool)
+            .await
+            .unwrap();
+        assert_eq!(after[0].sha1, before[0].sha1);
+        let retried = sync_instance_content_files(&instance, &state)
+            .await
+            .unwrap();
+        assert_eq!(retried[0].size, 23);
+        state.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn display_scan_falls_back_to_committed_files_and_preserves_pending_changes()
+     {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        let before = instance_content_files::get_files(&state.data, "instance")
+            .await
+            .unwrap();
+        crate::state::instances::watcher::watch_instance_folder(
+            "instance",
+            "example",
+            &root,
+            &state.file_watcher,
+        )
+        .await;
+        let mut count = 0;
+        let outcome = sync_with_retry_progress(
+            &instance,
+            &state,
+            false,
+            ScanConsistency::AllowCommittedSnapshot,
+            || {
+                count += 1;
+                fs::write(
+                    root.join("mods/example.jar"),
+                    vec![b'x'; 20 + count],
+                )
+                .unwrap();
+                state.file_watcher.record_upgrade_content_change(
+                    "instance",
+                    "mods/example.jar",
+                )
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!outcome.stable);
+        assert_eq!(count, 3);
+        assert_eq!(outcome.files[0].sha1, before[0].sha1);
+        assert_eq!(outcome.files[0].size, before[0].size);
+        let after = instance_content_files::get_files(&state.data, "instance")
+            .await
+            .unwrap();
+        assert_eq!(after[0].sha1, before[0].sha1);
+        let watch = state
+            .file_watcher
+            .content_watch_snapshot("instance")
+            .await
+            .unwrap();
+        assert!(watch.dirty_paths.contains("mods/example.jar"));
+        crate::state::instances::watcher::unwatch_instance_folder(
+            "example",
+            &root,
+            &state.file_watcher,
+        )
+        .await;
+        let stable = sync_content_files_for_display("instance", &state)
+            .await
+            .unwrap();
+        assert!(stable.stable);
+        assert_eq!(stable.files[0].size, 23);
+        assert_ne!(stable.files[0].sha1, before[0].sha1);
+        state.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn progressive_fallback_does_not_publish_stale_files_and_cancellation_is_an_error()
+     {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(32);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut count = 0;
+        let result = sync_with_retry_progress(
+            &instance,
+            &state,
+            false,
+            ScanConsistency::AllowCommittedSnapshot,
+            || {
+                count += 1;
+                fs::write(
+                    root.join("mods/example.jar"),
+                    vec![b'x'; 20 + count],
+                )
+                .unwrap();
+                std::future::ready(())
+            },
+            Some(ScanPublication {
+                sender: &sender,
+                cancel: &cancel,
+                mode: crate::resources::refresh::RefreshMode::Normal,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(!result.stable);
+        assert_eq!(count, 3);
+        let mut published = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            if let ScanProgress::Files(files) = event {
+                published.push(files);
+            }
+        }
+        // Each attempt published its verified partial batch. The fallback
+        // itself must not schedule an additional batch against old hashes.
+        assert_eq!(published.len(), 3);
+        assert_eq!(result.files[0].sha1, published.last().unwrap()[0].sha1);
+        cancel.cancel();
+        let error = sync_with_retry_progress(
+            &instance,
+            &state,
+            false,
+            ScanConsistency::AllowCommittedSnapshot,
+            || std::future::ready(()),
+            Some(ScanPublication {
+                sender: &sender,
+                cancel: &cancel,
+                mode: crate::resources::refresh::RefreshMode::Normal,
+            }),
+        )
+        .await;
+        assert!(matches!(
+            error.unwrap_err().raw.as_ref(),
+            crate::ErrorKind::ResourceError(
+                crate::resources::ResourceError::Canceled
+            )
+        ));
+        state.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn display_scan_does_not_hide_io_or_database_errors() {
+        let (_temp, state, _instance, root) = isolated_scan_fixture().await;
+        fs::rename(&root, root.with_file_name("moved")).unwrap();
+        let result = sync_content_files_for_display("instance", &state).await;
+        assert!(result.is_err());
+        state.pool.close().await;
+        let result = sync_content_files_for_display("instance", &state).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn display_fallback_can_return_an_empty_committed_snapshot() {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        fs::remove_file(root.join("mods/example.jar")).unwrap();
+        sync_instance_content_files(&instance, &state)
+            .await
+            .unwrap();
+        let mut count = 0;
+        let outcome = sync_with_retry_progress(
+            &instance,
+            &state,
+            false,
+            ScanConsistency::AllowCommittedSnapshot,
+            || {
+                count += 1;
+                fs::write(root.join("mods/new.jar"), vec![b'x'; 20 + count])
+                    .unwrap();
+                std::future::ready(())
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!outcome.stable);
+        assert_eq!(count, 3);
+        assert!(outcome.files.is_empty());
+        assert!(
+            instance_content_files::get_files(&state.data, "instance")
+                .await
+                .unwrap()
+                .into_iter()
+                .all(|file| file.missing)
+        );
+        state.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn cancellation_after_the_last_unstable_attempt_does_not_return_cached_files()
+     {
+        let (_temp, state, instance, root) = isolated_scan_fixture().await;
+        let (sender, _receiver) = tokio::sync::mpsc::channel(32);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut count = 0;
+        let outcome = sync_with_retry_progress(
+            &instance,
+            &state,
+            false,
+            ScanConsistency::AllowCommittedSnapshot,
+            || {
+                count += 1;
+                fs::write(
+                    root.join("mods/example.jar"),
+                    vec![b'x'; 20 + count],
+                )
+                .unwrap();
+                if count == 3 {
+                    cancel.cancel();
+                }
+                std::future::ready(())
+            },
+            Some(ScanPublication {
+                sender: &sender,
+                cancel: &cancel,
+                mode: crate::resources::refresh::RefreshMode::Normal,
+            }),
+        )
+        .await;
+        assert_eq!(count, 3);
+        assert!(matches!(
+            outcome.unwrap_err().raw.as_ref(),
+            crate::ErrorKind::ResourceError(
+                crate::resources::ResourceError::Canceled
+            )
+        ));
+        state.pool.close().await;
     }
 }

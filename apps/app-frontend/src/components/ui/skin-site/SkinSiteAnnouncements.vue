@@ -95,7 +95,7 @@ onUnmounted(() => {
 	<section class="announcements">
 		<header class="flex items-center gap-2 border-0 border-b border-solid border-surface-5 pb-4">
 			<NewspaperIcon class="size-5 text-brand" />
-			<h2 class="m-0 text-base font-semibold text-contrast">{{ formatMessage(messages.title) }}</h2>
+			<h2 class="m-0 text-base font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 			<button
 				v-if="announcements.length"
 				type="button"
@@ -132,12 +132,12 @@ onUnmounted(() => {
 			>
 				<div class="flex items-start gap-2">
 					<StarIcon v-if="item.star" class="mt-0.5 size-4 shrink-0 text-brand" />
-					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ item.title }}
 					</span>
-					<span class="shrink-0 text-xs text-secondary">{{ formatDate(item.updateAt) }}</span>
+					<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">{{ formatDate(item.updateAt) }}</span>
 				</div>
-				<p v-if="item.subtitle" class="m-0 line-clamp-2 text-sm leading-relaxed text-secondary">
+				<p v-if="item.subtitle" class="m-0 line-clamp-2 text-sm leading-relaxed text-[var(--color-text-tertiary)]">
 					{{ item.subtitle }}
 				</p>
 			</button>
@@ -154,7 +154,7 @@ onUnmounted(() => {
 	padding: 1.5rem;
 	border: 1px solid var(--color-divider);
 	border-radius: var(--radius-xl);
-	background: var(--color-raised-bg);
+	background: var(--surface-3);
 }
 .announcement-entry {
 	display: flex;
@@ -172,7 +172,7 @@ onUnmounted(() => {
 		transform 180ms;
 }
 .announcement-entry:hover {
-	background: var(--color-button-bg);
+	background: var(--surface-4);
 }
 .announcement-entry:active {
 	transform: scale(0.99);

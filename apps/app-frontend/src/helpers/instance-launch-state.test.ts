@@ -1,39 +1,37 @@
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
 
-import { isInstanceLaunching, launchOnce } from './instance-launch-state.ts'
+import { expect, it, vi } from 'vitest'
+import { computed } from 'vue'
 
-test('launches different instances concurrently and coalesces repeated pending clicks', async () => {
-	let finishA!: (value: string) => void
-	let starts = 0
-	const first = launchOnce('a', () => {
-		starts++
-		return new Promise<string>((resolve) => {
-			finishA = resolve
-		})
-	})
-	assert.equal(
-		launchOnce('a', async () => 'unexpected duplicate'),
-		first,
-	)
-	assert.equal(isInstanceLaunching('a'), true)
-	assert.equal(isInstanceLaunching('b'), false)
-	assert.equal(await launchOnce('b', async () => 'b started'), 'b started')
-	assert.equal(isInstanceLaunching('a'), true)
-	finishA('a started')
-	assert.equal(await first, 'a started')
-	assert.equal(starts, 1)
-	assert.equal(isInstanceLaunching('a'), false)
-	assert.equal(await launchOnce('a', async () => 'second window'), 'second window')
+import { instanceLaunchStartedAt, trackInstanceLaunch } from './instance-launch-state'
+
+it('shares pending launches by instance and clears state on completion', async () => {
+    let finish!: (value: string) => void
+    const launch = vi.fn(
+        () =>
+            new Promise<string>((resolve) => {
+                finish = resolve
+            }),
+    )
+    const pending = computed(() => instanceLaunchStartedAt('one') !== undefined)
+    const first = trackInstanceLaunch('one', launch)
+    const second = trackInstanceLaunch('one', launch)
+    expect(pending.value).toBe(true)
+    expect(instanceLaunchStartedAt('other')).toBeUndefined()
+    await Promise.resolve()
+    expect(launch).toHaveBeenCalledTimes(1)
+    finish('started')
+    expect(await Promise.all([first, second])).toEqual(['started', 'started'])
+    expect(pending.value).toBe(false)
 })
 
-test('failed launch releases only its own pending state and can retry', async () => {
-	await assert.rejects(
-		launchOnce('failed', async () => {
-			throw new Error('launch failed')
-		}),
-		/launch failed/,
-	)
-	assert.equal(isInstanceLaunching('failed'), false)
-	assert.equal(await launchOnce('failed', async () => 'retry'), 'retry')
+it('clears a failed launch so it can be retried', async () => {
+    await expect(
+        trackInstanceLaunch('failed', async () => {
+            throw new Error('failed')
+        }),
+    ).rejects.toThrow('failed')
+    expect(instanceLaunchStartedAt('failed')).toBeUndefined()
+    await expect(trackInstanceLaunch('failed', async () => 'started')).resolves.toBe('started')
 })

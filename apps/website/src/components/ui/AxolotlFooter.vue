@@ -10,7 +10,7 @@ const messages = defineMessages({
 	changelog: { id: 'axolotl-site.footer.release-history', defaultMessage: 'Changelog' },
 	terms: { id: 'axolotl-site.navigation.terms', defaultMessage: 'Terms of Service' },
 	privacy: { id: 'axolotl-site.navigation.privacy', defaultMessage: 'Privacy Policy' },
-	developer: { id: 'axolotl-site.footer.developer', defaultMessage: 'Axolotl Launcher Team' },
+	developer: { id: 'axolotl-site.footer.developer', defaultMessage: 'Starlight Launcher Team' },
 	openSourcePrefix: {
 		id: 'axolotl-site.footer.open-source-prefix',
 		defaultMessage: 'Starlight is',
@@ -39,7 +39,7 @@ const messages = defineMessages({
 				<p class="open-source">
 					<span>
 						{{ formatMessage(messages.openSourcePrefix) }}
-						<a href="https://github.com/Mystic-Stars/Axolotl" target="_blank" rel="noopener">
+						<a href="https://github.com/StarLight-Server/Starlight_Launcher" target="_blank" rel="noopener">
 							{{ formatMessage(messages.openSourceLink) }} </a
 						>.
 					</span>

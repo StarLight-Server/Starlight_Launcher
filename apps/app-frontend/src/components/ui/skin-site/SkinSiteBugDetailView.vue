@@ -270,17 +270,17 @@ onUnmounted(revokeImageUrls)
 	<div class="flex flex-col gap-4">
 		<button
 			type="button"
-			class="flex w-fit items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+			class="flex w-fit items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 			@click="emit('back')"
 		>
 			← {{ formatMessage(messages.back) }}
 		</button>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
 
@@ -290,19 +290,19 @@ onUnmounted(revokeImageUrls)
 			>
 				<div class="flex flex-wrap items-center gap-2">
 					<span
-						class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 					>
 						{{ typeLabel(issue.type) }}
 					</span>
 					<span
 						class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
 						:class="{
-							'bg-green text-contrast':
+							'bg-green text-[var(--color-text-primary)]':
 								issue.status === 'CONFIRMED' || issue.status === 'VERIFYING',
-							'bg-yellow text-contrast':
+							'bg-[var(--color-yellow)] text-[var(--color-text-primary)]':
 								issue.status === 'NEEDS_INFO' || issue.status === 'IN_PROGRESS',
-							'bg-button-bg text-secondary': issue.status === 'PENDING',
-							'bg-surface-5 text-secondary': issue.status === 'CLOSED',
+							'bg-surface-4 text-[var(--color-text-tertiary)]': issue.status === 'PENDING',
+							'bg-surface-5 text-[var(--color-text-tertiary)]': issue.status === 'CLOSED',
 						}"
 					>
 						{{ statusLabel(issue.status) }}
@@ -310,25 +310,25 @@ onUnmounted(revokeImageUrls)
 					<span
 						class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
 						:class="{
-							'bg-red text-contrast': issue.priority === 'CRITICAL',
-							'bg-orange text-contrast': issue.priority === 'HIGH',
-							'bg-button-bg text-secondary':
+							'bg-red text-[var(--color-text-primary)]': issue.priority === 'CRITICAL',
+							'bg-orange text-[var(--color-text-primary)]': issue.priority === 'HIGH',
+							'bg-surface-4 text-[var(--color-text-tertiary)]':
 								issue.priority === 'NORMAL' || issue.priority === 'LOW',
 						}"
 					>
 						{{ priorityLabel(issue.priority) }}
 					</span>
-					<span v-if="issue.private" class="shrink-0 text-[10px] font-semibold text-secondary">
+					<span v-if="issue.private" class="shrink-0 text-[10px] font-semibold text-[var(--color-text-tertiary)]">
 						🔒
 					</span>
-					<span class="min-w-0 flex-1 truncate text-xs text-secondary">
+					<span class="min-w-0 flex-1 truncate text-xs text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.issueNo, { id: issue.id }) }}
 					</span>
 				</div>
 
-				<h1 class="m-0 text-xl font-bold text-contrast">{{ issue.title }}</h1>
+				<h1 class="m-0 text-xl font-bold text-[var(--color-text-primary)]">{{ issue.title }}</h1>
 
-				<div class="flex flex-wrap items-center gap-3 text-xs text-secondary">
+				<div class="flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-tertiary)]">
 					<span>{{ formatMessage(messages.by, { name: issue.authorName }) }}</span>
 					<span>{{ formatDateTime(issue.createdAt) }}</span>
 					<span v-if="issue.assigneeName">
@@ -336,7 +336,7 @@ onUnmounted(revokeImageUrls)
 					</span>
 					<span v-else>{{ formatMessage(messages.unassigned) }}</span>
 				</div>
-				<span v-if="issue.resolution" class="text-xs font-semibold text-secondary">
+				<span v-if="issue.resolution" class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.resolution, { name: resolutionLabel(issue.resolution) }) }}
 				</span>
 			</header>
@@ -344,11 +344,11 @@ onUnmounted(revokeImageUrls)
 			<div class="rounded-xl border border-solid border-surface-5 bg-bg-raised p-4">
 				<p
 					v-if="issue.description"
-					class="m-0 whitespace-pre-wrap break-words text-sm text-contrast"
+					class="m-0 whitespace-pre-wrap break-words text-sm text-[var(--color-text-primary)]"
 				>
 					{{ issue.description }}
 				</p>
-				<p v-else class="m-0 text-sm text-secondary">
+				<p v-else class="m-0 text-sm text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.descriptionEmpty) }}
 				</p>
 				<div v-if="issue.images.length" class="mt-3 flex flex-wrap gap-2">
@@ -368,7 +368,7 @@ onUnmounted(revokeImageUrls)
 						/>
 						<span
 							v-else
-							class="block bg-surface-5 px-2 py-1 text-[10px] font-mono text-secondary"
+							class="block bg-surface-5 px-2 py-1 text-[10px] font-mono text-[var(--color-text-tertiary)]"
 						>
 							{{ image.hash }}
 						</span>
@@ -377,18 +377,18 @@ onUnmounted(revokeImageUrls)
 			</div>
 
 			<section class="flex flex-col gap-3">
-				<h2 class="m-0 text-base font-bold text-contrast">
+				<h2 class="m-0 text-base font-bold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.commentsTitle) }}
 				</h2>
 
 				<div class="flex flex-col gap-2">
-					<div v-if="commentsLoading" class="flex items-center gap-2 text-sm text-secondary">
+					<div v-if="commentsLoading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 						<SpinnerIcon class="size-4 animate-spin" />
 						{{ formatMessage(messages.commentsLoading) }}
 					</div>
 					<p
 						v-else-if="!comments.length"
-						class="m-0 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-secondary"
+						class="m-0 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]"
 					>
 						{{ formatMessage(messages.commentsEmpty) }}
 					</p>
@@ -398,11 +398,11 @@ onUnmounted(revokeImageUrls)
 						:key="comment.id"
 						class="flex flex-col gap-1.5 rounded-xl border border-solid border-surface-5 bg-bg-raised p-3"
 					>
-						<div class="flex flex-wrap items-center gap-2 text-xs text-secondary">
-							<span class="font-semibold text-contrast">{{ comment.authorName }}</span>
+						<div class="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-tertiary)]">
+							<span class="font-semibold text-[var(--color-text-primary)]">{{ comment.authorName }}</span>
 							<span
 								v-if="comment.system"
-								class="rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold"
+								class="rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold"
 							>
 								{{ formatMessage(messages.system) }}
 							</span>
@@ -411,7 +411,7 @@ onUnmounted(revokeImageUrls)
 							<button
 								v-if="comment.canDelete"
 								type="button"
-								class="ml-auto rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary hover:brightness-110 disabled:opacity-50"
+								class="ml-auto rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)] hover:brightness-110 disabled:opacity-50"
 								:disabled="deletingId !== null"
 								@click="deleteComment(comment)"
 							>
@@ -422,7 +422,7 @@ onUnmounted(revokeImageUrls)
 								}}
 							</button>
 						</div>
-						<p class="m-0 whitespace-pre-wrap break-words text-sm text-contrast">
+						<p class="m-0 whitespace-pre-wrap break-words text-sm text-[var(--color-text-primary)]">
 							{{ comment.content }}
 						</p>
 					</div>
@@ -431,7 +431,7 @@ onUnmounted(revokeImageUrls)
 				<button
 					v-if="commentsHasMore"
 					type="button"
-					class="w-fit self-center rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="w-fit self-center rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="commentsLoadingMore"
 					@click="loadComments(false)"
 				>
@@ -442,12 +442,12 @@ onUnmounted(revokeImageUrls)
 					<textarea
 						v-model="commentDraft"
 						rows="3"
-						class="w-full resize-y rounded-xl border border-solid border-surface-5 bg-bg-raised p-3 text-sm text-contrast outline-none focus:border-brand"
+						class="w-full resize-y rounded-xl border border-solid border-surface-5 bg-bg-raised p-3 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 						:placeholder="formatMessage(messages.commentPlaceholder)"
 					/>
 					<button
 						type="submit"
-						class="w-fit self-end rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+						class="w-fit self-end rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 						:disabled="!canSubmit"
 					>
 						{{

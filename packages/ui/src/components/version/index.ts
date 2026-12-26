@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import type { Labrinth } from '@modrinth/api-client'
 
 export { default as VersionChannelIndicator } from './VersionChannelIndicator.vue'
@@ -7,7 +11,7 @@ export { default as VersionPage } from './VersionPage.vue'
 export { default as VersionSummary } from './VersionSummary.vue'
 
 export type DependencyContext = {
-	dependency: Labrinth.Versions.v3.Dependency
-	project?: Labrinth.Projects.v2.Project
-	version?: Labrinth.Versions.v2.Version
+    dependency: Labrinth.Versions.v3.Dependency
+    project?: Labrinth.Projects.v2.Project
+    version?: Labrinth.Versions.v2.Version
 }

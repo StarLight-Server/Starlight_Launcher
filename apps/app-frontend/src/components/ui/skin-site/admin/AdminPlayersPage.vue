@@ -176,8 +176,8 @@ onMounted(() => void load())
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
-			<span class="text-xs text-secondary">
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
+			<span class="text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.total, { count: total }) }}
 			</span>
 		</div>
@@ -185,7 +185,7 @@ onMounted(() => void load())
 		<div class="flex flex-wrap items-center gap-2">
 			<select
 				v-model="searchField"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 			>
 				<option v-for="f in SEARCH_FIELDS" :key="f" :value="f">
 					{{ searchFieldLabel(f) }}
@@ -195,26 +195,26 @@ onMounted(() => void load())
 				v-model="keyword"
 				type="text"
 				:placeholder="formatMessage(messages.search)"
-				class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-contrast outline-none focus:border-brand"
+				class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 				@keyup.enter="load(true)"
 			/>
 			<button
 				type="button"
-				class="rounded-full bg-brand px-4 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+				class="rounded-full bg-brand px-4 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="load(true)"
 			>
 				{{ formatMessage(messages.search) }}
 			</button>
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-2">
@@ -228,42 +228,42 @@ onMounted(() => void load())
 						v-if="editingUuid === player.uuid"
 						v-model="editName"
 						type="text"
-						class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-sm text-contrast outline-none focus:border-brand"
+						class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
-					<span v-else class="truncate text-sm font-semibold text-contrast">
+					<span v-else class="truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ player.name }}
 					</span>
-					<span class="truncate font-mono text-[10px] text-secondary">{{ player.uuid }}</span>
+					<span class="truncate font-mono text-[10px] text-[var(--color-text-tertiary)]">{{ player.uuid }}</span>
 				</div>
 
-				<span class="shrink-0 text-xs text-secondary">{{ player.ownerUsername }}</span>
+				<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">{{ player.ownerUsername }}</span>
 				<span
-					class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+					class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 				>
 					{{ player.isMojang ? formatMessage(messages.mojang) : formatMessage(messages.custom) }}
 				</span>
 				<span
 					v-if="player.legacyInternalAdapted"
-					class="shrink-0 rounded-full bg-yellow px-2 py-0.5 text-[10px] font-semibold text-contrast"
+					class="shrink-0 rounded-full bg-[var(--color-yellow)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 				>
 					{{ formatMessage(messages.legacy) }}
 				</span>
 
 				<template v-if="editingUuid === player.uuid">
-					<label class="flex shrink-0 items-center gap-1 text-xs text-contrast">
+					<label class="flex shrink-0 items-center gap-1 text-xs text-[var(--color-text-primary)]">
 						<input v-model="editIsMojang" type="checkbox" />
 						{{ formatMessage(messages.mojang) }}
 					</label>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="shrink-0 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="cancelEdit"
 					>
 						{{ formatMessage(messages.cancel) }}
 					</button>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="saving"
 						@click="saveEdit"
 					>
@@ -273,14 +273,14 @@ onMounted(() => void load())
 				<template v-else>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="shrink-0 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="startEdit(player)"
 					>
 						{{ formatMessage(messages.edit) }}
 					</button>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="deletingUuid !== null"
 						@click="remove(player)"
 					>
@@ -292,18 +292,18 @@ onMounted(() => void load())
 			<div class="flex items-center justify-center gap-3 pt-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="!hasPrev"
 					@click="prevPage"
 				>
 					{{ formatMessage(messages.prev) }}
 				</button>
-				<span class="text-xs text-secondary">
+				<span class="text-xs text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.page, { page }) }} / {{ pageCount }}
 				</span>
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="!hasNext"
 					@click="nextPage"
 				>

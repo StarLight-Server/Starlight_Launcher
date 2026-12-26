@@ -1,6 +1,9 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Platform-related code
 use daedalus::minecraft::{Os, OsRule};
-use std::path::PathBuf;
 
 /// (e.g. "Run as administrator" on Windows).
 #[cfg(target_os = "windows")]
@@ -116,7 +119,9 @@ pub fn os_rule(
 
     if let Some(name) = &rule.name {
         let native = Os::native_arch(normalized_arch);
-        rule_match &= name == &native || name == &native.get_os();
+        rule_match &= name == &Os::Universal
+            || name == &native
+            || name == &native.get_os();
     }
 
     // `rule.version` is ignored because it's not usually seen on real recent
@@ -140,6 +145,9 @@ pub fn classpath_separator(java_arch: &str) -> &'static str {
         | Os::Linux
         | Os::LinuxArm32
         | Os::LinuxArm64
+        | Os::LinuxPpc64le
+        | Os::Freebsd
+        | Os::Universal
         | Os::Unknown => ":",
         Os::Windows | Os::WindowsArm64 => ";",
     }
@@ -149,7 +157,7 @@ pub fn classpath_separator(java_arch: &str) -> &'static str {
 /// installs. Portable builds live next to their executable, which is a fine
 /// place for game data. System installs (e.g. a Linux `.deb` under `/usr/bin`)
 /// do not, so fall back to the user's home directory there.
-pub fn default_game_dir_root() -> Option<PathBuf> {
+pub fn default_game_dir_root() -> Option<std::path::PathBuf> {
     let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     if cfg!(target_os = "linux") && is_system_install_dir(&exe_dir) {
         return dirs::home_dir();

@@ -1,9 +1,13 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::server_address::ServerAddress;
 use crate::state::{
     Credentials, InstanceInstallStage, ProcessMetadata, Settings, State,
 };
 use crate::util::io::IOError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::process::Command;
 
 pub use crate::launcher::jvm_args::{GcLaunchIntent, GcLaunchReport};
@@ -11,6 +15,34 @@ pub use crate::launcher::jvm_args::{GcLaunchIntent, GcLaunchReport};
 const DEFAULT_LAUNCH_PREPARATION_TIMEOUT: u64 = 60;
 const MIN_LAUNCH_PREPARATION_TIMEOUT: u64 = 30;
 const MAX_LAUNCH_PREPARATION_TIMEOUT: u64 = 600;
+const LAUNCH_MEMORY_OPTIMIZATION_BUDGET: Duration = Duration::from_secs(5);
+
+async fn optimize_memory_before_launch(
+    optimize: impl Future<
+        Output = crate::Result<crate::api::memory::MemoryOptimizationResult>,
+    >,
+) {
+    let started = Instant::now();
+    tracing::info!("Optimizing memory before launching Minecraft");
+    match tokio::time::timeout(LAUNCH_MEMORY_OPTIMIZATION_BUDGET, optimize)
+        .await
+    {
+        Ok(Ok(result)) => tracing::info!(
+            elapsed_ms = started.elapsed().as_millis(),
+            reclaimed_bytes = result.reclaimed_bytes,
+            "Finished pre-launch memory optimization"
+        ),
+        Ok(Err(error)) => tracing::warn!(
+            elapsed_ms = started.elapsed().as_millis(),
+            %error,
+            "Pre-launch memory optimization failed; continuing launch"
+        ),
+        Err(_) => tracing::warn!(
+            elapsed_ms = started.elapsed().as_millis(),
+            "Stopped waiting for pre-launch memory optimization; continuing launch"
+        ),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum QuickPlayType {
@@ -19,7 +51,7 @@ pub enum QuickPlayType {
     Server(ServerAddress),
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn run(
     instance_id: &str,
     quick_play_type: QuickPlayType,
@@ -29,7 +61,7 @@ pub async fn run(
         .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn run_with_extra_launch_args(
     instance_id: &str,
     quick_play_type: QuickPlayType,
@@ -50,7 +82,7 @@ pub async fn run_with_extra_launch_args(
 /// Like [`run_with_extra_launch_args`], but additionally resolves a GC-args
 /// intent against the actual JVM and reports what was actually used (useful
 /// for surfacing strategy fallback / flag pruning to the user).
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn run_with_extra_launch_args_with_gc(
     instance_id: &str,
     quick_play_type: QuickPlayType,
@@ -82,28 +114,38 @@ async fn run_with_extra_launch_args_inner(
         )
         .into());
     }
+    let state = State::get().await?;
+    crate::state::recovery::coordinator::before_launch(
+        std::sync::Arc::clone(&state),
+        instance_id,
+    )
+    .await;
     let _maintenance_guard =
         crate::api::instance::lock_instance_maintenance(instance_id).await;
     let _hosted_guard =
         crate::pack::hosted::prepare_launch(instance_id, offline_mode).await?;
-    let state = State::get().await?;
-    let context =
+    let launch_context =
         crate::state::instances::commands::get_instance_launch_context(
             instance_id,
             &state.pool,
         )
         .await?;
-    let launch_preparation_timeout = context
-        .as_ref()
+    let optional_repair_budget =
+        launch_context.as_ref().map_or(Duration::ZERO, |context| {
+            crate::launcher::freetype_repair_budget(
+                &context.applied_content_set.game_version,
+                offline_mode,
+            )
+        });
+    let launch_preparation_timeout = launch_context
         .and_then(|context| context.launch_overrides.launch_preparation_timeout)
         .unwrap_or(DEFAULT_LAUNCH_PREPARATION_TIMEOUT)
         .clamp(
             MIN_LAUNCH_PREPARATION_TIMEOUT,
             MAX_LAUNCH_PREPARATION_TIMEOUT,
         );
-    // Force instance launch to use the global active account; ignore instance-specific overrides.
     let default_account = if offline_mode {
-        Credentials::get_offline_credential(&state.pool)
+        Credentials::get_offline_credential(&state.data)
             .await?
             .ok_or_else(|| {
                 crate::ErrorKind::LauncherError(
@@ -113,13 +155,22 @@ async fn run_with_extra_launch_args_inner(
                 .as_error()
             })?
     } else {
-        Credentials::get_default_credential(&state.pool)
+        Credentials::get_default_credential(&state.data)
             .await?
             .ok_or_else(|| crate::ErrorKind::NoCredentialsError.as_error())?
     };
 
-    tokio::time::timeout(
-        Duration::from_secs(launch_preparation_timeout),
+    if default_account.is_offline() {
+        crate::anti_piracy::ensure_offline_allowed().await?;
+    }
+
+    // Keep the configured preparation budget available to the regular launch
+    // even if the optional FreeType repair uses its entire allowance.
+    let preparation_budget = Duration::from_secs(launch_preparation_timeout)
+        + optional_repair_budget;
+    let launch_deadline = tokio::time::Instant::now() + preparation_budget;
+    tokio::time::timeout_at(
+        launch_deadline,
         run_credentials(
             instance_id,
             &default_account,
@@ -127,20 +178,21 @@ async fn run_with_extra_launch_args_inner(
             offline_mode,
             extra_launch_args,
             gc_intent,
+            launch_preparation_timeout,
+            launch_deadline,
         ),
     )
     .await
     .map_err(|_| {
-        crate::ErrorKind::LauncherError(
-            format!(
-                "Minecraft launch preparation timed out after {launch_preparation_timeout} seconds"
-            ),
-        )
+        crate::ErrorKind::LauncherError(format!(
+            "Minecraft launch preparation timed out after {} seconds",
+            preparation_budget.as_secs()
+        ))
         .as_error()
     })?
 }
 
-#[tracing::instrument(skip(credentials))]
+#[tracing::instrument(skip_all, level = "info")]
 async fn run_credentials(
     instance_id: &str,
     credentials: &Credentials,
@@ -148,9 +200,20 @@ async fn run_credentials(
     offline_mode: bool,
     extra_launch_args: Option<Vec<String>>,
     gc_intent: Option<GcLaunchIntent>,
+    launch_preparation_timeout: u64,
+    launch_deadline: tokio::time::Instant,
 ) -> crate::Result<(ProcessMetadata, Option<GcLaunchReport>)> {
     let state = State::get().await?;
-    let settings = Settings::get(&state.pool).await?;
+    if crate::state::store::recovery_mode::root(&state.pool).is_none()
+        && let Err(error) =
+            crate::api::instance::sync_game_options_before_launch(instance_id)
+                .await
+    {
+        tracing::warn!(
+            "Failed to reconcile game options before launching {instance_id}: {error}"
+        );
+    }
+    let settings = Settings::get(&state.data).await?;
     let context =
         crate::state::instances::commands::get_instance_launch_context(
             instance_id,
@@ -164,6 +227,7 @@ async fn run_credentials(
         })?;
 
     if offline_mode
+        && !crate::state::recovery::coordinator::fail_ok(instance_id)
         && context.instance.install_stage != InstanceInstallStage::Installed
     {
         return Err(crate::ErrorKind::LauncherError(
@@ -190,13 +254,15 @@ async fn run_credentials(
             .into_iter();
 
         if let Some(command) = cmd.next() {
-            let full_path = crate::util::io::canonicalize(
-                state.directories.resolve_game_dir(
-                    &context.instance.path,
-                    context.instance.game_dir_override.as_deref(),
-                ),
-            )?;
+            let full_path =
+                crate::state::instances::commands::instance_content_root(
+                    &state.directories,
+                    &context.instance,
+                )?;
             let mut command = Command::new(command);
+            crate::util::java_environment::configure_child_environment(
+                command.as_std_mut(),
+            );
             command.args(cmd).current_dir(&full_path).kill_on_drop(true);
             let result = command
                 .spawn()
@@ -271,6 +337,14 @@ async fn run_credentials(
         mc_set_options.push(("fullscreen".to_string(), "true".to_string()));
     }
 
+    if crate::state::store::recovery_mode::root(&state.pool).is_none() {
+        crate::api::instance::apply_game_options_launcher_overrides(
+            instance_id,
+            &mc_set_options,
+        )
+        .await?;
+    }
+
     if offline_mode {
         crate::minecraft_skins::flush_pending_skin_change_for_profile(
             credentials.offline_profile.id,
@@ -282,15 +356,16 @@ async fn run_credentials(
     if memory.optimize_before_launch
         && crate::api::memory::optimization_supported()
     {
-        tracing::info!("Optimizing memory before launching Minecraft");
-        crate::api::memory::optimize().await?;
+        optimize_memory_before_launch(crate::api::memory::optimize()).await;
     }
 
     if memory.automatic {
-        let instance_path = state.directories.resolve_game_dir(
-            &context.instance.path,
-            context.instance.game_dir_override.as_deref(),
-        );
+        let started = Instant::now();
+        let instance_path =
+            crate::state::instances::commands::instance_content_root(
+                &state.directories,
+                &context.instance,
+            )?;
         memory.maximum = crate::api::jre::automatic_memory_max_mb_for_instance(
             &instance_path,
             matches!(
@@ -306,12 +381,16 @@ async fn run_credentials(
             ),
         );
         tracing::info!(
+            elapsed_ms = started.elapsed().as_millis(),
             "Automatically allocated {} MiB of memory",
             memory.maximum
         );
     }
 
     let mut gc_report: Option<GcLaunchReport> = None;
+    if credentials.is_offline() {
+        crate::anti_piracy::ensure_offline_allowed().await?;
+    }
     let process = crate::launcher::launch_minecraft(
         &java_args,
         &env_args,
@@ -321,6 +400,8 @@ async fn run_credentials(
         &resolution,
         maximize_window,
         window_title,
+        launch_preparation_timeout,
+        launch_deadline,
         credentials,
         post_exit_hook,
         &context,
@@ -331,6 +412,18 @@ async fn run_credentials(
     )
     .await?;
     Ok((process, gc_report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_memory_optimization_only_uses_its_own_launch_budget() {
+        let started = tokio::time::Instant::now();
+        optimize_memory_before_launch(std::future::pending()).await;
+        assert_eq!(started.elapsed(), LAUNCH_MEMORY_OPTIMIZATION_BUDGET);
+    }
 }
 
 pub async fn kill(instance_id: &str) -> crate::Result<()> {

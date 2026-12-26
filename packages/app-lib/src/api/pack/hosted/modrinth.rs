@@ -224,7 +224,6 @@ pub(super) async fn resolve(
                     file.request(None),
                     &source,
                     &state.fetch_semaphore,
-                    &state.pool,
                     Some(&mut on_progress),
                 )
                 .await
@@ -330,6 +329,7 @@ mod tests {
         let root = temp.path();
         let cache = root.join(".starlight-pack-cache");
         std::fs::create_dir(&cache).unwrap();
+        crate::event::EventState::init().await.unwrap();
         let progress = PackProgress::new("modrinth-test", "Hybrid pack")
             .await
             .unwrap();

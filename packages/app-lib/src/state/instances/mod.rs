@@ -1,5 +1,11 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 pub(crate) mod config_sync;
 mod content;
+pub(crate) mod content_facts;
+pub(crate) mod manifest;
 pub use self::content::*;
 
 mod model;
@@ -16,7 +22,8 @@ pub use self::commands::{
 pub(crate) use self::commands::{
     create_direct_link_instance, create_instance, create_instance_with_mode,
     edit_instance, get_instance, get_instances_metadata, list_instances,
-    refresh_all_instances, remove_instance, restore_instance_metadata,
+    refresh_all_instances, remove_instance,
+    remove_instance_preserving_external_files, restore_instance_metadata,
     sync_direct_link_instances,
 };
 pub(crate) use self::commands::{

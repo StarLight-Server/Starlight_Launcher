@@ -1,11 +1,16 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::{
     fmt,
     path::{Path, PathBuf},
 };
 
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::stream::{self, StreamExt};
 use io::IOError;
 use serde::{Deserialize, Serialize};
+use tempfile::Builder as TempFileBuilder;
 
 use crate::{
     install::{
@@ -30,13 +35,14 @@ pub mod atlauncher;
 mod axolotl;
 pub mod curseforge;
 pub(crate) mod direct_link;
+pub mod gamedir_resolve;
 pub mod gdlauncher;
 pub(crate) mod generic;
 pub mod hmcl;
 pub mod hmcl_config;
 pub(crate) mod instance_json;
 pub mod mmc;
-mod modrinth_app;
+pub(crate) mod modrinth_app;
 mod pcl;
 pub use pcl::config_exists;
 pub use pcl::read_pcl_registry;
@@ -47,6 +53,9 @@ pub mod pe_info;
 pub struct ImportableInstance {
     pub name: String,
     pub path: String,
+    /// For database-backed imports, the key used to select the source record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_key: Option<String>,
     /// Whether this instance qualifies for compatible mode import (single
     /// version with a shared `mods/` directory and no version isolation).
     #[serde(default)]
@@ -105,7 +114,7 @@ pub async fn get_importable_instances(
     let instances = match launcher_type {
         ImportLauncherType::Axolotl => get_axolotl_instances(&base_path).await,
         ImportLauncherType::ModrinthApp => {
-            get_modrinth_app_instances(&base_path).await
+            modrinth_app::discover(&base_path).await
         }
         ImportLauncherType::GDLauncher | ImportLauncherType::ATLauncher => {
             get_instances_subfolder_scan(&base_path, "instances", launcher_type)
@@ -132,7 +141,14 @@ pub async fn get_importable_instances(
                 .await
         }
         ImportLauncherType::PCL2 | ImportLauncherType::PCL2CE => {
-            get_pcl_instances(&base_path).await
+            get_pcl_instances(
+                &base_path,
+                pcl::get_pcl_instances(),
+                pcl::get_pclce_instances(),
+                launcher_type == ImportLauncherType::PCL2CE
+                    || direct_link::has_pcl_ce_local_config(&base_path),
+            )
+            .await
         }
         ImportLauncherType::HMCL => get_hmcl_instances(&base_path).await,
         ImportLauncherType::Generic => get_generic_instances(&base_path).await,
@@ -150,7 +166,12 @@ pub async fn get_importable_instances(
     Ok(instances)
 }
 
-async fn check_compatible_mode(instance: &mut ImportableInstance) {
+type DetectInstance = fn(&Path) -> Option<instance_json::InstanceInfo>;
+
+async fn check_compatible_mode(
+    instance: &mut ImportableInstance,
+    detect: DetectInstance,
+) {
     let path = PathBuf::from(&instance.path);
     let Some(version_name) = path.file_name().and_then(|n| n.to_str()) else {
         return;
@@ -170,7 +191,7 @@ async fn check_compatible_mode(instance: &mut ImportableInstance) {
     let has_mods = mods_dir.is_dir();
 
     let no_resourcepacks = !version_dir.join("resourcepacks").is_dir();
-    let has_valid_json = instance_json::detect(&version_dir).is_some();
+    let has_valid_json = detect(&version_dir).is_some();
 
     if has_mods && no_resourcepacks && has_valid_json {
         instance.compatible_mode = true;
@@ -220,8 +241,7 @@ async fn get_instances_subfolder_scan(
                 result.push(ImportableInstance {
                     path: path.to_string_lossy().to_string(),
                     name,
-                    compatible_mode: false,
-                    version_path: None,
+                    ..Default::default()
                 });
             }
         }
@@ -229,45 +249,32 @@ async fn get_instances_subfolder_scan(
     Ok(result)
 }
 
-/// Collects Modrinth launcher profiles from its internal database.
-async fn get_modrinth_app_instances(
-    base_path: &Path,
-) -> crate::Result<Vec<ImportableInstance>> {
-    let names =
-        modrinth_app::get_importable_instances(base_path.to_path_buf()).await?;
-    Ok(names
-        .into_iter()
-        .map(|n| ImportableInstance {
-            name: n.clone(),
-            path: n,
-            compatible_mode: false,
-            version_path: None,
-        })
-        .collect())
-}
-
 /// Collects PCL2 / PCL2CE instances from the registry and CE config,
-/// de-duplicating paths that appear in both sources.
+/// trusting their configured game directories without requiring a launcher
+/// executable in the base path, and de-duplicating paths in both sources.
 async fn get_pcl_instances(
     base_path: &Path,
+    sources: Vec<(String, String)>,
+    ce_sources: Vec<(String, String)>,
+    local_is_pcl_ce: bool,
 ) -> crate::Result<Vec<ImportableInstance>> {
-    if !pe_info::folder_has_product(base_path, "Plain Craft Launcher") {
-        return Ok(Vec::new());
-    }
     let mut collector = InstanceCollector::new();
-    // Try both PCL2 registry and PCLCE config — the user may have instances
-    // registered in either or both sources.
-    if pcl::read_pcl_registry().is_some() {
-        collect_launcher_instances(&mut collector, pcl::get_pcl_instances())
-            .await;
-    }
-    if pcl::config_exists() {
-        collect_launcher_instances(&mut collector, pcl::get_pclce_instances())
-            .await;
-    }
+    collect_launcher_instances(&mut collector, sources, instance_json::detect)
+        .await;
+    collect_launcher_instances(
+        &mut collector,
+        ce_sources,
+        instance_json::detect_pcl_ce,
+    )
+    .await;
     // Also check for a .minecraft folder next to the launcher executable.
     if let Some(entry) = pcl::get_local_dotminecraft(base_path) {
-        collect_launcher_instances(&mut collector, vec![entry]).await;
+        let detect = if local_is_pcl_ce {
+            instance_json::detect_pcl_ce
+        } else {
+            instance_json::detect
+        };
+        collect_launcher_instances(&mut collector, vec![entry], detect).await;
     }
     Ok(collector.instances)
 }
@@ -280,14 +287,19 @@ async fn get_hmcl_instances(
         return Ok(Vec::new());
     }
     let mut collector = InstanceCollector::new();
-    collect_launcher_instances(&mut collector, hmcl::get_instances(base_path))
-        .await;
+    collect_launcher_instances(
+        &mut collector,
+        hmcl::get_instances(base_path),
+        instance_json::detect,
+    )
+    .await;
     Ok(collector.instances)
 }
 
 /// Collects Axolotl instances from a base path. A base path holding
 /// `axolotl_config.json` is itself an instance; otherwise direct child
-/// folders with their own config are treated as instances.
+/// folders with their own config are treated as instances. An Axolotl data
+/// directory keeps those folders under `profiles`.
 async fn get_axolotl_instances(
     base_path: &Path,
 ) -> crate::Result<Vec<ImportableInstance>> {
@@ -299,11 +311,24 @@ async fn get_axolotl_instances(
         return Ok(vec![ImportableInstance {
             name,
             path: base_path.to_string_lossy().to_string(),
-            compatible_mode: false,
-            version_path: None,
+            ..Default::default()
         }]);
     }
 
+    let instances = scan_axolotl_instances(base_path).await?;
+    if !instances.is_empty() {
+        return Ok(instances);
+    }
+    let profiles = base_path.join(crate::state::INSTANCES_FOLDER_NAME);
+    if profiles.is_dir() {
+        return scan_axolotl_instances(&profiles).await;
+    }
+    Ok(instances)
+}
+
+async fn scan_axolotl_instances(
+    base_path: &Path,
+) -> crate::Result<Vec<ImportableInstance>> {
     let mut instances = Vec::new();
     let mut dir = io::read_dir(base_path).await?;
     while let Some(entry) = dir.next_entry().await? {
@@ -315,8 +340,7 @@ async fn get_axolotl_instances(
             instances.push(ImportableInstance {
                 name: name.to_string_lossy().to_string(),
                 path: path.to_string_lossy().to_string(),
-                compatible_mode: false,
-                version_path: None,
+                ..Default::default()
             });
         }
     }
@@ -327,7 +351,8 @@ async fn get_axolotl_instances(
 async fn get_generic_instances(
     base_path: &Path,
 ) -> crate::Result<Vec<ImportableInstance>> {
-    let mut scanned = scan_instances_at(base_path, None).await;
+    let mut scanned =
+        scan_instances_at(base_path, None, instance_json::detect).await;
     // A folder import commonly targets a launcher or pack directory whose
     // game files live one level below it in `.minecraft`. Treat that nested
     // root exactly like a directly selected `.minecraft` folder, preserving
@@ -338,7 +363,12 @@ async fn get_generic_instances(
         .is_none_or(|name| !name.eq_ignore_ascii_case(".minecraft"))
     {
         scanned.extend(
-            scan_instances_at(&base_path.join(".minecraft"), None).await,
+            scan_instances_at(
+                &base_path.join(".minecraft"),
+                None,
+                instance_json::detect,
+            )
+            .await,
         );
     }
     let mut collector = InstanceCollector::new();
@@ -358,15 +388,14 @@ async fn get_generic_instances(
                 instances.push(ImportableInstance {
                     name: name.to_string_lossy().to_string(),
                     path: path.to_string_lossy().to_string(),
-                    compatible_mode: false,
-                    version_path: None,
+                    ..Default::default()
                 });
             }
         }
     }
 
     for instance in &mut instances {
-        check_compatible_mode(instance).await;
+        check_compatible_mode(instance, instance_json::detect).await;
         if instance.compatible_mode {
             finalize_compatible_instance(instance);
         }
@@ -386,22 +415,41 @@ async fn get_unknown_launcher_instances(
     if pe_info::folder_has_product(base_path, "Plain Craft Launcher")
         && pcl::read_pcl_registry().is_some()
     {
-        collect_launcher_instances(&mut collector, pcl::get_pcl_instances())
-            .await;
+        collect_launcher_instances(
+            &mut collector,
+            pcl::get_pcl_instances(),
+            instance_json::detect,
+        )
+        .await;
     }
 
     // PCL2CE
     if pe_info::folder_has_product(base_path, "Plain Craft Launcher")
         && pcl::config_exists()
     {
-        collect_launcher_instances(&mut collector, pcl::get_pclce_instances())
-            .await;
+        collect_launcher_instances(
+            &mut collector,
+            pcl::get_pclce_instances(),
+            instance_json::detect_pcl_ce,
+        )
+        .await;
     }
 
     // Also check for a .minecraft folder next to the launcher executable.
-    if pe_info::folder_has_product(base_path, "Plain Craft Launcher") {
-        if let Some(entry) = pcl::get_local_dotminecraft(base_path) {
-            collect_launcher_instances(&mut collector, vec![entry]).await;
+    if let Some(entry) = pcl::get_local_dotminecraft(base_path) {
+        let game_dir = Path::new(&entry.1);
+        let is_ce =
+            direct_link::detect_pcl_ce_root(game_dir, game_dir).is_some();
+        let detect = if is_ce {
+            instance_json::detect_pcl_ce
+        } else {
+            instance_json::detect
+        };
+        if is_ce
+            || pe_info::folder_has_product(base_path, "Plain Craft Launcher")
+        {
+            collect_launcher_instances(&mut collector, vec![entry], detect)
+                .await;
         }
     }
 
@@ -410,19 +458,19 @@ async fn get_unknown_launcher_instances(
         collect_launcher_instances(
             &mut collector,
             hmcl::get_instances(base_path),
+            instance_json::detect,
         )
         .await;
     }
 
     // ModrinthApp: uses its internal SQLite database; query real physical
     // profile paths for accurate dedup.
-    for (iname, ipath) in modrinth_app::get_importable_instances_with_paths(
-        base_path.to_path_buf(),
-    )
-    .await
-    .unwrap_or_default()
+    for instance in modrinth_app::discover(base_path).await.unwrap_or_default()
     {
-        collector.push(iname, ipath);
+        collector.push(
+            instance.source_key.unwrap_or(instance.name),
+            PathBuf::from(instance.path),
+        );
     }
 
     collect_subfolder_launcher_instances(&mut collector, base_path).await;
@@ -430,12 +478,18 @@ async fn get_unknown_launcher_instances(
     // Generic fallback: scan versions/ subdirectory and base path for
     // instance.json files (handles .minecraft and other unrecognized launchers).
     if collector.instances.is_empty() {
-        for (name, path) in scan_instances_at(base_path, None).await {
+        let detect = if direct_link::detect_pcl_ce_root(base_path, base_path)
+            .is_some()
+        {
+            instance_json::detect_pcl_ce
+        } else {
+            instance_json::detect
+        };
+        for (name, path) in scan_instances_at(base_path, None, detect).await {
             collector.instances.push(ImportableInstance {
                 name,
                 path: path.to_string_lossy().to_string(),
-                compatible_mode: false,
-                version_path: None,
+                ..Default::default()
             });
         }
     }
@@ -485,20 +539,22 @@ async fn collect_subfolder_launcher_instances(
 async fn collect_launcher_instances(
     collector: &mut InstanceCollector,
     sources: Vec<(String, String)>,
+    detect: DetectInstance,
 ) {
     for (name, dir) in sources {
         let game_dir = PathBuf::from(&dir);
         let mut game_dir_instances = Vec::new();
-        for (iname, ipath) in scan_instances_at(&game_dir, Some(&name)).await {
+        for (iname, ipath) in
+            scan_instances_at(&game_dir, Some(&name), detect).await
+        {
             game_dir_instances.push(ImportableInstance {
                 name: iname,
                 path: ipath.to_string_lossy().to_string(),
-                compatible_mode: false,
-                version_path: None,
+                ..Default::default()
             });
         }
         for mut inst in game_dir_instances {
-            check_compatible_mode(&mut inst).await;
+            check_compatible_mode(&mut inst, detect).await;
             if inst.compatible_mode {
                 finalize_compatible_instance(&mut inst);
             }
@@ -527,8 +583,7 @@ impl InstanceCollector {
         self.push_instance(ImportableInstance {
             name,
             path: path.to_string_lossy().to_string(),
-            compatible_mode: false,
-            version_path: None,
+            ..Default::default()
         });
     }
 
@@ -547,6 +602,7 @@ impl InstanceCollector {
 async fn scan_instances_at(
     path: &Path,
     prefix: Option<&str>,
+    detect: DetectInstance,
 ) -> Vec<(String, PathBuf)> {
     if !path.is_dir() {
         return Vec::new();
@@ -561,11 +617,29 @@ async fn scan_instances_at(
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
     {
-        collect_child_instances(&mut instances, path, prefix, false).await;
+        collect_child_instances(&mut instances, path, prefix, false, detect)
+            .await;
         return instances;
     }
 
-    if instance_json::detect(path).is_some() {
+    // A folder that hosts a `versions` directory is a shared game directory
+    // (a container), not an instance: its loose JSON files (launcher configs,
+    // mod-manager metadata) must not shadow the real version folders as the
+    // detected instance. Only fall back to the folder itself when no version
+    // folder could be collected.
+    let versions_dir = path.join("versions");
+    let has_versions_dir = versions_dir.is_dir();
+    if has_versions_dir {
+        collect_child_instances(
+            &mut instances,
+            &versions_dir,
+            prefix,
+            true,
+            detect,
+        )
+        .await;
+    }
+    if instances.is_empty() && detect(path).is_some() {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -578,11 +652,6 @@ async fn scan_instances_at(
             },
             path.to_path_buf(),
         ));
-    }
-    let versions_dir = path.join("versions");
-    if versions_dir.is_dir() {
-        collect_child_instances(&mut instances, &versions_dir, prefix, true)
-            .await;
     }
     tracing::debug!(
         "scan_instances_at: path={} prefix={:?} found={}",
@@ -601,6 +670,7 @@ async fn collect_child_instances(
     dir: &Path,
     prefix: Option<&str>,
     is_versions_subdir: bool,
+    detect: DetectInstance,
 ) {
     let Ok(mut entries) = io::read_dir(dir).await else {
         return;
@@ -608,7 +678,7 @@ async fn collect_child_instances(
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
         if path.is_dir()
-            && instance_json::detect(&path).is_some()
+            && detect(&path).is_some()
             && let Some(name) = path.file_name()
         {
             let name = name.to_string_lossy().to_string();
@@ -661,10 +731,6 @@ pub(crate) struct ImportOverrides {
     pub game_version: Option<String>,
     pub loader: Option<ModLoader>,
     pub loader_version: Option<String>,
-    /// The user's explicit game directory (version isolation choice). When set,
-    /// it is the absolute path the instance should use as its working
-    /// directory; when `None`, the layout is auto-detected.
-    pub game_dir_override: Option<String>,
 }
 
 pub(crate) async fn import_instance_with_reporter(
@@ -677,6 +743,43 @@ pub(crate) async fn import_instance_with_reporter(
     reporter: InstallProgressReporter,
     symlink: bool,
 ) -> crate::Result<()> {
+    if launcher_type == ImportLauncherType::ModrinthApp {
+        let source = modrinth_app::resolve_profile(
+            &base_path,
+            &instance_folder,
+            instance_path.as_deref(),
+        )
+        .await?;
+        if instance_path
+            .as_deref()
+            .is_some_and(|path| Path::new(path).is_absolute())
+            && (overrides
+                .game_version
+                .as_ref()
+                .is_some_and(|value| *value != source.game_version)
+                || overrides.loader.is_some_and(|value| value != source.loader)
+                || overrides.loader_version.as_ref().is_some_and(|value| {
+                    Some(value) != source.loader_version.as_ref()
+                }))
+        {
+            return Err(crate::ErrorKind::InputError(
+                "Modrinth profile versions changed. Select the instance again."
+                    .into(),
+            )
+            .into());
+        }
+        return modrinth_app::import_instance(
+            source,
+            instance_id,
+            reporter,
+            InstallPhaseDetails::Import {
+                launcher_type,
+                instance_folder,
+            },
+            symlink,
+        )
+        .await;
+    }
     let instance_path = PathBuf::from(instance_path.ok_or_else(|| {
         crate::ErrorKind::InputError(
             "Import source path is required".to_string(),
@@ -708,7 +811,6 @@ async fn import_instance_inner(
     job: ImportJob,
     launcher_type: ImportLauncherType,
 ) -> crate::Result<()> {
-    let instance_id = job.instance_id.clone();
     tracing::debug!(
         "Importing instance from {} (symlink={}, launcher_type={launcher_type})",
         job.instance_folder,
@@ -718,21 +820,11 @@ async fn import_instance_inner(
         launcher_type,
         instance_folder: job.instance_folder.clone(),
     };
-    let res = if launcher_type == ImportLauncherType::Unknown {
+    if launcher_type == ImportLauncherType::Unknown {
         import_unknown_launcher(job).await
     } else {
         import_via_launcher(launcher_type, &job, details).await
-    };
-
-    // If import failed, delete the profile
-    match res {
-        Ok(_) => {}
-        Err(e) => {
-            tracing::warn!("Import failed: {:?}", e);
-            let _ = crate::api::instance::remove(&instance_id).await;
-            return Err(e);
-        }
-    }
+    }?;
 
     tracing::debug!("Completed import.");
     Ok(())
@@ -797,17 +889,6 @@ async fn import_via_launcher(
             )
             .await
         }
-        ImportLauncherType::ModrinthApp => {
-            modrinth_app::import_instance(
-                base_path.clone(),
-                instance_folder.clone(),
-                instance_id,
-                reporter.clone(),
-                details,
-                *symlink,
-            )
-            .await
-        }
         ImportLauncherType::PCL2 | ImportLauncherType::PCL2CE => {
             let (game_dir, version_path) =
                 split_generic_game_dir_and_version(instance_path);
@@ -861,7 +942,7 @@ async fn import_via_launcher(
             )
             .await
         }
-        ImportLauncherType::Unknown => {
+        ImportLauncherType::Unknown | ImportLauncherType::ModrinthApp => {
             unreachable!("handled by import_instance_inner")
         }
     }
@@ -932,11 +1013,27 @@ pub fn get_default_launcher_path(
         }
         ImportLauncherType::Axolotl => None,
         ImportLauncherType::HMCL => None,
-        ImportLauncherType::Generic => None,
+        ImportLauncherType::Generic => {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let parent = dirs::data_dir()?;
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let parent = dirs::home_dir()?;
+            return default_minecraft_path_in(&parent);
+        }
         ImportLauncherType::Unknown => None,
     };
     let path = path?;
     if path.exists() { Some(path) } else { None }
+}
+
+fn default_minecraft_path_in(parent: &Path) -> Option<PathBuf> {
+    let directory = if cfg!(target_os = "macos") {
+        "minecraft"
+    } else {
+        ".minecraft"
+    };
+    let path = parent.join(directory);
+    path.is_dir().then_some(path)
 }
 
 /// Searches common locations for a MultiMC installation.
@@ -989,7 +1086,7 @@ fn find_multimc_path() -> Option<PathBuf> {
 
 /// Checks if this PathBuf is a valid instance for the given launcher type
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn is_valid_importable_instance(
     instance_path: PathBuf,
     r#type: ImportLauncherType,
@@ -1021,7 +1118,7 @@ pub async fn is_valid_importable_instance(
 
 /// Caches an image file in the filesystem into the cache directory, and returns the path to the cached file.
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn recache_icon(
     icon_path: PathBuf,
 ) -> crate::Result<Option<PathBuf>> {
@@ -1049,9 +1146,7 @@ pub async fn recache_icon(
 
 pub(crate) async fn copy_dotminecraft_with_reporter(
     instance_id: &str,
-    content_source: Option<PathBuf>,
-    version_dir: Option<PathBuf>,
-    isolated: bool,
+    dotminecraft: PathBuf,
     io_semaphore: &IoSemaphore,
     reporter: InstallProgressReporter,
     details: InstallPhaseDetails,
@@ -1059,36 +1154,13 @@ pub(crate) async fn copy_dotminecraft_with_reporter(
     let instance_path =
         crate::api::instance::get_full_path(instance_id).await?;
 
-    let mut files: Vec<(PathBuf, PathBuf)> = Vec::new();
-
-    if let Some(content_root) = &content_source {
-        // Copy the shared content (mods/saves/config/…). When a specific
-        // version folder is in play, every sibling under `versions/` belongs to
-        // a different instance and must not be cloned here.
-        //
-        // - shared import: keep the selected version, drop the rest;
-        // - isolated import (甲): drop the whole `versions/` tree here — the
-        //   selected version is copied separately below and merged into the
-        //   instance root.
-        let keep_version = if isolated {
-            None
-        } else {
-            version_dir.as_deref()
-        };
-        let mut content_files =
-            collect_dotminecraft_files(content_root, keep_version, isolated)
-                .await?;
-        files.append(&mut content_files);
-    }
-
-    if isolated && let Some(version) = &version_dir {
-        // Merge the selected version files (`<name>.json`, `<name>.jar`, and any
-        // nested `mods/`, `config/`, … that live inside the version folder)
-        // directly into the instance root so the instance directory becomes a
-        // self-contained game dir.
-        let mut version_files = collect_version_files(version).await?;
-        files.append(&mut version_files);
-    }
+    let files = collect_dotminecraft_files(&dotminecraft).await?;
+    tracing::debug!(
+        source = %dotminecraft.display(),
+        destination = %instance_path.display(),
+        files = files.len(),
+        "Copying imported instance content"
+    );
 
     let total = files.len() as u64;
     if total == 0 {
@@ -1120,8 +1192,6 @@ pub(crate) async fn copy_dotminecraft_with_reporter(
 /// at the source root (`<dirname>.json` and `<dirname>.jar`).
 async fn collect_dotminecraft_files(
     dotminecraft: &Path,
-    keep_version: Option<&Path>,
-    isolated: bool,
 ) -> crate::Result<Vec<(PathBuf, PathBuf)>> {
     // Collect all files recursively
     let files = get_all_subfiles(dotminecraft, false).await?;
@@ -1134,14 +1204,6 @@ async fn collect_dotminecraft_files(
         .unwrap_or_default();
     let skip_json = format!("{dirname}.json");
     let skip_jar = format!("{dirname}.jar");
-
-    // When a specific version folder is requested from a shared `.minecraft`
-    // root, every other entry under `versions/` belongs to a different
-    // instance. Resolve the relative keep-path once so the loop can compare
-    // cheaply (e.g. `versions/1.21.1-NeoForge_21.1.250`).
-    let keep_relative = keep_version
-        .and_then(|version| version.strip_prefix(dotminecraft).ok())
-        .map(|rel| rel.to_path_buf());
 
     let mut collected = Vec::new();
     for abs_path in files {
@@ -1162,23 +1224,6 @@ async fn collect_dotminecraft_files(
         else {
             continue;
         };
-
-        // In the isolated strategy the whole `versions/` tree is handled
-        // separately (only the selected version is copied, and it is merged
-        // into the instance root), so skip it entirely here to avoid cloning
-        // sibling versions.
-        if isolated {
-            if rel.components().next().map(|c| c.as_os_str())
-                == Some("versions".as_ref())
-            {
-                continue;
-            }
-        } else if let Some(keep) = &keep_relative
-            && is_other_version_entry(&rel, keep)
-        {
-            continue;
-        }
-
         if rel
             .parent()
             .is_some_and(|path| !path.as_os_str().is_empty())
@@ -1194,78 +1239,109 @@ async fn collect_dotminecraft_files(
     Ok(collected)
 }
 
-/// Collects every file inside a selected `versions/<name>` folder, mapping each
-/// path relative to that folder so the contents merge directly into the
-/// instance root (the instance becomes a self-contained, version-isolated game
-/// dir).
-async fn collect_version_files(
-    version_dir: &Path,
-) -> crate::Result<Vec<(PathBuf, PathBuf)>> {
-    let files = get_all_subfiles(version_dir, false).await?;
-    let mut collected = Vec::new();
-    for abs_path in files {
-        let metadata = tokio::fs::symlink_metadata(&abs_path)
-            .await
-            .map_err(|error| IOError::with_path(error, &abs_path))?;
-        if crate::util::io::is_symlink_or_reparse(&metadata) {
-            tracing::warn!(
-                path = %abs_path.display(),
-                "Skipping nested symlink or reparse point while copying a version folder"
-            );
-            continue;
+async fn copy_import_file_atomically(
+    src: &Path,
+    dest: &Path,
+    io_semaphore: &IoSemaphore,
+) -> crate::Result<()> {
+    let _permit = io_semaphore.0.acquire().await?;
+    let parent = dest.parent().ok_or_else(|| {
+        crate::ErrorKind::InputError(format!(
+            "Import destination has no parent directory: {}",
+            dest.display()
+        ))
+    })?;
+    io::create_dir_all(parent).await?;
+
+    let temporary = create_import_temp_path(parent, ".axolotl-import-").await?;
+    io::copy(src, &temporary).await?;
+
+    let backup = if tokio::fs::try_exists(dest).await? {
+        let backup =
+            create_import_temp_path(parent, ".axolotl-import-backup-").await?;
+        tokio::fs::remove_file(&backup).await?;
+        tokio::fs::rename(dest, &backup).await.map_err(|error| {
+            crate::ErrorKind::IOError(IOError::with_path(error, dest))
+        })?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    if let Err(error) = tokio::fs::rename(&temporary, dest).await {
+        if let Some(backup) = backup {
+            let backup_path = backup.to_path_buf();
+            if let Err(recovery_error) = tokio::fs::rename(&backup, dest).await
+            {
+                let retained_path = match backup.keep() {
+                    Ok(path) => path,
+                    Err(keep_error) => {
+                        return Err(crate::ErrorKind::FSError(format!(
+                            "Failed to replace '{}' ({error}) and restore the original file ({recovery_error}); preserving backup '{}' also failed ({keep_error})",
+                            dest.display(),
+                            backup_path.display(),
+                        ))
+                        .into());
+                    }
+                };
+                return Err(crate::ErrorKind::FSError(format!(
+                    "Failed to replace '{}' ({error}) and restore the original file ({recovery_error}); backup retained at '{}'",
+                    dest.display(),
+                    retained_path.display(),
+                ))
+                .into());
+            }
         }
-        if let Ok(rel) = abs_path.strip_prefix(version_dir) {
-            let rel = rel.to_path_buf();
-            collected.push((abs_path, rel));
-        }
+        return Err(
+            crate::ErrorKind::IOError(IOError::with_path(error, dest)).into()
+        );
     }
-    Ok(collected)
+
+    if let Some(backup) = backup {
+        let _ = tokio::fs::remove_file(backup).await;
+    }
+    Ok(())
 }
 
-/// True if `rel` lives under `versions/` but does not belong to the selected
-/// version folder `keep` (which is itself relative to the `.minecraft` root,
-/// e.g. `versions/1.21.1-NeoForge_21.1.250`).
-///
-/// `rel` may be the version directory itself, a file directly inside it, or a
-/// path nested deeper. Anything sharing the first two path components with
-/// `keep` is kept; every other `versions/<other>` entry is excluded.
-fn is_other_version_entry(rel: &Path, keep: &Path) -> bool {
-    let mut rel_components = rel.components();
-    let mut keep_components = keep.components();
-
-    // Both must start with the literal `versions` component.
-    if rel_components.next().map(|c| c.as_os_str()) != Some("versions".as_ref())
-    {
-        return false;
-    }
-    if keep_components.next().map(|c| c.as_os_str())
-        != Some("versions".as_ref())
-    {
-        return false;
-    }
-
-    let rel_version = rel_components.next().map(|c| c.as_os_str());
-    let keep_version = keep_components.next().map(|c| c.as_os_str());
-
-    // `rel` is always a *file* path relative to the `.minecraft` root. A file
-    // that sits directly under `versions/` (e.g. `versions/version_manifest.json`)
-    // has exactly two components and is shared metadata, not a version folder:
-    // leave it alone. Only when there is at least a third component
-    // (`versions/<name>/<file>`) can the second component be treated as a
-    // version directory name.
-    let rel_is_inside_version_dir = rel_components.next().is_some();
-
-    match (rel_version, keep_version) {
-        (Some(rel_v), Some(keep_v)) if rel_is_inside_version_dir => {
-            rel_v != keep_v
-        }
-        // A file directly under `versions/`, shared metadata: keep it.
-        _ => false,
-    }
+async fn create_import_temp_path(
+    parent: &Path,
+    prefix: &str,
+) -> crate::Result<tempfile::TempPath> {
+    let parent = parent.to_path_buf();
+    let prefix = prefix.to_string();
+    Ok(tokio::task::spawn_blocking(move || {
+        TempFileBuilder::new()
+            .prefix(&prefix)
+            .tempfile_in(&parent)
+            .map(|file| file.into_temp_path())
+            .map_err(|error| {
+                crate::ErrorKind::IOError(IOError::with_path(error, &parent))
+            })
+    })
+    .await
+    .map_err(|error| {
+        crate::ErrorKind::FSError(format!(
+            "Import temp-file task failed: {error}"
+        ))
+    })??)
 }
 
 /// Copies the collected files into the instance profile concurrently, bounded
 /// by the I/O semaphore, reporting progress after every completed file.
+fn copy_progress_due(
+    last: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    if last.is_some_and(|previous| {
+        now.duration_since(previous)
+            < crate::util::download::constants::LIVE_PROGRESS_EMIT_INTERVAL
+    }) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
 async fn copy_files_with_progress(
     instance_path: &Path,
     files: Vec<(PathBuf, PathBuf)>,
@@ -1275,55 +1351,56 @@ async fn copy_files_with_progress(
 ) -> crate::Result<()> {
     let total = files.len() as u64;
 
-    // Build (src, dst) pairs, then copy concurrently bounded by IoSemaphore
-    let mut copy_tasks: FuturesUnordered<_> = files
-        .into_iter()
+    // Bound the number of pending paths as well as the open file count.
+    let mut copy_tasks = stream::iter(files)
         .map(|(src, rel)| {
-            let dst = instance_path.join(&rel);
-            (src, dst)
-        })
-        .map(|(src, dst)| {
+            let dst = instance_path.join(rel);
             async move {
-                // Skip copying if destination file exists and is identical
-                if tokio::fs::metadata(&dst).await.is_ok()
-                    && let (Ok(src_meta), Ok(dst_meta)) = (
-                        tokio::fs::metadata(&src).await,
-                        tokio::fs::metadata(&dst).await,
-                    )
-                {
-                    // If files have identical size and modification time, skip copying
-                    if src_meta.len() == dst_meta.len()
-                        && src_meta.modified().ok() == dst_meta.modified().ok()
-                    {
-                        return Ok::<_, crate::Error>(());
-                    }
-                }
-
-                // Proceed with copy
-                fetch::copy(&src, &dst, io_semaphore).await?;
-                Ok(())
+                copy_import_file_atomically(&src, &dst, io_semaphore).await
             }
         })
-        .collect();
-
+        .buffer_unordered(32);
+    let mut last_report = None;
     let mut completed: u64 = 0;
+    let mut first_error = None;
     while let Some(result) = copy_tasks.next().await {
-        result?;
-        completed += 1;
-        reporter
-            .update(
-                InstallPhaseId::PreparingInstance,
-                Some(InstallProgress {
-                    current: completed,
-                    total,
-                    secondary: None,
-                }),
-                details.clone(),
-            )
-            .await?;
+        match result {
+            Ok(()) => {
+                completed += 1;
+                if first_error.is_none()
+                    && completed < total
+                    && copy_progress_due(
+                        &mut last_report,
+                        std::time::Instant::now(),
+                    )
+                    && let Err(error) = reporter
+                        .update(
+                            InstallPhaseId::PreparingInstance,
+                            Some(InstallProgress {
+                                current: completed,
+                                total,
+                                secondary: None,
+                            }),
+                            details.clone(),
+                        )
+                        .await
+                {
+                    first_error = Some(error);
+                }
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+            }
+        }
     }
 
-    // Final 100% report (ensures the bar fills even if reporter throttles the last update)
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+
+    // Always publish completion, including when the whole copy took one interval.
     reporter
         .update(
             InstallPhaseId::PreparingInstance,
@@ -1337,6 +1414,57 @@ async fn copy_files_with_progress(
         .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod import_copy_tests {
+    use super::{IoSemaphore, copy_import_file_atomically};
+    use std::fs;
+    use tempfile::tempdir;
+    use tokio::sync::Semaphore;
+
+    #[test]
+    fn copy_progress_coalesces_bursts_without_postponing_the_next_frame() {
+        let start = std::time::Instant::now();
+        let mut last = None;
+        assert!(super::copy_progress_due(&mut last, start));
+        for _ in 0..10_000 {
+            assert!(!super::copy_progress_due(&mut last, start));
+        }
+        assert!(super::copy_progress_due(
+            &mut last,
+            start
+                + crate::util::download::constants::LIVE_PROGRESS_EMIT_INTERVAL
+        ));
+    }
+
+    #[tokio::test]
+    async fn replaces_existing_file_without_leaving_staging_files() {
+        let root = tempdir().unwrap();
+        let source = root.path().join("source.bin");
+        let destination = root.path().join("instance").join("config.bin");
+        fs::write(&source, b"new contents").unwrap();
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(&destination, b"stale contents").unwrap();
+
+        copy_import_file_atomically(
+            &source,
+            &destination,
+            &IoSemaphore(Semaphore::new(1)),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(fs::read(&destination).unwrap(), b"new contents");
+        let leftovers: Vec<_> = fs::read_dir(destination.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| {
+                name.to_string_lossy().starts_with(".axolotl-import-")
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "staging files remain: {leftovers:?}");
+    }
 }
 
 /// Determines the real game working directory for an import whose source is a
@@ -1357,7 +1485,7 @@ async fn copy_files_with_progress(
 /// back to the source folder itself: the game creates the content folders
 /// there on first run, and for imports the user's explicit game-dir choice
 /// (or no override, i.e. the managed symlink) decides the rest.
-pub(crate) fn resolve_import_game_root(source: &Path) -> PathBuf {
+fn resolve_import_game_root(source: &Path) -> PathBuf {
     // The source is itself the game root: either a whole Minecraft folder that
     // carries a game body, or any folder that already holds game content
     // (a version-isolated `versions/<name>` with mods/saves/config inside).
@@ -1432,27 +1560,39 @@ fn dir_has_game_content(root: &Path) -> bool {
 
 pub(crate) async fn finish_import(
     instance_id: &str,
-    content_source: Option<PathBuf>,
-    version_dir: Option<PathBuf>,
-    isolated: bool,
+    dotminecraft: PathBuf,
     io_semaphore: &IoSemaphore,
     reporter: InstallProgressReporter,
     details: InstallPhaseDetails,
     symlink: bool,
 ) -> crate::Result<()> {
-    // The directory the game body / version JSON lives in, used to discover the
-    // local runtime source. Prefer the selected version folder, else the
-    // content root.
-    let primary_source = version_dir
-        .clone()
-        .or_else(|| content_source.clone())
-        .ok_or_else(|| {
-            crate::ErrorKind::InputError(
-                "Import has no content source".to_string(),
-            )
-        })?;
-    let local_source = LocalRuntimeSource::discover(&primary_source);
+    let local_source = LocalRuntimeSource::discover(&dotminecraft);
+    finish_import_with_local_source(
+        instance_id,
+        dotminecraft,
+        io_semaphore,
+        reporter,
+        details,
+        symlink,
+        local_source,
+    )
+    .await
+}
 
+async fn finish_import_with_local_source(
+    instance_id: &str,
+    dotminecraft: PathBuf,
+    io_semaphore: &IoSemaphore,
+    reporter: InstallProgressReporter,
+    details: InstallPhaseDetails,
+    symlink: bool,
+    local_source: Option<LocalRuntimeSource>,
+) -> crate::Result<()> {
+    // Respect an explicitly chosen game-dir override (the user's isolated /
+    // not-isolated selection, already stored on the instance row at creation).
+    // Only fall back to auto-detection for symlink imports that did not carry
+    // an explicit override, so copy imports always stay built-in (no override)
+    // and the frontend's choice is never clobbered.
     let state = crate::state::State::get().await?;
     let pool = &state.pool;
     let existing_override =
@@ -1464,15 +1604,17 @@ pub(crate) async fn finish_import(
         .map(|(_, override_dir)| override_dir)
         .unwrap_or(None);
     if existing_override.is_none() && symlink {
-        // For a symlinked import the game dir is the referenced source root,
-        // not the empty managed instance folder. Record it so the instance
-        // launches from the real location.
-        if let Some(content_root) = &content_source {
+        // For a non-version-isolated import the game content (mods, saves, config)
+        // lives in the `.minecraft` root, not in the detected `versions/<name>`
+        // subfolder. Detect that and record the override so the instance uses the
+        // real game root directly instead of an empty version subfolder.
+        let game_root = resolve_import_game_root(&dotminecraft);
+        if game_root != dotminecraft {
             crate::state::edit_instance(
                 instance_id,
                 crate::state::EditInstance {
                     game_dir_override: Some(Some(
-                        content_root.to_string_lossy().to_string(),
+                        game_root.to_string_lossy().to_string(),
                     )),
                     ..Default::default()
                 },
@@ -1483,11 +1625,6 @@ pub(crate) async fn finish_import(
     }
 
     if symlink {
-        let source_root = content_source.clone().ok_or_else(|| {
-            crate::ErrorKind::InputError(
-                "Symlink import requires a content source".to_string(),
-            )
-        })?;
         let state = State::get().await?;
         let relative_path =
             instance_rows::get_instance_path_by_id(instance_id, &state.pool)
@@ -1497,7 +1634,7 @@ pub(crate) async fn finish_import(
                 })?;
         // The instance's managed folder lives at instances_dir/<path>. This is
         // where the symlink is created; it must NOT go through the game-dir
-        // override (which points at the external source root).
+        // override (which points at the external .minecraft root).
         let instance_path =
             state.directories.instances_dir().join(&relative_path);
 
@@ -1545,7 +1682,7 @@ pub(crate) async fn finish_import(
                 return Err(error.into());
             }
             if let Err(error) =
-                io::create_symlink(&source_root, &instance_path).await
+                io::create_symlink(&dotminecraft, &instance_path).await
             {
                 let _ = io::rename_or_move(&backup_path, &instance_path).await;
                 watch_instance_folder(
@@ -1566,14 +1703,14 @@ pub(crate) async fn finish_import(
             )
             .await;
         } else {
-            io::create_symlink(&source_root, &instance_path).await?;
+            io::create_symlink(&dotminecraft, &instance_path).await?;
         }
 
         crate::state::edit_instance(
             instance_id,
             crate::state::EditInstance {
                 symlink_target: Some(Some(
-                    source_root.to_string_lossy().to_string(),
+                    dotminecraft.to_string_lossy().to_string(),
                 )),
                 ..Default::default()
             },
@@ -1583,9 +1720,7 @@ pub(crate) async fn finish_import(
     } else {
         copy_dotminecraft_with_reporter(
             instance_id,
-            content_source,
-            version_dir,
-            isolated,
+            dotminecraft,
             io_semaphore,
             reporter.clone(),
             details,
@@ -1670,7 +1805,7 @@ fn is_busy_dir_error(error: &eyre::Report) -> bool {
 }
 
 #[async_recursion::async_recursion]
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_all_subfiles(
     src: &Path,
     include_empty_dirs: bool,
@@ -1821,9 +1956,171 @@ mod import_game_root_tests {
 }
 
 #[cfg(test)]
+mod pcl_instance_scan_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn discovers_configured_pclce_instances_without_launcher_executable()
+    {
+        let root = tempdir().unwrap();
+        let data_dir = root.path().join("data");
+        let game_dir = root.path().join("games").join(".minecraft");
+        let version_dir = game_dir.join("versions").join("1.20.1");
+        fs::create_dir_all(&version_dir).unwrap();
+        fs::write(
+            version_dir.join("1.20.1.json"),
+            r#"{/* PCL-CE JSON */ "ID":"1.20.1","MainClass":"net.minecraft.client.main.Main",}"#,
+        )
+        .unwrap();
+        let config_dir = data_dir.join("PCLCE");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(
+            config_dir.join("config.v1.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "LaunchFolders": format!("Configured>{}|", game_dir.display())
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert!(!pe_info::folder_has_product(
+            &data_dir,
+            "Plain Craft Launcher"
+        ));
+
+        let sources = pcl::get_pclce_instances_from_config(
+            &config_dir.join("config.v1.json"),
+        );
+        let instances =
+            get_pcl_instances(&data_dir, Vec::new(), sources, false)
+                .await
+                .unwrap();
+        assert_eq!(instances.len(), 1);
+        assert!(instances.iter().any(|instance| {
+            instance.name == "Configured:versions/1.20.1"
+                && Path::new(&instance.path) == version_dir
+        }));
+    }
+
+    #[tokio::test]
+    async fn keeps_shared_game_directory_versions_distinct() {
+        let root = tempdir().unwrap();
+        let game_dir = root.path().join(".minecraft");
+        fs::create_dir_all(game_dir.join("mods")).unwrap();
+        let versions = ["1.20.1", "1.21.1"];
+        for version in versions {
+            let version_dir = game_dir.join("versions").join(version);
+            fs::create_dir_all(&version_dir).unwrap();
+            fs::write(
+                version_dir.join(format!("{version}.json")),
+                serde_json::to_vec(&serde_json::json!({
+                    "id": version,
+                    "mainClass": "net.minecraft.client.main.Main"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        }
+
+        let sources = vec![
+            ("Configured".into(), game_dir.to_string_lossy().to_string()),
+            ("Duplicate".into(), game_dir.to_string_lossy().to_string()),
+        ];
+        let pcl_instances =
+            get_pcl_instances(root.path(), sources, Vec::new(), false)
+                .await
+                .unwrap();
+        let generic_instances = get_generic_instances(&game_dir).await.unwrap();
+
+        for instances in [pcl_instances, generic_instances] {
+            assert_eq!(instances.len(), versions.len());
+            for version in versions {
+                let instance = instances
+                    .iter()
+                    .find(|instance| instance.name == version)
+                    .unwrap();
+                let version_dir = game_dir.join("versions").join(version);
+                assert!(instance.compatible_mode);
+                assert_eq!(Path::new(&instance.path), game_dir);
+                assert_eq!(
+                    instance.version_path.as_deref().map(Path::new),
+                    Some(version_dir.as_path())
+                );
+                let resolved = direct_link::resolve_direct_link(
+                    ImportLauncherType::Generic,
+                    game_dir.clone(),
+                    instance.name.clone(),
+                    instance.version_path.clone(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(resolved.version_id, version);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod default_minecraft_path_tests {
+    use super::default_minecraft_path_in;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn detects_an_empty_official_game_directory_but_not_a_file() {
+        let root = tempdir().unwrap();
+        let directory = if cfg!(target_os = "macos") {
+            "minecraft"
+        } else {
+            ".minecraft"
+        };
+        let path = root.path().join(directory);
+        assert_eq!(default_minecraft_path_in(root.path()), None);
+        fs::write(&path, "not a game directory").unwrap();
+        assert_eq!(default_minecraft_path_in(root.path()), None);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(default_minecraft_path_in(root.path()), Some(path));
+    }
+}
+
+#[cfg(test)]
 mod generic_instance_scan_tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn axolotl_data_root_scans_profiles_not_runtime_metadata() {
+        use crate::api::drop_classifier::{
+            DroppedItemType, classify_dropped_item,
+        };
+
+        let root = tempdir().unwrap();
+        let profiles = root.path().join(crate::state::INSTANCES_FOLDER_NAME);
+        let instance = profiles.join("old-instance");
+        std::fs::create_dir_all(&instance).unwrap();
+        std::fs::write(instance.join("axolotl_config.json"), "{}").unwrap();
+        let metadata = root.path().join("meta").join("versions").join("1.21.1");
+        std::fs::create_dir_all(&metadata).unwrap();
+        std::fs::write(metadata.join("1.21.1.json"), "{}").unwrap();
+
+        for base in [root.path(), profiles.as_path(), instance.as_path()] {
+            assert!(matches!(
+                classify_dropped_item(base),
+                DroppedItemType::Launcher {
+                    launcher_type: ImportLauncherType::Axolotl,
+                    base_path,
+                    inner_base: None,
+                } if base_path == base
+            ));
+            let instances = get_axolotl_instances(base).await.unwrap();
+            assert_eq!(instances.len(), 1);
+            assert_eq!(instances[0].name, "old-instance");
+            assert_eq!(instances[0].path, instance.to_string_lossy());
+        }
+    }
 
     #[tokio::test]
     async fn finds_versions_inside_a_selected_folders_minecraft_directory() {
@@ -1844,6 +2141,34 @@ mod generic_instance_scan_tests {
 
         assert_eq!(instances.len(), 1);
         assert_eq!(instances[0].name, "versions/1.20.1-fabric");
+        assert_eq!(instances[0].path, version_dir.to_string_lossy());
+    }
+
+    #[tokio::test]
+    async fn versions_children_shadow_loose_container_jsons() {
+        // A shared game directory whose loose JSON files happen to embed
+        // loader coordinates (launcher/manager metadata) is a container, not
+        // an instance: the `versions` child must be the only candidate, and
+        // the container's json must not be detected instead.
+        let folder = tempdir().unwrap();
+        let mc = folder.path().join(".minecraft");
+        let version_dir = mc.join("versions").join("1.12.2-Cleanroom");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            mc.join("axolotl_config.json"),
+            r#"{"lastVersion":"net.minecraftforge:forge:1.12.2-14.23.5.2864"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            version_dir.join("1.12.2-Cleanroom.json"),
+            r#"{"id":"1.12.2-Cleanroom","libraries":[{"name":"net.minecraftforge:forge:1.12.2-14.23.5.2864"}]}"#,
+        )
+        .unwrap();
+
+        let instances = get_generic_instances(&mc).await.unwrap();
+
+        assert_eq!(instances.len(), 1);
+        assert_eq!(instances[0].name, "versions/1.12.2-Cleanroom");
         assert_eq!(instances[0].path, version_dir.to_string_lossy());
     }
 }

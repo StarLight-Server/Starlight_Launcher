@@ -1,6 +1,8 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Theseus state management system
-use ariadne::ids::UserId;
-use ariadne::users::UserStatus;
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,7 @@ use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub mod emit;
+pub(crate) mod migration;
 
 // Global event state
 // Stores the Tauri app handle and other event-related state variables
@@ -55,8 +58,12 @@ impl EventState {
     // Values provided should not be used directly, as they are clones and are not guaranteed to be up-to-date
     pub async fn list_progress_bars() -> crate::Result<DashMap<Uuid, LoadingBar>>
     {
-        let value = Self::get()?;
-        Ok(value.loading_bars.clone())
+        // A webview may request its first snapshot before initialize_state
+        // creates EventState. No loading bars exist until that initialization.
+        Ok(EVENT_STATE
+            .get()
+            .map(|value| value.loading_bars.clone())
+            .unwrap_or_default())
     }
 
     #[cfg(feature = "tauri")]
@@ -107,9 +114,9 @@ impl Drop for LoadingBarId {
                             LoadingPayload {
                                 fraction: None,
                                 message: "Completed".to_string(),
+                                total: Some(bar.total),
                                 event,
                                 loader_uuid,
-                                total: Some(bar.total),
                             },
                         );
                         tracing::trace!(
@@ -155,6 +162,11 @@ pub enum LoadingBarType {
         batch_id: String,
         file_name: String,
         error: Option<String>,
+    },
+    DatabaseMigration {
+        stage: String,
+        completed: u64,
+        total: u64,
     },
     DirectoryMove {
         old: PathBuf,
@@ -204,11 +216,12 @@ pub enum LoadingBarType {
 #[derive(Serialize, Clone)]
 #[cfg(feature = "tauri")]
 pub struct LoadingPayload {
+    #[serde(default)]
+    pub total: Option<f64>,
     pub event: LoadingBarType,
     pub loader_uuid: Uuid,
     pub fraction: Option<f64>, // by convention, if optional, it means the loading is done
     pub message: String,
-    pub total: Option<f64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -221,20 +234,16 @@ pub struct WarningPayload {
     pub instance_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instance_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) java_issue: Option<crate::api::jre::JavaUnavailableReason>,
 }
 
 #[derive(Serialize, Clone)]
 #[cfg(feature = "tauri")]
 pub struct JavaDiscoveryPayload {
     pub count: usize,
-}
-
-#[derive(Serialize, Clone)]
-#[cfg(feature = "tauri")]
-#[serde(rename_all = "camelCase")]
-pub struct JavaDownloadConfirmationPayload {
-    pub request_id: Uuid,
-    pub version: u32,
 }
 
 #[derive(Serialize, Clone)]
@@ -329,10 +338,33 @@ pub enum CommandPayload {
         // run or install .mrpack
         path: PathBuf,
     },
-    OpenSeedMap {
-        // URL query string describing the shared seed-map state
-        query: String,
+    OpenSchematic {
+        // open a local schematic in the schematic workshop
+        path: PathBuf,
     },
+    OpenRoute {
+        path: String,
+        query: Option<String>,
+    },
+    OpenSettings {
+        tab: Option<String>,
+        entry: Option<String>,
+    },
+    // 特权动作：仅生成载荷，执行须前端确认弹窗
+    UpdateSettings {
+        changes: Vec<SettingChange>,
+        source: String,
+    },
+    StopInstance {
+        instance_id: String,
+        source: String,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct SettingChange {
+    pub key: String,
+    pub value: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -342,8 +374,10 @@ pub struct ProcessPayload {
     pub uuid: Uuid,
     pub pid: u32,
     pub maximize_window: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_title: Option<String>,
+    #[serde(default)]
+    pub launch_preparation_timeout: Option<u64>,
     pub event: ProcessPayloadType,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,6 +423,8 @@ pub enum ServerPayloadType {
         #[serde(skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
     },
+    Starting,
+    Stopping,
     Started,
     Stopped {
         crashed: bool,
@@ -400,10 +436,6 @@ pub enum ServerPayloadType {
         server_id: String,
         eula_text: String,
     },
-}
-#[derive(Serialize, Clone)]
-pub struct InstanceGroupsChangedPayload {
-    pub instance_ids: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -421,6 +453,8 @@ pub enum InstancePayloadType {
     Synced,
     ContentChanged {
         revision: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        toggle_only: bool,
     },
     ServersUpdated,
     ScreenshotsUpdated,
@@ -446,13 +480,8 @@ pub enum InstancePayloadType {
 }
 
 #[derive(Serialize, Clone)]
-#[serde(rename_all = "snake_case")]
-#[serde(tag = "event")]
-pub enum FriendPayload {
-    FriendRequest { from: UserId },
-    UserOffline { id: UserId },
-    StatusUpdate { user_status: UserStatus },
-    StatusSync,
+pub struct InstanceGroupsChangedPayload {
+    pub instance_ids: Vec<String>,
 }
 
 #[cfg(feature = "tauri")]
@@ -473,18 +502,8 @@ mod log_types {
     #[derive(Serialize, Clone)]
     pub struct LogPayload {
         pub instance_id: String,
-        pub first_sequence: u64,
-        pub last_sequence: u64,
         #[serde(flatten)]
         pub event: LogEvent,
-    }
-
-    #[derive(Serialize, Clone)]
-    #[serde(rename_all = "snake_case")]
-    pub struct LogShareAiEventPayload {
-        pub instance_id: String,
-        pub event_type: String,
-        pub data: serde_json::Value,
     }
 }
 

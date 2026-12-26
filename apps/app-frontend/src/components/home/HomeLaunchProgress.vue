@@ -102,16 +102,16 @@ onUnmounted(() => {
 		class="flex min-w-0 flex-col gap-3 border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4"
 	>
 		<div class="flex items-center gap-2">
-			<DownloadIcon class="size-4 shrink-0 text-secondary" aria-hidden="true" />
+			<DownloadIcon class="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
 			<h2 class="m-0 truncate text-lg">
 				{{ formatMessage(messages.title) }}
 			</h2>
 		</div>
 		<ul class="m-0 flex list-none flex-col gap-2 p-0">
 			<li v-for="item in progressItems" :key="item.key" class="flex min-w-0 flex-col gap-1">
-				<div class="flex min-w-0 items-center justify-between gap-2 text-sm text-primary">
+				<div class="flex min-w-0 items-center justify-between gap-2 text-sm text-[var(--color-text-default)]">
 					<span class="min-w-0 truncate">{{ item.message }}</span>
-					<span v-if="percent(item)" class="shrink-0 tabular-nums text-secondary">
+					<span v-if="percent(item)" class="shrink-0 tabular-nums text-[var(--color-text-tertiary)]">
 						{{ percent(item) }}
 					</span>
 				</div>

@@ -136,50 +136,50 @@ onMounted(() => void load(true))
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
-			<span class="text-xs text-secondary">
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
+			<span class="text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.recordLimit) }}: {{ recordLimit }}
 			</span>
 		</div>
 
 		<div class="flex flex-wrap items-end gap-2">
 			<label class="flex flex-col gap-1">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.searchSubject) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.searchSubject) }}</span>
 				<input
 					v-model="subjectFilter"
 					type="text"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					@keyup.enter="load(true)"
 				/>
 			</label>
 			<label class="flex flex-col gap-1">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.searchIp) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.searchIp) }}</span>
 				<input
 					v-model="ipFilter"
 					type="text"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					@keyup.enter="load(true)"
 				/>
 			</label>
 			<label class="flex flex-col gap-1">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.searchAction) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.searchAction) }}</span>
 				<input
 					v-model="actionFilter"
 					type="text"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					@keyup.enter="load(true)"
 				/>
 			</label>
 			<button
 				type="button"
-				class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+				class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="load(true)"
 			>
 				{{ formatMessage(messages.search) }}
 			</button>
 			<button
 				type="button"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 				@click="clearFilters"
 			>
 				{{ formatMessage(messages.clear) }}
@@ -188,35 +188,35 @@ onMounted(() => void load(true))
 
 		<div class="flex flex-wrap items-end gap-2 rounded-xl bg-bg-raised p-3">
 			<label class="flex flex-col gap-1">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.retention) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.retention) }}</span>
 				<input
 					v-model.number="retentionDraft"
 					type="number"
 					min="1"
-					class="w-24 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="w-24 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 			</label>
 			<button
 				type="button"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="savingRetention"
 				@click="saveRetention"
 			>
 				{{ formatMessage(messages.saveRetention) }}
 			</button>
-			<span class="text-xs text-secondary">
+			<span class="text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.retention) }}: {{ retentionDays }}
 			</span>
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-2">
@@ -226,30 +226,30 @@ onMounted(() => void load(true))
 				class="flex flex-col gap-1.5 rounded-xl bg-bg-raised p-3"
 			>
 				<div class="flex flex-wrap items-center gap-2">
-					<span class="shrink-0 text-xs text-secondary">#{{ entry.id }}</span>
-					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+					<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">#{{ entry.id }}</span>
+					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ entry.subject }}
 					</span>
 					<span
-						class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 					>
 						{{ entry.action }}
 					</span>
-					<span class="shrink-0 text-xs text-secondary">×{{ entry.count }}</span>
+					<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">×{{ entry.count }}</span>
 					<span
 						v-if="entry.proxy"
-						class="shrink-0 rounded-full bg-orange px-2 py-0.5 text-[10px] font-semibold text-contrast"
+						class="shrink-0 rounded-full bg-orange px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 					>
 						{{ formatMessage(messages.proxy) }}
 					</span>
 					<span
 						v-if="entry.internalServer"
-						class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 					>
 						{{ formatMessage(messages.internal) }}
 					</span>
 				</div>
-				<div class="flex flex-wrap items-center gap-3 text-xs text-secondary">
+				<div class="flex flex-wrap items-center gap-3 text-xs text-[var(--color-text-tertiary)]">
 					<span>{{ formatMessage(messages.sourceIp) }}: {{ entry.sourceIp }}</span>
 					<span v-if="entry.reportedPlayerIp">
 						{{ formatMessage(messages.reportedIp) }}: {{ entry.reportedPlayerIp }}
@@ -262,7 +262,7 @@ onMounted(() => void load(true))
 			<button
 				v-if="nextCursor !== null"
 				type="button"
-				class="w-fit self-center rounded-full bg-button-bg px-4 py-2 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="w-fit self-center rounded-full bg-surface-4 px-4 py-2 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="loadingMore"
 				@click="load(false)"
 			>

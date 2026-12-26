@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CalendarIcon, HistoryIcon } from '@modrinth/assets'
 import Accordion from '@modrinth/ui/src/components/base/Accordion.vue'
-import ButtonStyled from '@modrinth/ui/src/components/base/ButtonStyled.vue'
+import Button from '@modrinth/ui/src/components/base/buttons/Button.vue'
 import TagItem from '@modrinth/ui/src/components/base/TagItem.vue'
 import { defineMessages, useVIntl } from '@modrinth/ui/src/composables/i18n.ts'
 
@@ -113,8 +113,14 @@ const {
 } = await useAsyncData(
 	'axolotl-release-catalog',
 	async () => {
-		const catalog = await $fetch<AnnouncementCatalog>(CATALOG_URL, { timeout: 8000 })
-		return catalog.announcements
+		try {
+			const catalog = await $fetch<AnnouncementCatalog>(CATALOG_URL, { timeout: 8000 })
+			if (Array.isArray(catalog.announcements)) return catalog.announcements
+		} catch {
+			// Plain static hosting has no Netlify functions.
+		}
+		return (await import('../../releases/catalog.json')).default
+			.announcements as LauncherAnnouncement[]
 	},
 	{ server: false },
 )
@@ -164,9 +170,9 @@ useHead({
 				<h2>{{ formatMessage(messages.errorTitle) }}</h2>
 				<p>{{ formatMessage(messages.errorDescription) }}</p>
 			</div>
-			<ButtonStyled color="brand" type="outlined">
-				<button type="button" @click="refresh()">{{ formatMessage(messages.retry) }}</button>
-			</ButtonStyled>
+			<Button color="brand" type="outlined" @click="refresh()">{{
+				formatMessage(messages.retry)
+			}}</Button>
 		</div>
 
 		<p
@@ -233,7 +239,11 @@ useHead({
 
 		<div class="mt-8 flex items-center justify-center gap-2 text-sm text-[var(--color-secondary)]">
 			<HistoryIcon aria-hidden="true" />
-			<a href="https://github.com/Mystic-Stars/Axolotl/releases" target="_blank" rel="noopener">
+			<a
+				href="https://github.com/StarLight-Server/Starlight_Launcher/releases"
+				target="_blank"
+				rel="noopener"
+			>
 				GitHub Releases
 			</a>
 		</div>

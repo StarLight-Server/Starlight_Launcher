@@ -37,7 +37,7 @@ const message = computed(() => bar.value?.message || formatMessage(messages.prep
 			:max="bar?.total || 1"
 			:waiting="waiting"
 			:label="message"
-			label-class="min-w-0 break-all text-sm text-secondary"
+			label-class="min-w-0 break-all text-sm text-[var(--color-text-tertiary)]"
 			:show-progress="!waiting"
 			full-width
 		>

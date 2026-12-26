@@ -102,7 +102,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip =
             zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        zip.set_comment(name.to_owned());
+        zip.set_comment(name.to_owned()).unwrap();
         zip.start_file(
             "fabric.mod.json",
             zip::write::SimpleFileOptions::default(),
@@ -750,7 +750,6 @@ pub(super) async fn download(
                             }),
                         &object,
                         &state.fetch_semaphore,
-                        &state.pool,
                         Some(&mut report),
                     )
                     .await?;
