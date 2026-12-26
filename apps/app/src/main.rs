@@ -241,6 +241,7 @@ mod skin_editor_tests {
     }
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 async fn get_skin_editor_resource_errors(
     app: tauri::AppHandle,

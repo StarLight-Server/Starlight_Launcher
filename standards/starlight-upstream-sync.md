@@ -47,9 +47,9 @@ pnpm --filter @modrinth/app-frontend test
 pnpm --filter @modrinth/app-frontend build
 pnpm --filter @axolotl/website build
 cargo fmt --all --check
-cargo nextest run --locked -p theseus --lib
-cargo nextest run --locked -p theseus_gui --bin theseus_gui --features updater
+cargo nextest run --locked -p theseus
+cargo nextest run --locked -p theseus_gui --features updater
 cargo nextest run --locked -p axolotl-installer-ui
 ```
 
-在合并提交上执行 `node scripts/axolotl/check-migrations.mjs --base HEAD^1 --current HEAD` 可核对星光侧迁移记录。对发布历史的检查由 CI 单独执行。
+保留完整的桌面端测试范围，确保同时检查 Tauri 命令注册、主窗口权限和调用参数的日志保护。执行 `node scripts/axolotl/check-migrations.mjs --base 8ac04e9a6 --current HEAD` 可核对本次同步前后的星光迁移记录。对发布历史的检查由 CI 单独执行。

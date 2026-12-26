@@ -489,6 +489,54 @@ fn mod_translation_runtime_handlers_match_the_build_manifest() {
 }
 
 #[test]
+fn starlight_skin_and_hosted_commands_survive_upstream_sync() {
+    let app = runtime_commands(include_str!("../src/main.rs"));
+    for command in ["get_launcher_root_dir", "get_skin_editor_resource_errors"]
+    {
+        assert!(
+            app.contains(command),
+            "missing application command {command}"
+        );
+    }
+
+    let auth = runtime_commands(include_str!("../src/api/auth.rs"));
+    assert_eq!(auth, manifest_commands(include_str!("../build.rs"), "auth"));
+    let players =
+        include_str!("../../app-frontend/src/helpers/instance-player.ts");
+    for command in [
+        "get_instance_player",
+        "set_instance_player",
+        "skin_site_player_for_relogin",
+        "login_skin_site_player",
+    ] {
+        assert!(auth.contains(command), "missing auth command {command}");
+        assert!(players.contains(&format!("plugin:auth|{command}")));
+    }
+
+    let install = runtime_commands(include_str!("../src/api/install.rs"));
+    for command in [
+        "hosted_set_session",
+        "hosted_default",
+        "hosted_has_game_account",
+        "hosted_create",
+        "hosted_quick_join_instance",
+        "hosted_create_for_quick_join",
+        "hosted_instance_mode",
+        "hosted_set_instance_mode",
+        "hosted_binding",
+        "hosted_sync",
+        "hosted_pause",
+        "hosted_resume",
+        "hosted_cancel",
+    ] {
+        assert!(
+            install.contains(command),
+            "missing install command {command}"
+        );
+    }
+}
+
+#[test]
 fn download_diagnostics_is_registered_and_limited_to_the_main_window() {
     let runtime = runtime_commands(include_str!("../src/api/install.rs"));
     let manifest = manifest_commands(include_str!("../build.rs"), "install");
