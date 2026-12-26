@@ -2582,6 +2582,12 @@
   "app.error.state-fix-redownload": {
     "message": "Download and install the app again."
   },
+  "app.error.state-import-description": {
+    "message": "Your original database has been preserved. Close all launcher windows and restart. If you canceled the import, you can choose the source again. Keep both databases until you have checked your instances."
+  },
+  "app.error.state-import-title": {
+    "message": "Previous data import is incomplete"
+  },
   "app.error.state-title": {
     "message": "Error initializing Starlight Launcher"
   },
@@ -12565,6 +12571,9 @@
   },
   "app.library.group.new": {
     "message": "New group"
+  },
+  "app.library.load-failed": {
+    "message": "Could not load your instance list."
   },
   "app.library.no-instances": {
     "message": "No instances found"

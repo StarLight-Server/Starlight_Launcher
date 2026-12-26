@@ -19,6 +19,9 @@ export function useInstanceList(onError: (error: unknown) => void) {
     })
     return {
         data: query.data,
+        isError: query.isError,
+        isFetching: query.isFetching,
+        retry: query.refetch,
         load: () => client.fetchQuery(options),
     }
 }

@@ -4,7 +4,14 @@
 
 <script setup lang="ts">
 import { PlusIcon } from '@modrinth/assets'
-import { Button, defineMessages, injectNotificationManager, NavTabs, useVIntl } from '@modrinth/ui'
+import {
+    Button,
+    commonMessages,
+    defineMessages,
+    injectNotificationManager,
+    NavTabs,
+    useVIntl,
+} from '@modrinth/ui'
 import { useRoute, useRouter } from 'vue-router'
 
 import { NewInstanceImage } from '@/assets/icons'
@@ -25,6 +32,10 @@ const messages = defineMessages({
     custom: { id: 'app.library.tabs.custom', defaultMessage: 'Custom' },
     shared: { id: 'app.library.tabs.shared', defaultMessage: 'Shared with me' },
     saved: { id: 'app.library.tabs.saved', defaultMessage: 'Saved' },
+    loadFailed: {
+        id: 'app.library.load-failed',
+        defaultMessage: 'Could not load your instance list.',
+    },
     noInstances: { id: 'app.library.no-instances', defaultMessage: 'No instances found' },
     createInstance: {
         id: 'app.library.create-instance',
@@ -34,7 +45,7 @@ const messages = defineMessages({
 
 breadcrumbs.setRootContext({ name: formatMessage(messages.library), link: route.path })
 
-const { data: instances, load } = useInstanceList(handleError)
+const { data: instances, isError, isFetching, load, retry } = useInstanceList(handleError)
 if (!instances.value) await load().catch(() => {})
 </script>
 
@@ -55,6 +66,16 @@ if (!instances.value) await load().catch(() => {})
         <template v-if="instances && instances.length > 0">
             <RouterView v-if="route.path.startsWith('/library')" :instances="instances" />
         </template>
+        <div
+            v-else-if="isError"
+            class="no-instance flex flex-col items-center justify-center h-full gap-3"
+            role="alert"
+        >
+            <h3>{{ formatMessage(messages.loadFailed) }}</h3>
+            <Button :disabled="isFetching" @click="retry()">
+                {{ formatMessage(commonMessages.retryButton) }}
+            </Button>
+        </div>
         <div
             v-else-if="instances"
             class="no-instance flex flex-col items-center justify-center h-full gap-3"

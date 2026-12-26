@@ -54,6 +54,15 @@ const messages = defineMessages({
         defaultMessage: 'Could not change app directory',
     },
     loaderTitle: { id: 'app.error.loader-title', defaultMessage: 'No loader selected' },
+    stateImportTitle: {
+        id: 'app.error.state-import-title',
+        defaultMessage: 'Previous data import is incomplete',
+    },
+    stateImportDescription: {
+        id: 'app.error.state-import-description',
+        defaultMessage:
+            'Your original database has been preserved. Close all launcher windows and restart. If you canceled the import, you can choose the source again. Keep both databases until you have checked your instances.',
+    },
     stateTitle: {
         id: 'app.error.state-title',
         defaultMessage: 'Error initializing Starlight Launcher',
@@ -261,6 +270,15 @@ defineExpose({
             title.value = formatMessage(messages.stateTitle)
             errorType.value = 'state_db_newer'
             supportLink.value = AxolotlBrandConfig.supportUrl
+        } else if (
+            source === 'state_init' &&
+            String(errorVal.message ?? errorVal).includes(
+                'Launcher data migration did not complete',
+            )
+        ) {
+            title.value = formatMessage(messages.stateImportTitle)
+            errorType.value = 'state_import'
+            supportLink.value = AxolotlBrandConfig.supportUrl
         } else if (source === 'state_init') {
             title.value = formatMessage(messages.stateTitle)
             errorType.value = 'state_init'
@@ -330,6 +348,7 @@ const hasDebugInfo = computed(
         errorType.value === 'directory_move' ||
         errorType.value === 'minecraft_auth' ||
         errorType.value === 'state_init' ||
+        errorType.value === 'state_import' ||
         errorType.value === 'state_db_newer' ||
         errorType.value === 'no_loader_version',
 )
@@ -461,6 +480,9 @@ async function exportLogs() {
                         <li>{{ formatMessage(messages.stateDatabaseNewerFixUpdate) }}</li>
                         <li>{{ formatMessage(messages.stateDatabaseNewerFixDowngrade) }}</li>
                     </ul>
+                </template>
+                <template v-else-if="errorType === 'state_import'">
+                    <p>{{ formatMessage(messages.stateImportDescription) }}</p>
                 </template>
                 <template v-else-if="errorType === 'state_init'">
                     <p>

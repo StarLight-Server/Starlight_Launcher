@@ -1967,6 +1967,12 @@
   "app.error.state-fix-redownload": {
     "message": "重新下載並安裝應用程式。"
   },
+  "app.error.state-import-description": {
+    "message": "已保留原始資料庫。請完全結束啟動器後重試。如果剛才取消了匯入，下次啟動時可以重新選擇資料來源。確認實例前，請勿刪除或覆寫舊資料庫。"
+  },
+  "app.error.state-import-title": {
+    "message": "舊版資料匯入未完成"
+  },
   "app.error.state-title": {
     "message": "Starlight Launcher 初始化失敗"
   },
@@ -5575,6 +5581,9 @@
   },
   "app.library.group.new": {
     "message": "新建分組"
+  },
+  "app.library.load-failed": {
+    "message": "無法載入實例清單。"
   },
   "app.library.no-instances": {
     "message": "未找到實例"
