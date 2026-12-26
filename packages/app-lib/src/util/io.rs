@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 // IO error
 // A wrapper around the tokio IO functions that adds the path to the error message, instead of the uninformative std::io::Error.
 
@@ -58,6 +62,35 @@ pub(crate) fn io_error_with_lock_info(
 ) -> IOError {
     let path = path.as_ref();
     io_error_with_lock_info_for_paths(source, path, &[path])
+}
+
+/// Makes a remote file name portable while rejecting paths and traversal.
+pub(crate) fn sanitize_download_file_name(name: &str) -> crate::Result<String> {
+    if name.is_empty()
+        || matches!(name, "." | "..")
+        || name.contains(['/', '\\'])
+    {
+        return Err(crate::ErrorKind::InputError(
+            "Invalid download file name".to_string(),
+        )
+        .into());
+    }
+    let trimmed_len = name.trim_end_matches(['.', ' ']).len();
+    let name: String = name
+        .char_indices()
+        .map(|(index, character)| {
+            if index >= trimmed_len
+                || character.is_control()
+                || matches!(character, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    safe_relative_join(Path::new(""), &name)?;
+    Ok(name)
 }
 
 /// Joins an untrusted Unix-style relative file path, rejecting traversal and
@@ -416,15 +449,30 @@ fn sync_write(
     data: impl AsRef<[u8]>,
     path: impl AsRef<Path>,
 ) -> Result<(), std::io::Error> {
+    let path = path.as_ref();
+    #[cfg(windows)]
+    let native_path = {
+        // TempPath::persist calls Win32 directly and needs extended paths
+        // for both the temporary file and the final filename.
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let name = path.file_name().ok_or_else(|| {
+            std::io::Error::other("could not get filename for atomic write")
+        })?;
+        std::fs::canonicalize(parent)?.join(name)
+    };
+    #[cfg(windows)]
+    let path = native_path.as_path();
     let mut tempfile =
-        NamedTempFile::new_in(path.as_ref().parent().ok_or_else(|| {
+        NamedTempFile::new_in(path.parent().ok_or_else(|| {
             std::io::Error::other(
                 "could not get parent directory for temporary file",
             )
         })?)?;
     tempfile.write_all(data.as_ref())?;
     let tmp_path = tempfile.into_temp_path();
-    let path = path.as_ref();
     tmp_path.persist(path)?;
     std::io::Result::Ok(())
 }
@@ -481,6 +529,104 @@ pub fn is_same_disk(old_dir: &Path, new_dir: &Path) -> Result<bool> {
         };
         Ok(same)
     }
+}
+
+/// Replaces `destination` with `source` in a single step where the platform
+/// supports it. A destination that already exists is replaced, and the
+/// previous contents stay in place when the operation fails, so callers never
+/// have to remove the destination first.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn atomically_replace_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::rename(source, destination)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn atomically_replace_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    use windows::core::PCWSTR;
+
+    // The native API does not apply Rust's extended-length path conversion.
+    // Resolve the existing parents, preserving the final components so a
+    // source symlink is moved rather than followed and a new target is valid.
+    fn native_path(path: &Path) -> std::io::Result<PathBuf> {
+        let name = path.file_name().ok_or_else(|| {
+            std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "Replacement path needs a file name",
+            )
+        })?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Ok(std::fs::canonicalize(parent)?.join(name))
+    }
+    let source = native_path(source)?;
+    let destination = native_path(destination)?;
+    let source = source
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    unsafe {
+        MoveFileExW(
+            PCWSTR(source.as_ptr()),
+            PCWSTR(destination.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+        .map_err(|error| {
+            std::io::Error::from_raw_os_error(win32_from_hresult(
+                error.code().0,
+            ))
+        })
+    }
+}
+
+/// The `windows` crate reports a failed Win32 call as an `HRESULT` built by
+/// `HRESULT_FROM_WIN32`, so the original error code sits in the low word under
+/// the `0x8007` facility. `std::io::Error` and the sharing-violation retry
+/// below compare against real Win32 codes, so unwrap it here: a value left as
+/// an `HRESULT` would never match `ERROR_SHARING_VIOLATION` and would also
+/// report the wrong `ErrorKind`.
+#[cfg(target_os = "windows")]
+pub(crate) fn win32_from_hresult(code: i32) -> i32 {
+    const FACILITY_WIN32: u32 = 0x0007;
+    let bits = code as u32;
+    if (bits >> 16) & 0x1FFF == FACILITY_WIN32 {
+        (bits & 0xFFFF) as i32
+    } else {
+        code
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn win32_from_hresult(code: i32) -> i32 {
+    code
+}
+
+/// Flushes a file's contents to stable storage. Used before an atomic replace
+/// so a crash after the rename cannot leave an empty destination behind.
+///
+/// Opened for writing on purpose: `FlushFileBuffers` requires a handle with
+/// write access, so a read-only handle makes this fail with access denied on
+/// Windows.
+pub(crate) async fn fsync_file(path: &std::path::Path) -> std::io::Result<()> {
+    let file = tokio::fs::OpenOptions::new().write(true).open(path).await?;
+    file.sync_all().await
 }
 
 pub async fn rename_or_move(
@@ -565,6 +711,10 @@ async fn move_recursive(from: &Path, to: &Path) -> Result<()> {
                 eyre!("moving {:?} to {new_path:?}", entry.path())
             })?;
     }
+
+    remove_dir(from)
+        .await
+        .wrap_err_with(|| eyre!("removing source dir {from:?}"))?;
 
     Ok(())
 }
@@ -924,8 +1074,42 @@ mod windows_sharing_violation_tests {
 }
 
 #[cfg(test)]
-mod path_join_tests {
+mod atomic_replace_tests {
     use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn download_file_names_replace_invalid_characters() {
+        for (original, expected) in [
+            (
+                "Yet Another Bingo: Ultimate-214.0.mrpack",
+                "Yet Another Bingo_ Ultimate-214.0.mrpack",
+            ),
+            ("mod<>:\"|?*\0\n.jar", "mod_________.jar"),
+            ("[中文] mod-1.2+forge.jar", "[中文] mod-1.2+forge.jar"),
+            ("pack.zip. ", "pack.zip__"),
+        ] {
+            assert_eq!(
+                sanitize_download_file_name(original).unwrap(),
+                expected
+            );
+        }
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../mod.jar",
+            "nested/mod.jar",
+            r"..\mod.jar",
+            "C:/mod.jar",
+            "NUL.jar",
+        ] {
+            assert!(
+                sanitize_download_file_name(invalid).is_err(),
+                "{invalid:?}"
+            );
+        }
+    }
 
     #[test]
     fn join_within_root_uses_portable_path_validation() {
@@ -953,6 +1137,78 @@ mod path_join_tests {
         ] {
             assert!(join_within_root(root, relative).is_err(), "{relative:?}");
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_win32_hresult_is_unwrapped_to_its_error_code() {
+        // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) as the `windows` crate
+        // reports it.
+        assert_eq!(win32_from_hresult(0x8007_0020u32 as i32), 32);
+        assert_eq!(win32_from_hresult(0x8007_0005u32 as i32), 5);
+        // A plain Win32 code and an unrelated HRESULT both pass through.
+        assert_eq!(win32_from_hresult(2), 2);
+        assert_eq!(
+            win32_from_hresult(0x8000_4005u32 as i32),
+            0x8000_4005u32 as i32
+        );
+    }
+
+    #[tokio::test]
+    async fn atomically_replace_file_swaps_contents_in_place() {
+        let directory = tempdir().expect("temp dir");
+        let source = directory.path().join("source.tmp");
+        let destination = directory.path().join("destination.bin");
+        tokio::fs::write(&source, b"new")
+            .await
+            .expect("write source");
+        tokio::fs::write(&destination, b"old")
+            .await
+            .expect("write destination");
+
+        atomically_replace_file(&source, &destination).expect("replace");
+
+        assert_eq!(tokio::fs::read(&destination).await.expect("read"), b"new");
+        assert!(!source.exists(), "the source file is consumed");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn atomically_replace_file_supports_deep_paths_and_new_destinations() {
+        let directory = tempdir().expect("temp dir");
+        let mut parent = directory.path().to_path_buf();
+        for index in 0..6 {
+            parent
+                .push(format!("backup-generation-{index}-{}", "a".repeat(32)));
+        }
+        std::fs::create_dir_all(&parent).expect("deep directory");
+        let source = parent.join("source.tmp");
+        let destination = parent.join("destination.bin");
+        assert!(destination.as_os_str().len() > 260);
+        std::fs::write(&source, b"first").expect("write source");
+        atomically_replace_file(&source, &destination)
+            .expect("publish new destination");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"first");
+        std::fs::write(&source, b"second").expect("replace source");
+        atomically_replace_file(&source, &destination)
+            .expect("replace existing destination");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"second");
+        assert!(!source.exists());
+    }
+
+    #[tokio::test]
+    async fn fsync_file_accepts_a_partial_file_and_reports_missing_ones() {
+        let directory = tempdir().expect("temp dir");
+        let part = directory.path().join("download.part");
+        tokio::fs::write(&part, b"partial")
+            .await
+            .expect("write part");
+
+        fsync_file(&part).await.expect("flush an existing file");
+
+        let missing = directory.path().join("missing.part");
+        let error = fsync_file(&missing).await.expect_err("missing file");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 }
 

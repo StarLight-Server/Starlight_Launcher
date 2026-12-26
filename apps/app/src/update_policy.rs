@@ -8,6 +8,52 @@ pub fn is_rollback(current: &Version, target: &Version) -> bool {
     requires_update(current, target) && !is_remote_newer(current, target)
 }
 
+/// Both "install now" and normal exit apply the queued download here. The
+/// Windows installer can exit the process without returning, so persist the
+/// new channel before handing it control. The imported store is shared.
+pub fn install_for_channel(
+    settings_dir: &std::path::Path,
+    target: &str,
+    install: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !Version::parse(target).is_ok_and(|v| v.pre.is_empty()) {
+        return install();
+    }
+    let mut state = match crate::exit_barrier::block_on_with_timeout(
+        std::time::Duration::from_secs(2),
+        || theseus::read_update_channel_state(settings_dir),
+    ) {
+        Ok(Ok(state)) if state.active_channel.as_deref() == Some("beta") => {
+            state
+        }
+        Ok(Ok(_)) => return install(),
+        Ok(Err(error)) => {
+            tracing::warn!("Could not read the active update channel: {error}");
+            return install();
+        }
+        Err(_) => {
+            tracing::warn!("Timed out reading the active update channel");
+            return install();
+        }
+    };
+    state.active_channel = Some("release".into());
+    if let Err(error) = crate::write_update_channel_state(settings_dir, &state)
+    {
+        tracing::warn!("Could not switch to the release channel: {error}");
+        return install();
+    }
+    let result = install();
+    if result.is_err() {
+        state.active_channel = Some("beta".into());
+        if let Err(error) =
+            crate::write_update_channel_state(settings_dir, &state)
+        {
+            tracing::warn!("Could not restore the beta channel: {error}");
+        }
+    }
+    result
+}
+
 pub struct UpdateTarget<T> {
     target: Option<String>,
     check_revision: u64,
@@ -28,6 +74,11 @@ impl<T> UpdateTarget<T> {
     pub fn begin_check(&mut self) -> u64 {
         self.check_revision = self.check_revision.wrapping_add(1);
         self.check_revision
+    }
+
+    pub fn clear(&mut self) {
+        self.begin_check();
+        self.select(None);
     }
 
     pub fn select_checked(
@@ -145,6 +196,56 @@ mod tests {
 
     fn version(value: &str) -> Version {
         Version::parse(value).unwrap()
+    }
+
+    #[test]
+    fn changing_channels_discards_downloads_and_in_flight_checks() {
+        let mut updates = UpdateTarget::default();
+        updates.select(Some("1.1.0"));
+        assert!(updates.enqueue("1.1.0", 1));
+        let old_check = updates.begin_check();
+        updates.clear();
+        assert!(updates.pending.is_none());
+        assert!(!updates.select_checked(old_check, Some("1.1.0")));
+        assert!(!updates.enqueue("1.1.0", 2));
+    }
+
+    #[test]
+    fn queued_final_releases_switch_channel_before_install_and_restore_on_failure()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let path = theseus::update_channel_state_file_path(dir.path());
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        let initial = serde_json::json!({
+            "active_channel": "beta",
+            "updates_paused": false,
+            "immediate_update_fetch": true,
+            "custom_setting": "preserved"
+        });
+        std::fs::write(&path, initial.to_string()).unwrap();
+        let mut final_state = initial.clone();
+        final_state["active_channel"] = "release".into();
+
+        install_for_channel(dir.path(), "1.1.0-beta2", || {
+            assert_eq!(read(), initial);
+            Ok(())
+        })
+        .unwrap();
+        let failed = install_for_channel(dir.path(), "1.1.0", || {
+            assert_eq!(read(), final_state);
+            Err("cancelled".to_owned())
+        });
+        assert_eq!(failed, Err("cancelled".to_owned()));
+        assert_eq!(read(), initial);
+
+        install_for_channel(dir.path(), "1.1.0", || {
+            assert_eq!(read(), final_state);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(read(), final_state);
     }
 
     #[test]

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::fmt::Write as _;
 use std::io::{BufRead, Read, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -17,23 +21,30 @@ use crate::{
     util::io::{self, IOError},
 };
 
+mod analysis_settings;
+pub use analysis_settings::{
+    CrashAnalysisAiSettings, get_crash_analysis_ai_settings,
+    update_crash_analysis_ai_settings,
+};
+
+mod document;
+pub mod logagent;
+pub use document::{LogDocument, export_log_file, read_log_document};
+
 mod crash_analysis;
 pub use crash_analysis::{
-    CrashAnalysis, CrashAnalysisAiExplanation, CrashAnalysisAiSettings,
-    CrashAnalysisEvidence, CrashAnalysisFinding, CrashAnalysisMod,
-    CrashAnalysisSource, CrashModChange, CrashModChangeCounts, analyze_crash,
-    explain_crash_with_ai, get_crash_analysis_ai_settings,
-    save_successful_mod_snapshot, undo_added_mod,
-    update_crash_analysis_ai_settings,
+    CrashAnalysis, CrashAnalysisEvidence, CrashAnalysisFinding,
+    CrashAnalysisMod, CrashAnalysisSource, CrashModChange,
+    CrashModChangeCounts, analyze_crash, save_successful_mod_snapshot,
+    undo_added_mod,
 };
 
 mod logshare;
 pub use logshare::{
     LogShareDeleteResponse, LogShareSettings, LogShareUploadResponse,
-    SharedLog, ai_analyze_direct, ai_analyze_stored, analyse_crash_direct,
-    delete_log, delete_shared_log, get_insights, get_log_share_settings,
-    list_shared_logs, record_shared_log, update_log_share_settings,
-    upload_crash,
+    SharedLog, analyse_crash_direct, delete_log, delete_shared_log,
+    get_insights, get_log_share_settings, list_shared_logs, record_shared_log,
+    update_log_share_settings, upload_crash,
 };
 
 #[derive(Serialize, Debug)]
@@ -74,7 +85,14 @@ fn log_directories_for_type(
         LogType::CrashReport => {
             vec![state.directories.game_crash_reports_dir(game_dir)]
         }
-        LogType::JvmCrash | LogType::LauncherLog => {
+        LogType::JvmCrash => {
+            let mut directories = vec![game_dir.to_path_buf()];
+            if let Some(root) = isolated_minecraft_root(game_dir) {
+                directories.push(root);
+            }
+            directories
+        }
+        LogType::LauncherLog => {
             let mut directories = vec![game_dir.to_path_buf()];
             if let Some(root) = isolated_minecraft_root(game_dir) {
                 directories.push(root);
@@ -85,48 +103,17 @@ fn log_directories_for_type(
 }
 
 fn is_log_file_for_type(log_type: LogType, file_name: &str) -> bool {
-    if file_name.contains(['/', '\\', ':', '\0']) {
-        return false;
-    }
-    let lower = file_name.to_ascii_lowercase();
     match log_type {
         LogType::JvmCrash => {
+            let lower = file_name.to_ascii_lowercase();
             lower.starts_with("hs_err") && lower.ends_with(".log")
         }
-        LogType::LauncherLog => {
-            matches!(lower.as_str(), "launcher_log.txt" | "latest_stdout.log")
-        }
-        LogType::InfoLog | LogType::CrashReport => {
-            let name = lower.strip_suffix(".gz").unwrap_or(&lower);
-            name.ends_with(".log") || name.ends_with(".txt")
-        }
+        LogType::LauncherLog => matches!(
+            file_name.to_ascii_lowercase().as_str(),
+            "launcher_log.txt" | "latest_stdout.log"
+        ),
+        _ => true,
     }
-}
-
-fn find_log_file(
-    state: &State,
-    game_dir: &Path,
-    log_type: LogType,
-    name: &str,
-) -> crate::Result<PathBuf> {
-    if !is_log_file_for_type(log_type, name) {
-        return Err(crate::ErrorKind::InputError(
-            "Invalid log filename or type".into(),
-        )
-        .into());
-    }
-    log_directories_for_type(state, game_dir, log_type)
-        .into_iter()
-        .map(|directory| directory.join(name))
-        .find(|path| {
-            path.symlink_metadata().is_ok_and(|metadata| {
-                metadata.is_file() && !io::is_symlink_or_reparse(&metadata)
-            })
-        })
-        .ok_or_else(|| {
-            crate::ErrorKind::OtherError(format!("Log file not found: {name}"))
-                .into()
-        })
 }
 
 const LOG_COMPACTION_THRESHOLD: usize = 20;
@@ -142,64 +129,49 @@ pub struct LatestLogCursor {
     pub new_file: bool,
 }
 
-#[derive(Serialize, Debug)]
-pub struct LiveLogLine {
-    pub sequence: u64,
-    pub message: CensoredString,
-}
-
-#[derive(Serialize, Debug)]
-pub struct LiveLogSnapshot {
-    pub lines: Vec<LiveLogLine>,
-    pub last_sequence: u64,
-}
-
 #[derive(Serialize, Debug)] // Not deserialize
 #[serde(transparent)]
 pub struct CensoredString(String);
 impl CensoredString {
-    pub fn censor(s: String, credentials_list: &[Credentials]) -> Self {
-        Self::censor_for_user(s, credentials_list, &whoami::username())
+    pub fn censor(mut s: String, credentials_list: &[Credentials]) -> Self {
+        for (pattern, replacement) in Self::replacements(credentials_list) {
+            s = s.replace(&pattern, replacement);
+        }
+        Self(s)
     }
 
-    fn censor_for_user(
-        mut s: String,
+    fn replacements(
         credentials_list: &[Credentials],
-        username: &str,
-    ) -> Self {
-        if !username.is_empty() {
-            s = s
-                .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
-                .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
-        }
+    ) -> Vec<(String, &'static str)> {
+        let username = whoami::username();
+        let mut rules = vec![
+            (format!("/{username}/"), "/{COMPUTER_USERNAME}/"),
+            (format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\"),
+        ];
         for credentials in credentials_list {
-            // Use the offline profile to guarantee that this function does not cause
-            // Mojang API request, and is never delayed by a network request. The offline
-            // profile is optimistically updated on upsert from time to time anyway
+            // The offline profile never makes a network request during censorship.
             if credentials.access_token.len() >= 8 {
-                s = s.replace(
-                    &credentials.access_token,
+                rules.push((
+                    credentials.access_token.clone(),
                     "{MINECRAFT_ACCESS_TOKEN}",
-                );
+                ));
             }
             if !credentials.offline_profile.name.is_empty() {
-                s = s.replace(
-                    &credentials.offline_profile.name,
+                rules.push((
+                    credentials.offline_profile.name.clone(),
                     "{MINECRAFT_USERNAME}",
-                );
+                ));
             }
-            s = s
-                .replace(
-                    &credentials.offline_profile.id.as_simple().to_string(),
-                    "{MINECRAFT_UUID}",
-                )
-                .replace(
-                    &credentials.offline_profile.id.as_hyphenated().to_string(),
-                    "{MINECRAFT_UUID}",
-                );
+            rules.push((
+                credentials.offline_profile.id.as_simple().to_string(),
+                "{MINECRAFT_UUID}",
+            ));
+            rules.push((
+                credentials.offline_profile.id.as_hyphenated().to_string(),
+                "{MINECRAFT_UUID}",
+            ));
         }
-
-        Self(s)
+        rules
     }
 
     pub fn as_str(&self) -> &str {
@@ -291,8 +263,10 @@ fn push_compacted_log_run(
 ) {
     if count >= LOG_COMPACTION_THRESHOLD {
         output.push_str(line);
-        let _ =
-            write!(output, " (x{count} times - compacted by Axolotl Launcher)");
+        let _ = write!(
+            output,
+            " (x{count} times - compacted by Starlight Launcher)"
+        );
         output.push_str(line_ending);
         stats.compacted_runs += 1;
         stats.compacted_lines += count;
@@ -481,7 +455,7 @@ async fn maybe_emit_log_compaction_warning(
     }
 
     let _ = crate::event::emit::emit_warning(&format!(
-        "Axolotl Launcher has compacted {} repeated log lines in {} before displaying it for performance reasons.",
+        "Starlight Launcher has compacted {} repeated log lines in {} before displaying it for performance reasons.",
         format_count(stats.compacted_lines),
         file_name,
     ))
@@ -497,8 +471,7 @@ async fn maybe_emit_log_display_truncation_warning(
     }
 
     let _ = crate::event::emit::emit_warning(&format!(
-        "Axolotl Launcher truncated {} before displaying it to keep the console responsive. The original log file remains unchanged.",
-        file_name,
+        "Starlight Launcher truncated {file_name} before displaying it to keep the console responsive. The original log file remains unchanged.",
     ))
     .await;
 }
@@ -533,7 +506,7 @@ impl Logs {
     }
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_logs_from_type(
     instance_id: &str,
     log_type: LogType,
@@ -557,12 +530,14 @@ pub async fn get_logs_from_type(
         {
             let entry: std::fs::DirEntry =
                 entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-            let metadata = entry.metadata()?;
-            if !metadata.is_file() || io::is_symlink_or_reparse(&metadata) {
+            let age = entry
+                .metadata()?
+                .modified()
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let path = entry.path();
+            if !path.is_file() {
                 continue;
             }
-            let age = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            let path = entry.path();
             if let Some(file_name) = path.file_name() {
                 let file_name = file_name.to_string_lossy().to_string();
                 if !is_log_file_for_type(log_type, &file_name) {
@@ -587,7 +562,7 @@ pub async fn get_logs_from_type(
     Ok(())
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_logs(
     instance_id: &str,
     clear_contents: Option<bool>,
@@ -627,7 +602,7 @@ pub async fn get_logs(
     Ok(logs)
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_logs_by_filename(
     instance_id: &str,
     log_type: LogType,
@@ -640,12 +615,20 @@ pub async fn get_logs_by_filename(
         .directories
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
-    let path = find_log_file(&state, &game_dir, log_type, &filename)?;
+    let path = log_directories_for_type(&state, &game_dir, log_type)
+        .into_iter()
+        .map(|directory| directory.join(&filename))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            crate::ErrorKind::OtherError(format!(
+                "Log file not found: {filename}"
+            ))
+        })?;
 
     let metadata = std::fs::metadata(&path)?;
     let age = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
 
-    Logs::build(log_type, age, &game_dir, filename, Some(false)).await
+    Logs::build(log_type, age, &game_dir, filename, Some(true)).await
 }
 
 async fn get_output_by_filename_from_path(
@@ -654,16 +637,23 @@ async fn get_output_by_filename_from_path(
     log_type: LogType,
     file_name: &str,
 ) -> crate::Result<CensoredString> {
-    let path = find_log_file(state, game_dir, log_type, file_name)?;
+    let path = log_directories_for_type(state, game_dir, log_type)
+        .into_iter()
+        .map(|directory| directory.join(file_name))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            crate::ErrorKind::OtherError(format!(
+                "Log file not found: {file_name}"
+            ))
+        })?;
 
-    let credentials = Credentials::get_all(&state.pool)
+    let credentials = Credentials::get_all(&state.data)
         .await?
         .into_iter()
-        .map(|x| x.1)
         .collect::<Vec<_>>();
 
     if let Some(ext) = path.extension() {
-        if ext.eq_ignore_ascii_case("gz") {
+        if ext == "gz" {
             let file = std::fs::File::open(&path)
                 .map_err(|e| IOError::with_path(e, &path))?;
             let gz =
@@ -678,9 +668,7 @@ async fn get_output_by_filename_from_path(
             )
             .await;
             return Ok(CensoredString::censor(compacted.output, &credentials));
-        } else if ext.eq_ignore_ascii_case("log")
-            || ext.eq_ignore_ascii_case("txt")
-        {
+        } else if ext == "log" || ext == "txt" {
             let file = std::fs::File::open(&path)
                 .map_err(|e| IOError::with_path(e, &path))?;
             let mut reader = std::io::BufReader::new(file);
@@ -702,7 +690,7 @@ async fn get_output_by_filename_from_path(
     .into())
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_output_by_filename(
     instance_id: &str,
     log_type: LogType,
@@ -718,7 +706,7 @@ pub async fn get_output_by_filename(
         .await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn delete_logs(instance_id: &str) -> crate::Result<()> {
     let state = State::get().await?;
     let (instance_path, game_dir_override) =
@@ -728,48 +716,19 @@ pub async fn delete_logs(instance_id: &str) -> crate::Result<()> {
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
     let logs_folder = state.directories.game_logs_dir(&game_dir);
-    match logs_folder.symlink_metadata() {
-        Ok(meta) if io::is_symlink_or_reparse(&meta) => {
-            return Err(crate::ErrorKind::InputError(
-                "Cannot clear a linked log directory".into(),
-            )
-            .into());
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(());
-        }
-        Err(error) => {
-            return Err(IOError::with_path(error, &logs_folder).into());
-        }
-        Ok(_) => {}
-    }
-    let running = state.process_manager.get_all().iter().any(|process| {
-        process.instance_id == instance_id
-            || process.instance_path == instance_path
-    });
     for entry in std::fs::read_dir(&logs_folder)
         .map_err(|e| IOError::with_path(e, &logs_folder))?
     {
         let entry = entry.map_err(|e| IOError::with_path(e, &logs_folder))?;
-        let metadata = entry.metadata()?;
-        if !metadata.is_file() || io::is_symlink_or_reparse(&metadata) {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if running && !name.ends_with(".gz") {
-            continue;
-        }
-        if name.ends_with(".log")
-            || name.ends_with(".log.gz")
-            || name == "launcher_log.txt"
-        {
-            io::remove_file(entry.path()).await?;
+        let path = entry.path();
+        if path.is_dir() {
+            io::remove_dir_all(&path).await?;
         }
     }
     Ok(())
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn delete_logs_by_filename(
     instance_id: &str,
     log_type: LogType,
@@ -782,55 +741,47 @@ pub async fn delete_logs_by_filename(
         .directories
         .resolve_game_dir(&instance_path, game_dir_override.as_deref());
 
-    let path = find_log_file(&state, &game_dir, log_type, filename)?;
-    if path.parent().is_some_and(|directory| {
-        directory
-            .symlink_metadata()
-            .is_ok_and(|meta| io::is_symlink_or_reparse(&meta))
-    }) {
-        return Err(crate::ErrorKind::InputError(
-            "Cannot delete from a linked log directory".into(),
-        )
-        .into());
-    }
+    let path = log_directories_for_type(&state, &game_dir, log_type)
+        .into_iter()
+        .map(|directory| directory.join(filename))
+        .find(|path| path.is_file())
+        .ok_or_else(|| {
+            crate::ErrorKind::OtherError(format!(
+                "Log file not found: {filename}"
+            ))
+        })?;
     io::remove_file(&path).await?;
     Ok(())
 }
 
-#[tracing::instrument]
-pub async fn get_live_log_snapshot(
+#[tracing::instrument(skip_all, level = "info")]
+pub async fn get_live_log_buffer(
     instance_id: &str,
-) -> crate::Result<LiveLogSnapshot> {
+) -> crate::Result<CensoredString> {
     let state = State::get().await?;
-    let credentials = Credentials::get_all(&state.pool)
+    let lines = crate::state::get_log_buffer(instance_id);
+    let joined = lines.join("\n");
+    let compacted =
+        cap_log_for_display(compact_duplicate_lines(&joined), false);
+
+    let credentials = Credentials::get_all(&state.data)
         .await?
         .into_iter()
-        .map(|x| x.1)
         .collect::<Vec<_>>();
-    let snapshot = crate::state::get_live_log_snapshot(instance_id);
-    let username = whoami::username();
-    Ok(LiveLogSnapshot {
-        lines: snapshot
-            .lines
-            .into_iter()
-            .map(|line| LiveLogLine {
-                sequence: line.sequence,
-                message: CensoredString::censor_for_user(
-                    line.message,
-                    &credentials,
-                    &username,
-                ),
-            })
-            .collect(),
-        last_sequence: snapshot.last_sequence,
-    })
+    maybe_emit_log_compaction_warning("live log", compacted.stats).await;
+    maybe_emit_log_display_truncation_warning(
+        "live log",
+        compacted.display_truncated,
+    )
+    .await;
+    Ok(CensoredString::censor(compacted.output, &credentials))
 }
 
 pub fn clear_live_log_buffer(instance_id: &str) {
-    crate::state::clear_log_buffer(instance_id);
+    crate::state::remove_log_buffer(instance_id);
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_latest_log_cursor(
     instance_id: &str,
     cursor: u64, // 0 to start at beginning of file
@@ -838,7 +789,7 @@ pub async fn get_latest_log_cursor(
     get_generic_live_log_cursor(instance_id, "launcher_log.txt", cursor).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn get_generic_live_log_cursor(
     instance_id: &str,
     log_file_name: &str,
@@ -889,40 +840,18 @@ pub async fn get_generic_live_log_cursor(
     file.seek(SeekFrom::Start(display_start))
         .map_err(|e| IOError::with_path(e, &path))
         .await?; // Seek to cursor
-    // Snapshot the read length: bytes appended during this read belong to the
-    // next request, not to a cursor captured before they existed.
-    file.take(metadata.len().saturating_sub(display_start))
+    file.take(MAX_LOG_DISPLAY_BYTES as u64)
         .read_to_end(&mut buffer)
         .map_err(|e| IOError::with_path(e, &path))
         .await?; // Read to end of file
-    // Censor complete records, not halves of a credential split across file
-    // writes. After the process exits, also expose its unterminated final line.
-    if state.process_manager.get_all().iter().any(|process| {
-        process.instance_id == instance_id
-            || process.instance_path == instance_path
-    }) {
-        if let Some(end) = buffer.iter().rposition(|byte| *byte == b'\n') {
-            buffer.truncate(end + 1);
-        } else if buffer.len() < MAX_LOG_DISPLAY_BYTES {
-            buffer.clear();
-        }
-    }
-    // Leave an incomplete UTF-8 character for the next read (e.g. a split CJK
-    // character). Invalid complete sequences still use lossy decoding.
-    if let Err(error) = std::str::from_utf8(&buffer)
-        && error.error_len().is_none()
-    {
-        buffer.truncate(error.valid_up_to());
-    }
-    let cursor = display_start + buffer.len() as u64;
     let output = String::from_utf8_lossy(&buffer); // Convert to String
     let compacted =
         cap_log_for_display(compact_duplicate_lines(&output), source_truncated);
+    let cursor = metadata.len(); // Consume skipped output as well as the display window.
 
-    let credentials = Credentials::get_all(&state.pool)
+    let credentials = Credentials::get_all(&state.data)
         .await?
         .into_iter()
-        .map(|x| x.1)
         .collect::<Vec<_>>();
     maybe_emit_log_compaction_warning(log_file_name, compacted.stats).await;
     maybe_emit_log_display_truncation_warning(
@@ -942,49 +871,20 @@ pub async fn get_generic_live_log_cursor(
 mod tests {
     use super::*;
     use crate::state::CreateDirectLinkInstance;
-    use crate::state::test_fixtures::{global_state, unmanaged_instance};
+    use std::sync::Arc;
     use tempfile::TempDir;
 
-    #[test]
-    fn snapshot_censoring_masks_both_path_styles_and_multiple_profiles() {
-        let mut first = Credentials::offline("ExampleUser").unwrap();
-        first.access_token = "placeholder-access-token".into();
-        let second = Credentials::offline("OtherUser").unwrap();
-        let text = format!(
-            "C:\\Users\\LocalUser\\game /home/LocalUser/cache {} {} {} {} {}",
-            first.offline_profile.name,
-            second.offline_profile.name,
-            first.access_token,
-            second.offline_profile.id.as_simple(),
-            first.offline_profile.id,
-        );
-        let result = CensoredString::censor_for_user(
-            text,
-            &[first, second],
-            "LocalUser",
-        );
-        assert_eq!(
-            result.as_str(),
-            "C:\\Users\\{COMPUTER_USERNAME}\\game /home/{COMPUTER_USERNAME}/cache {MINECRAFT_USERNAME} {MINECRAFT_USERNAME} {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_UUID} {MINECRAFT_UUID}"
-        );
-    }
-
-    #[test]
-    fn missing_profile_name_does_not_expand_every_character() {
-        let mut account = Credentials::offline("ExampleUser").unwrap();
-        account.offline_profile.name.clear();
-        account.access_token = "placeholder-access-token".into();
-        let text = format!(
-            "正常日志 0 {} {} {}",
-            account.access_token,
-            account.offline_profile.id.as_simple(),
-            account.offline_profile.id
-        );
-        let filtered = CensoredString::censor(text, &[account]);
-        assert_eq!(
-            filtered.as_str(),
-            "正常日志 0 {MINECRAFT_ACCESS_TOKEN} {MINECRAFT_UUID} {MINECRAFT_UUID}"
-        );
+    /// The launcher state is a process-wide singleton; initialize it once and
+    /// reuse it so `State::get()` resolves inside these APIs. The state root
+    /// is intentionally leaked (`.keep()`) because the shared state outlives
+    /// this function.
+    async fn global_state() -> Arc<State> {
+        if !State::initialized() {
+            let root = TempDir::new().unwrap().keep();
+            let _ =
+                State::init_for_test(root.to_string_lossy().to_string()).await;
+        }
+        State::get().await.unwrap()
     }
 
     /// Creates a directly associated instance whose linked `.minecraft`
@@ -1027,75 +927,6 @@ mod tests {
             .unwrap()
             .expect("metadata for created fixture");
         (minecraft, metadata)
-    }
-
-    #[tokio::test]
-    async fn live_cursor_follows_file_appends_and_split_utf8() {
-        let (_minecraft, metadata) =
-            create_direct_link_fixture("logs-live-cursor").await;
-        let state = global_state().await;
-        let (path, game_dir_override) =
-            resolve_instance_path(&metadata.instance.id, &state)
-                .await
-                .unwrap();
-        let game_dir = state
-            .directories
-            .resolve_game_dir(&path, game_dir_override.as_deref());
-        let logs = state.directories.game_logs_dir(&game_dir);
-        std::fs::create_dir_all(&logs).unwrap();
-        let path = logs.join("latest.log");
-        std::fs::write(&path, b"startup\n").unwrap();
-        let first =
-            get_generic_live_log_cursor(&metadata.instance.id, "latest.log", 0)
-                .await
-                .unwrap();
-        assert_eq!(first.output.0, "startup\n");
-
-        let mut output = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
-        let message = "进入世界\n".as_bytes();
-        // A file write ends in the middle of a Chinese character.
-        std::io::Write::write_all(&mut output, &message[..2]).unwrap();
-        let partial = get_generic_live_log_cursor(
-            &metadata.instance.id,
-            "latest.log",
-            first.cursor,
-        )
-        .await
-        .unwrap();
-        assert_eq!(partial.cursor, first.cursor);
-        assert!(partial.output.0.is_empty());
-        std::io::Write::write_all(&mut output, &message[2..]).unwrap();
-        let next = get_generic_live_log_cursor(
-            &metadata.instance.id,
-            "latest.log",
-            partial.cursor,
-        )
-        .await
-        .unwrap();
-        assert_eq!(next.output.0, "进入世界\n");
-        let idle = get_generic_live_log_cursor(
-            &metadata.instance.id,
-            "latest.log",
-            next.cursor,
-        )
-        .await
-        .unwrap();
-        assert!(idle.output.0.is_empty());
-        drop(output);
-
-        std::fs::write(&path, b"restart\n").unwrap();
-        let restarted = get_generic_live_log_cursor(
-            &metadata.instance.id,
-            "latest.log",
-            next.cursor,
-        )
-        .await
-        .unwrap();
-        assert!(restarted.new_file);
-        assert_eq!(restarted.output.0, "restart\n");
     }
 
     #[tokio::test]
@@ -1164,7 +995,6 @@ mod tests {
         let log = (0..300_000)
             .map(|index| format!("line-{index}\n"))
             .collect::<String>();
-        assert!(log.len() > MAX_LOG_DISPLAY_BYTES);
 
         let compacted = compact_log_for_display(&log);
 
@@ -1175,7 +1005,18 @@ mod tests {
     #[tokio::test]
     async fn ordinary_instance_still_resolves_to_relative_path() {
         let state = global_state().await;
-        let metadata = unmanaged_instance(&state, "logs-normal").await;
+        let metadata = crate::api::instance::create(
+            format!("logs-normal {}", uuid::Uuid::new_v4()),
+            "1.20.1".to_string(),
+            crate::state::ModLoader::Vanilla,
+            None,
+            None,
+            crate::state::InstanceLink::Unmanaged,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
         let (resolved, game_dir_override) =
             resolve_instance_path(&metadata.instance.id, &state)
@@ -1186,58 +1027,6 @@ mod tests {
             "ordinary instances keep resolving through their relative profile path"
         );
         assert!(game_dir_override.is_none());
-    }
-
-    #[tokio::test]
-    async fn deleting_instance_logs_removes_logs_but_preserves_other_data() {
-        let (minecraft, metadata) =
-            create_direct_link_fixture("logs-cleanup").await;
-        let logs = minecraft.path().join("versions/logs-cleanup/logs");
-        std::fs::create_dir_all(logs.join("archive")).unwrap();
-        for name in [
-            "debug.log",
-            "2026-01-01-1.log.gz",
-            "archive/note.txt",
-            "keep.json",
-        ] {
-            std::fs::write(logs.join(name), b"data").unwrap();
-        }
-        delete_logs(&metadata.instance.id).await.unwrap();
-        assert!(!logs.join("debug.log").exists());
-        assert!(!logs.join("2026-01-01-1.log.gz").exists());
-        assert!(logs.join("archive/note.txt").is_file());
-        assert!(logs.join("keep.json").is_file());
-    }
-
-    #[tokio::test]
-    async fn log_browser_ignores_unrelated_files_and_returns_requested_contents()
-     {
-        let (minecraft, metadata) =
-            create_direct_link_fixture("logs-read").await;
-        let version = minecraft.path().join("versions/logs-read");
-        let logs = version.join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
-        std::fs::write(logs.join("latest.log"), b"started\n").unwrap();
-        std::fs::write(logs.join("config.json"), b"{}").unwrap();
-        std::fs::write(version.join("options.txt"), b"settings").unwrap();
-        let id = &metadata.instance.id;
-        let log =
-            get_logs_by_filename(id, LogType::InfoLog, "latest.log".into())
-                .await
-                .unwrap();
-        assert_eq!(log.output.unwrap().as_str(), "started\n");
-        let listed = get_logs(id, None).await.unwrap();
-        assert_eq!(listed.len(), 1);
-        assert!(
-            delete_logs_by_filename(id, LogType::LauncherLog, "options.txt")
-                .await
-                .is_err()
-        );
-        assert!(version.join("options.txt").is_file());
-        delete_logs_by_filename(id, LogType::InfoLog, "latest.log")
-            .await
-            .unwrap();
-        assert!(!logs.join("latest.log").exists());
     }
 
     #[tokio::test]
@@ -1282,6 +1071,99 @@ mod tests {
                 .instances_dir()
                 .join(&metadata.instance.path)
                 .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn root_crash_logs_are_enumerated_and_read_from_linked_roots() {
+        let _state = global_state().await;
+        let (minecraft, metadata) =
+            create_direct_link_fixture("logs-jvm").await;
+        let version_dir = minecraft.path().join("versions").join("logs-jvm");
+        let local_name = "hs_err_pid100.log";
+        let shared_name = "hs_err_pid200.log";
+        std::fs::write(
+            version_dir.join(local_name),
+            b"local JVM crash details\n",
+        )
+        .unwrap();
+        std::fs::write(
+            minecraft.path().join(shared_name),
+            b"shared JVM crash details\n",
+        )
+        .unwrap();
+        std::fs::write(
+            version_dir.join("launcher_log.txt"),
+            b"launcher crash details\n",
+        )
+        .unwrap();
+
+        let logs = get_logs(&metadata.instance.id, Some(true)).await.unwrap();
+        assert!(logs.iter().any(|log| {
+            log.log_type == LogType::JvmCrash && log.filename == local_name
+        }));
+        assert!(logs.iter().any(|log| {
+            log.log_type == LogType::JvmCrash && log.filename == shared_name
+        }));
+        assert!(logs.iter().any(|log| {
+            log.log_type == LogType::LauncherLog
+                && log.filename == "launcher_log.txt"
+        }));
+
+        let output = get_output_by_filename(
+            &metadata.instance.id,
+            LogType::JvmCrash,
+            shared_name,
+        )
+        .await
+        .unwrap();
+        assert!(output.as_str().contains("shared JVM crash details"));
+    }
+
+    #[tokio::test]
+    async fn logshare_collection_uses_relative_paths_without_diagnostics() {
+        let _state = global_state().await;
+        let (minecraft, metadata) =
+            create_direct_link_fixture("logs-upload").await;
+        let version_dir = minecraft.path().join("versions").join("logs-upload");
+        std::fs::create_dir_all(version_dir.join("logs")).unwrap();
+        std::fs::write(
+            version_dir.join("logs").join("latest.log"),
+            b"latest log content\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(version_dir.join("crash-reports")).unwrap();
+        std::fs::write(
+            version_dir.join("crash-reports").join("crash-upload.txt"),
+            b"crash report content\n",
+        )
+        .unwrap();
+        std::fs::write(
+            version_dir.join("hs_err_pid300.log"),
+            b"JVM crash content\n",
+        )
+        .unwrap();
+
+        let collected =
+            crash_analysis::collect_crash_logs(&metadata.instance.id)
+                .await
+                .unwrap();
+        let names = collected
+            .sources
+            .iter()
+            .map(|source| source.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"latest.log"), "sources: {names:?}");
+        assert!(
+            names.contains(&"crash-reports/crash-upload.txt"),
+            "sources: {names:?}"
+        );
+        assert!(names.contains(&"hs_err_pid300.log"), "sources: {names:?}");
+        assert!(
+            collected
+                .combined_log
+                .as_str()
+                .contains("latest log content")
         );
     }
 

@@ -2,10 +2,9 @@
 import { DownloadIcon, LanguagesIcon, PaintbrushIcon } from '@modrinth/assets'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?component'
 import XIcon from '@modrinth/assets/icons/x.svg?component'
-import ButtonStyled from '@modrinth/ui/src/components/base/ButtonStyled.vue'
+import IconButton from '@modrinth/ui/src/components/base/buttons/IconButton.vue'
 import Combobox from '@modrinth/ui/src/components/base/Combobox.vue'
 import Toggle from '@modrinth/ui/src/components/base/Toggle.vue'
-import LanguageSelector from '@modrinth/ui/src/components/settings/LanguageSelector.vue'
 import ThemeSelector from '@modrinth/ui/src/components/settings/ThemeSelector.vue'
 import { defineMessages, LOCALES, useVIntl } from '@modrinth/ui/src/composables/i18n.ts'
 import { injectI18n } from '@modrinth/ui/src/providers/i18n.ts'
@@ -71,7 +70,8 @@ const messages = defineMessages({
 	},
 	downloadSourceUpdateServerDescription: {
 		id: 'axolotl-settings.download-source.update-server.description',
-		defaultMessage: 'Download through the official Starlight update service.',
+		defaultMessage:
+			'Use the Starlight update service for available packages and GitHub for the rest.',
 	},
 	downloadSourceGithub: {
 		id: 'axolotl-settings.download-source.github',
@@ -299,11 +299,9 @@ onBeforeUnmount(() => {
 							<SettingsIcon aria-hidden="true" />
 							{{ formatMessage(messages.title) }}
 						</h2>
-						<ButtonStyled circular type="transparent">
-							<button :aria-label="formatMessage(messages.close)" @click="open = false">
-								<XIcon aria-hidden="true" />
-							</button>
-						</ButtonStyled>
+						<IconButton type="quiet" :label="formatMessage(messages.close)" @click="open = false">
+							<XIcon aria-hidden="true" />
+						</IconButton>
 					</header>
 
 					<div class="settings-body">
@@ -390,10 +388,10 @@ onBeforeUnmount(() => {
 									<h3>{{ formatMessage(messages.downloadsTitle) }}</h3>
 									<p>{{ formatMessage(messages.downloadsDescription) }}</p>
 									<div class="mt-6 max-w-[28rem]">
-										<h4 class="m-0 text-base font-semibold text-contrast">
+										<h4 class="m-0 text-base font-semibold text-[var(--color-text-primary)]">
 											{{ formatMessage(messages.downloadSourceTitle) }}
 										</h4>
-										<p class="m-0 mt-1 text-sm text-secondary">
+										<p class="m-0 mt-1 text-sm text-[var(--color-text-tertiary)]">
 											{{ formatMessage(messages.downloadSourceDescription) }}
 										</p>
 										<div class="mt-3">
@@ -404,7 +402,7 @@ onBeforeUnmount(() => {
 												:options="downloadSourceOptions"
 											/>
 										</div>
-										<p class="m-0 mt-3 text-sm text-secondary" role="status">
+										<p class="m-0 mt-3 text-sm text-[var(--color-text-tertiary)]" role="status">
 											{{
 												formatMessage(messages.currentDownloadSource, {
 													source: resolvedDownloadSourceLabel,
@@ -422,11 +420,18 @@ onBeforeUnmount(() => {
 								<div class="settings-section">
 									<h3>{{ formatMessage(messages.languageTitle) }}</h3>
 									<p>{{ formatMessage(messages.languageDescription) }}</p>
-									<LanguageSelector
-										:current-locale="locale"
-										:locales="supportedLocales"
-										:on-locale-change="updateLocale"
-										:is-changing="changingLocale"
+									<Combobox
+										id="site-language"
+										:model-value="locale"
+										:name="formatMessage(messages.languageTitle)"
+										:options="
+											supportedLocales.map((item) => ({
+												value: item.code,
+												label: item.name + ' — ' + formatMessage(item.translatedName),
+											}))
+										"
+										:disabled="changingLocale"
+										@update:model-value="updateLocale"
 									/>
 								</div>
 							</section>

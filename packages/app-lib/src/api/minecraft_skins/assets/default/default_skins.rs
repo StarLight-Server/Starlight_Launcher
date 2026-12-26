@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::sync::{Arc, LazyLock};
 
 use url::Url;
@@ -129,7 +133,7 @@ pub static DEFAULT_SKINS: LazyLock<Vec<Skin>> = LazyLock::new(|| {
         source: SkinSource::Default,
         is_equipped: false,
     },
-		//
+        //
     // The Mojang skins below are available in the vanilla Minecraft launcher, and were found
     // by reverse engineering the behavior of the Minecraft launcher. The textures are
     // publicly available at `https://textures.minecraft.net/texture/<texture_key>`.

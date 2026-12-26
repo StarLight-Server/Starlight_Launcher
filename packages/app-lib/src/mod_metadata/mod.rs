@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Parse mod metadata files from inside JAR archives to extract mod identity
 //! information (mod ID, name, version, authors, etc.) when Modrinth API
 //! lookups fail or have no match.
@@ -18,11 +21,15 @@ mod toml_mod;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
+const LOCAL_METADATA_VERSION: u32 = 3;
+
 /// Unified local mod metadata extracted from inside a JAR.
 ///
 /// Only `mod_id` is required; all other fields are best-effort.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalModMetadata {
+    #[serde(default)]
+    pub metadata_version: u32,
     /// Unique mod identifier (e.g. "sodium", "minecraft")
     pub mod_id: String,
     /// Human-readable display name
@@ -51,6 +58,53 @@ pub struct LocalModMetadata {
     /// triggers a one-time re-extraction of the file.
     #[serde(default)]
     pub dependencies: Option<Vec<LocalModDependency>>,
+    /// Other valid loader descriptors in the same JAR. Each entry keeps its
+    /// own identity, version constraints and dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub variants: Vec<LocalModMetadata>,
+}
+
+impl LocalModMetadata {
+    /// Prefer the descriptor for the instance's loader without mixing fields
+    /// from another descriptor. Quilt can also load Fabric mods.
+    pub fn for_loader(&self, loader: &str) -> &Self {
+        let find = |loader: &str| {
+            std::iter::once(self)
+                .chain(self.variants.iter())
+                .find(|meta| {
+                    meta.loader.as_deref().is_some_and(|declared| {
+                        declared.eq_ignore_ascii_case(loader)
+                    })
+                })
+        };
+        find(loader)
+            .or_else(|| {
+                loader
+                    .eq_ignore_ascii_case("quilt")
+                    .then(|| find("fabric"))
+                    .flatten()
+            })
+            .unwrap_or(self)
+    }
+
+    /// Loader declarations from every successfully parsed descriptor.
+    pub fn supported_loaders(&self) -> Vec<String> {
+        let mut loaders: Vec<String> = Vec::new();
+        for loader in std::iter::once(self)
+            .chain(self.variants.iter())
+            .filter_map(|metadata| metadata.loader.as_ref())
+        {
+            if !loaders.iter().any(|seen| seen.eq_ignore_ascii_case(loader)) {
+                loaders.push(loader.clone());
+            }
+        }
+        loaders
+    }
+
+    pub(crate) fn needs_refresh(&self) -> bool {
+        self.metadata_version < LOCAL_METADATA_VERSION
+            || self.dependencies.is_none()
+    }
 }
 
 /// One required dependency declared in embedded mod metadata.
@@ -80,35 +134,6 @@ pub(crate) fn is_env_dependency_id(id: &str) -> bool {
 ///
 /// Returns `None` when the JAR does not contain any known mod metadata file
 /// or when none of the supported formats can be successfully parsed.
-pub fn extract_mod_metadata(bytes: &Bytes) -> Option<LocalModMetadata> {
-    let cursor = std::io::Cursor::new(&**bytes);
-    let mut archive = zip::ZipArchive::new(cursor).ok()?;
-    extract_archive_metadata(&mut archive)
-}
-
-/// Read only metadata entries without loading the entire Mod JAR into memory.
-pub fn read_mod_metadata(path: &std::path::Path) -> Option<LocalModMetadata> {
-    let mut archive =
-        zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    for name in [
-        "fabric.mod.json",
-        "quilt.mod.json",
-        "META-INF/mods.toml",
-        "META-INF/neoforge.mods.toml",
-        "mcmod.info",
-        "META-INF/MANIFEST.MF",
-    ] {
-        if archive
-            .by_name(name)
-            .ok()
-            .is_some_and(|entry| entry.size() > 2 * 1024 * 1024)
-        {
-            return None;
-        }
-    }
-    extract_archive_metadata(&mut archive)
-}
-
 /// All top-level Mod IDs in a JAR, used to replace multi-Mod archives safely.
 pub fn read_mod_ids(path: &std::path::Path) -> Vec<String> {
     use std::io::Read;
@@ -169,33 +194,30 @@ pub fn read_mod_ids(path: &std::path::Path) -> Vec<String> {
     ids.into_iter().collect()
 }
 
-fn extract_archive_metadata<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
-) -> Option<LocalModMetadata> {
-    // Try each known metadata path in priority order.
-    if let Some(meta) = try_fabric(archive) {
-        return Some(meta);
-    }
-    if let Some(meta) = try_quilt(archive) {
-        return Some(meta);
-    }
-    if let Some(meta) = try_toml_path(archive, "META-INF/neoforge.mods.toml") {
-        return Some(meta);
-    }
-    if let Some(meta) = try_toml_path(archive, "META-INF/mods.toml") {
-        return Some(meta);
-    }
-    if let Some(meta) = try_mcmod_info(archive) {
-        return Some(meta);
-    }
+pub fn extract_mod_metadata(bytes: &Bytes) -> Option<LocalModMetadata> {
+    let cursor = std::io::Cursor::new(&**bytes);
+    let mut archive = zip::ZipArchive::new(cursor).ok()?;
 
-    None
+    // Preserve the historical default order for callers without a target,
+    // while retaining every descriptor for instance-specific selection.
+    let mut metadata = [
+        try_fabric(&mut archive),
+        try_quilt(&mut archive),
+        try_toml_path(&mut archive, "META-INF/neoforge.mods.toml"),
+        try_toml_path(&mut archive, "META-INF/mods.toml"),
+        try_mcmod_info(&mut archive),
+    ]
+    .into_iter()
+    .flatten();
+    let mut primary = metadata.next()?;
+    primary.variants = metadata.collect();
+    Some(primary)
 }
 
 // ── format-specific parsers ────────────────────────────────────────────────
 
-fn try_fabric<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+fn try_fabric(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
 ) -> Option<LocalModMetadata> {
     let mut file = archive.by_name("fabric.mod.json").ok()?;
     let parsed: fabric::FabricModJson =
@@ -207,6 +229,7 @@ fn try_fabric<R: std::io::Read + std::io::Seek>(
     let mod_id = parsed.id.clone()?;
 
     Some(LocalModMetadata {
+        metadata_version: LOCAL_METADATA_VERSION,
         mod_id,
         name: parsed.name,
         version: parsed.version,
@@ -224,11 +247,12 @@ fn try_fabric<R: std::io::Read + std::io::Seek>(
         ),
         loader: Some("fabric".into()),
         dependencies: Some(fabric::fabric_dependencies(&parsed.depends)),
+        variants: Vec::new(),
     })
 }
 
-fn try_quilt<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+fn try_quilt(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
 ) -> Option<LocalModMetadata> {
     let mut file = archive.by_name("quilt.mod.json").ok()?;
     let parsed: fabric::QuiltModJson =
@@ -239,6 +263,7 @@ fn try_quilt<R: std::io::Read + std::io::Seek>(
     let mod_id = inner.id.clone()?;
 
     Some(LocalModMetadata {
+        metadata_version: LOCAL_METADATA_VERSION,
         mod_id,
         name: inner.name,
         version: inner.version,
@@ -250,11 +275,12 @@ fn try_quilt<R: std::io::Read + std::io::Seek>(
         loader_version: fabric::quilt_dep_value(&inner.depends, "quilt_loader"),
         loader: Some("quilt".into()),
         dependencies: Some(fabric::quilt_dependencies(&inner.depends)),
+        variants: Vec::new(),
     })
 }
 
-fn try_toml_path<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+fn try_toml_path(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
     path: &str,
 ) -> Option<LocalModMetadata> {
     let mut content = String::new();
@@ -303,8 +329,15 @@ fn try_toml_path<R: std::io::Read + std::io::Seek>(
         .and_then(|entries| {
             entries
                 .iter()
-                .find(|dep| dep.mod_id.as_deref() == Some("minecraft"))
-                .and_then(|dep| dep.version_range.clone())
+                .find(|dep| {
+                    dep.mod_id.as_deref() == Some("minecraft") && dep.required()
+                })
+                .map(|dep| {
+                    dep.version_range
+                        .clone()
+                        .filter(|range| !range.trim().is_empty())
+                        .unwrap_or_else(|| "*".into())
+                })
         });
     let dependencies = parsed
         .dependencies
@@ -313,7 +346,7 @@ fn try_toml_path<R: std::io::Read + std::io::Seek>(
         .map(|entries| {
             entries
                 .iter()
-                .filter(|dep| dep.mandatory.unwrap_or(true))
+                .filter(|dep| dep.required())
                 .filter_map(|dep| {
                     let dep_id = dep.mod_id.clone()?;
                     if is_env_dependency_id(&dep_id) {
@@ -335,6 +368,7 @@ fn try_toml_path<R: std::io::Read + std::io::Seek>(
     let version = resolve_toml_version(entry.version.clone(), archive);
 
     Some(LocalModMetadata {
+        metadata_version: LOCAL_METADATA_VERSION,
         mod_id,
         name: entry.display_name,
         version,
@@ -346,11 +380,12 @@ fn try_toml_path<R: std::io::Read + std::io::Seek>(
         loader_version,
         loader,
         dependencies: Some(dependencies),
+        variants: Vec::new(),
     })
 }
 
-fn try_mcmod_info<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+fn try_mcmod_info(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
 ) -> Option<LocalModMetadata> {
     let mut file = archive.by_name("mcmod.info").ok()?;
     let entries: Vec<mcmod_info::McmodInfoEntry> =
@@ -360,6 +395,7 @@ fn try_mcmod_info<R: std::io::Read + std::io::Seek>(
     let mod_id = entry.modid.clone()?;
 
     Some(LocalModMetadata {
+        metadata_version: LOCAL_METADATA_VERSION,
         mod_id,
         name: entry.name,
         version: entry.version,
@@ -371,6 +407,7 @@ fn try_mcmod_info<R: std::io::Read + std::io::Seek>(
         loader_version: None,
         loader: Some("forge".into()),
         dependencies: Some(Vec::new()),
+        variants: Vec::new(),
     })
 }
 
@@ -410,11 +447,11 @@ fn extract_contact_url(contact: &Option<serde_json::Value>) -> Option<String> {
 /// `${file.jarVersion}`) which the loader substitutes from the JAR manifest at
 /// runtime; surface the real `Implementation-Version` from the manifest when
 /// present, falling back to the original value otherwise.
-fn resolve_toml_version<R: std::io::Read + std::io::Seek>(
+fn resolve_toml_version(
     version: Option<String>,
-    archive: &mut zip::ZipArchive<R>,
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
 ) -> Option<String> {
-    let placeholder = version.clone()?;
+    let placeholder = version?;
     if !placeholder.starts_with("${") {
         return Some(placeholder);
     }
@@ -431,21 +468,6 @@ fn resolve_toml_version<R: std::io::Read + std::io::Seek>(
 mod tests {
     use std::io::Write;
 
-    #[test]
-    fn reads_every_declared_mod_id_from_disk_without_including_dependencies() {
-        let jar = build_jar(&[(
-            "META-INF/mods.toml",
-            "[[mods]]\nmodId = \"first\"\nversion = \"1\"\n[[mods]]\nmodId = \"second\"\nversion = \"1\"\n[[dependencies.first]]\nmodId = \"minecraft\"\n",
-        )]);
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        file.write_all(&jar).unwrap();
-        assert_eq!(super::read_mod_ids(file.path()), vec!["first", "second"]);
-        assert_eq!(
-            super::read_mod_metadata(file.path()).unwrap().mod_id,
-            "first"
-        );
-    }
-
     fn build_jar(entries: &[(&str, &str)]) -> bytes::Bytes {
         let mut buffer = std::io::Cursor::new(Vec::new());
         {
@@ -460,6 +482,233 @@ mod tests {
             archive.finish().expect("finish zip");
         }
         bytes::Bytes::from(buffer.into_inner())
+    }
+
+    #[test]
+    fn universal_jar_retains_loader_specific_identity_and_declarations() {
+        let jar = build_jar(&[
+            (
+                "fabric.mod.json",
+                r#"{"id":"example_fabric","name":"Fabric Example","version":"1.0","depends":{"minecraft":"1.20.1","fabric_api":"*"}}"#,
+            ),
+            (
+                "quilt.mod.json",
+                r#"{"quilt_loader":{"id":"example_quilt","name":"Quilt Example","version":"2.0","depends":[{"id":"minecraft","versions":"1.20.2"}]}}"#,
+            ),
+            (
+                "META-INF/neoforge.mods.toml",
+                "modLoader = 'lowcodefml'\n[[mods]]\nmodId = 'example_neo'\ndisplayName = 'NeoForge Example'\nversion = '3.0'\n[[dependencies.example_neo]]\nmodId = 'minecraft'\ntype = 'required'\nversionRange = '[1.21.1]'\n[[dependencies.example_neo]]\nmodId = 'neo_library'\ntype = 'required'\nversionRange = '[2,)'",
+            ),
+            (
+                "META-INF/mods.toml",
+                "[[mods]]\nmodId = 'example_forge'\ndisplayName = 'Forge Example'\nversion = '4.0'",
+            ),
+            (
+                "mcmod.info",
+                r#"[{"modid":"example_legacy","version":"0.1"}]"#,
+            ),
+        ]);
+        let metadata = super::extract_mod_metadata(&jar).unwrap();
+        assert_eq!(
+            metadata.supported_loaders(),
+            ["fabric", "quilt", "neoforge", "forge"]
+        );
+        assert_eq!(metadata.variants.len(), 4);
+        assert!(
+            metadata
+                .variants
+                .iter()
+                .all(|variant| variant.variants.is_empty())
+        );
+        for (loader, id, name, version) in [
+            ("fabric", "example_fabric", "Fabric Example", "1.0"),
+            ("quilt", "example_quilt", "Quilt Example", "2.0"),
+            ("NEOFORGE", "example_neo", "NeoForge Example", "3.0"),
+            ("forge", "example_forge", "Forge Example", "4.0"),
+        ] {
+            let selected = metadata.for_loader(loader);
+            assert_eq!(selected.mod_id, id);
+            assert_eq!(selected.name.as_deref(), Some(name));
+            assert_eq!(selected.version.as_deref(), Some(version));
+        }
+        let selected = metadata.for_loader("neoforge");
+        assert_eq!(selected.minecraft_version.as_deref(), Some("[1.21.1]"));
+        let dependencies = selected.dependencies.as_ref().unwrap();
+        assert_eq!(dependencies.len(), 1);
+        assert_eq!(dependencies[0].mod_id, "neo_library");
+        assert_eq!(dependencies[0].version_range.as_deref(), Some("[2,)"));
+        assert_eq!(
+            metadata.for_loader("fabric").minecraft_version.as_deref(),
+            Some("1.20.1")
+        );
+        assert_eq!(
+            metadata.for_loader("quilt").minecraft_version.as_deref(),
+            Some("1.20.2")
+        );
+        let cached = serde_json::to_string(&metadata).unwrap();
+        let restored: super::LocalModMetadata =
+            serde_json::from_str(&cached).unwrap();
+        assert_eq!(restored.supported_loaders(), metadata.supported_loaders());
+        assert_eq!(restored.for_loader("neoforge").mod_id, "example_neo");
+        assert!(!restored.needs_refresh());
+    }
+
+    #[test]
+    fn neoforge_identity_does_not_use_journeymap_fabric_probe() {
+        let jar = build_jar(&[
+            (
+                "fabric.mod.json",
+                r#"{"id":"journeymap-wrongloader","name":"Journeymap-NeoForge","version":"not a fabric mod","entrypoints":{"preLaunch":["FabricError"]}}"#,
+            ),
+            (
+                "META-INF/neoforge.mods.toml",
+                "modLoader = 'javafml'\n[[mods]]\nmodId = 'journeymap'\ndisplayName = 'JourneyMap'\nversion = '1.21.1-6.0.9'",
+            ),
+        ]);
+        let metadata = super::extract_mod_metadata(&jar).unwrap();
+        let selected = metadata.for_loader("neoforge");
+        assert_eq!(selected.mod_id, "journeymap");
+        assert_eq!(selected.name.as_deref(), Some("JourneyMap"));
+        assert_eq!(selected.version.as_deref(), Some("1.21.1-6.0.9"));
+        assert_eq!(selected.loader.as_deref(), Some("neoforge"));
+    }
+
+    #[test]
+    fn malformed_descriptor_does_not_hide_valid_loader_descriptors() {
+        let jar = build_jar(&[
+            ("fabric.mod.json", "{invalid json"),
+            ("quilt.mod.json", r#"{"quilt_loader":{}}"#),
+            ("META-INF/neoforge.mods.toml", "[[mods]]\nmodId = 'valid'"),
+            ("META-INF/mods.toml", "not valid toml"),
+        ]);
+        let metadata = super::extract_mod_metadata(&jar).unwrap();
+        assert_eq!(metadata.mod_id, "valid");
+        assert_eq!(metadata.supported_loaders(), ["neoforge"]);
+        assert!(metadata.variants.is_empty());
+        assert_eq!(metadata.for_loader("forge").mod_id, "valid");
+    }
+
+    #[test]
+    fn single_loader_metadata_and_legacy_cache_remain_readable() {
+        let jar = build_jar(&[(
+            "fabric.mod.json",
+            r#"{"id":"example","version":"1"}"#,
+        )]);
+        let metadata = super::extract_mod_metadata(&jar).unwrap();
+        assert_eq!(metadata.supported_loaders(), ["fabric"]);
+        assert_eq!(
+            metadata.for_loader("quilt").loader.as_deref(),
+            Some("fabric")
+        );
+        let mut legacy = serde_json::to_value(&metadata).unwrap();
+        legacy["metadata_version"] = 2.into();
+        legacy.as_object_mut().unwrap().remove("variants");
+        let restored: super::LocalModMetadata =
+            serde_json::from_value(legacy).unwrap();
+        assert!(restored.needs_refresh());
+        assert_eq!(restored.mod_id, "example");
+        assert_eq!(restored.supported_loaders(), ["fabric"]);
+    }
+
+    #[test]
+    fn required_minecraft_without_a_range_is_unrestricted_but_missing_dependency_is_unknown()
+     {
+        for (dependency, expected) in [
+            ("", None),
+            (
+                "[[dependencies.example]]\nmodId = 'minecraft'\ntype = 'required'",
+                Some("*"),
+            ),
+            (
+                "[[dependencies.example]]\nmodId = 'minecraft'\ntype = 'optional'",
+                None,
+            ),
+            (
+                "[[dependencies.example]]\nmodId = 'minecraft'\nmandatory = true\nversionRange = '[1,)'",
+                Some("[1,)"),
+            ),
+        ] {
+            let content = format!(
+                "modLoader = 'javafml'\n[[mods]]\nmodId = 'example'\nversion = '1'\n{dependency}"
+            );
+            let jar = build_jar(&[("META-INF/neoforge.mods.toml", &content)]);
+            let metadata = super::extract_mod_metadata(&jar).unwrap();
+            assert_eq!(metadata.minecraft_version.as_deref(), expected);
+            let mut old = metadata.clone();
+            old.metadata_version = 1;
+            assert!(old.needs_refresh());
+            assert!(!metadata.needs_refresh());
+        }
+    }
+
+    #[test]
+    fn neoforge_exact_minecraft_dependency_is_an_explicit_compatibility_declaration()
+     {
+        let jar = build_jar(&[(
+            "META-INF/neoforge.mods.toml",
+            r#"
+modLoader = "javafml"
+loaderVersion = "[0,)"
+[[mods]]
+modId = "create"
+version = "6.0.10"
+[[dependencies."create"]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+[[dependencies."create"]]
+modId = "flywheel"
+type = "required"
+versionRange = "[1.0.0,2.0)"
+[[dependencies."create"]]
+modId = "sodium"
+type = "optional"
+[[dependencies."create"]]
+modId = "radium"
+type = "incompatible"
+"#,
+        )]);
+        let metadata = super::extract_mod_metadata(&jar).unwrap();
+        assert!(!metadata.needs_refresh());
+        assert_eq!(
+            metadata
+                .dependencies
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|dependency| dependency.mod_id.as_str())
+                .collect::<Vec<_>>(),
+            ["flywheel"]
+        );
+        let mut legacy = serde_json::to_value(&metadata).unwrap();
+        legacy.as_object_mut().unwrap().remove("metadata_version");
+        assert!(
+            serde_json::from_value::<super::LocalModMetadata>(legacy)
+                .unwrap()
+                .needs_refresh()
+        );
+        assert_eq!(metadata.minecraft_version.as_deref(), Some("[1.21.1]"));
+        let declared = crate::resources::ReleaseCompatibility {
+            game_versions: metadata.minecraft_version.into_iter().collect(),
+            loaders: metadata.loader.into_iter().collect(),
+        };
+        let assessment = crate::resources::assess_declared_compatibility(
+            &declared,
+            &crate::resources::ipc::ResourceTarget {
+                game_versions: vec!["1.21.1".into()],
+                loaders: vec!["neoforge".into()],
+                channels: vec![],
+            },
+            crate::resources::ResourceType::Mod,
+        );
+        assert_eq!(
+            assessment.game_version,
+            crate::resources::CompatibilityState::Compatible
+        );
+        assert_eq!(
+            assessment.loader,
+            crate::resources::CompatibilityState::Compatible
+        );
     }
 
     #[test]

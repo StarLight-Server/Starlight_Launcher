@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { createTextVNode, isVNode, toDisplayString, type VNode } from 'vue'
 
 /**
@@ -9,7 +13,7 @@ import { createTextVNode, isVNode, toDisplayString, type VNode } from 'vue'
  * to a display string.
  */
 function normalizeChild(child: unknown): VNode {
-	return isVNode(child) ? child : createTextVNode(toDisplayString(child))
+    return isVNode(child) ? child : createTextVNode(toDisplayString(child))
 }
 
 /**
@@ -21,5 +25,5 @@ function normalizeChild(child: unknown): VNode {
  * @returns Children with all of non-VNodes converted to display strings.
  */
 export function normalizeChildren(children: unknown | unknown[]): VNode[] {
-	return Array.isArray(children) ? children.map(normalizeChild) : [normalizeChild(children)]
+    return Array.isArray(children) ? children.map(normalizeChild) : [normalizeChild(children)]
 }

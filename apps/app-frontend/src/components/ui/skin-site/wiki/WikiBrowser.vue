@@ -164,7 +164,7 @@ onMounted(() => {
 				:key="t"
 				type="button"
 				class="rounded-lg px-3 py-1 text-xs font-semibold"
-				:class="tab === t ? 'bg-brand text-contrast' : 'bg-button-bg text-secondary'"
+				:class="tab === t ? 'bg-brand text-[var(--color-text-primary)]' : 'bg-surface-4 text-[var(--color-text-tertiary)]'"
 				@click="switchTab(t)"
 			>
 				{{
@@ -184,7 +184,7 @@ onMounted(() => {
 			v-model="keyword"
 			type="text"
 			:placeholder="formatMessage(messages.searchPlaceholder)"
-			class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-contrast outline-none focus:border-brand"
+			class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 			@keyup.enter="runSearch"
 		/>
 		<input
@@ -192,21 +192,21 @@ onMounted(() => {
 			v-model="categoryName"
 			type="text"
 			:placeholder="formatMessage(messages.categoryPlaceholder)"
-			class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-contrast outline-none focus:border-brand"
+			class="w-full rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 			@keyup.enter="fetchPage('category', false)"
 		/>
 
-		<div v-if="loading && !items.length" class="flex min-h-16 items-center justify-center gap-2 text-xs text-secondary">
+		<div v-if="loading && !items.length" class="flex min-h-16 items-center justify-center gap-2 text-xs text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 		</div>
 
-		<p v-else-if="tab === 'search' && !keyword.trim()" class="m-0 text-xs text-secondary">
+		<p v-else-if="tab === 'search' && !keyword.trim()" class="m-0 text-xs text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.hintSearch) }}
 		</p>
-		<p v-else-if="tab === 'category' && !categoryName.trim()" class="m-0 text-xs text-secondary">
+		<p v-else-if="tab === 'category' && !categoryName.trim()" class="m-0 text-xs text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.hintCategory) }}
 		</p>
-		<p v-else-if="loaded && !items.length" class="m-0 text-xs text-secondary">
+		<p v-else-if="loaded && !items.length" class="m-0 text-xs text-[var(--color-text-tertiary)]">
 			{{ formatMessage(tab === 'search' ? messages.emptySearch : messages.emptyList) }}
 		</p>
 
@@ -218,8 +218,8 @@ onMounted(() => {
 				class="flex flex-col items-start gap-0.5 py-2 text-left hover:brightness-110"
 				@click="emit('navigate', item.title)"
 			>
-				<span class="text-sm font-semibold text-contrast">{{ item.title }}</span>
-				<span class="text-[10px] text-secondary">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">{{ item.title }}</span>
+				<span class="text-[10px] text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.byAuthor, { author: item.authorName }) }} ·
 					{{ formatDate(item.updatedAt) }}
 				</span>
@@ -229,7 +229,7 @@ onMounted(() => {
 		<button
 			v-if="canLoadMore && !loading"
 			type="button"
-			class="self-start rounded-lg bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+			class="self-start rounded-lg bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 			@click="loadMore"
 		>
 			{{ formatMessage(messages.loadMore) }}

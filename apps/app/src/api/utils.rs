@@ -1,10 +1,11 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 use tauri_plugin_opener::OpenerExt;
-use theseus::{
-    handler,
-    prelude::{CommandPayload, DirectoryInfo, app_db_backup_dir},
-};
+use theseus::prelude::{DirectoryInfo, app_db_backup_dir};
 
 use crate::api::{Result, TheseusSerializableError};
 use async_zip::tokio::write::ZipFileWriter;
@@ -12,6 +13,7 @@ use async_zip::{Compression, ZipEntryBuilder};
 use dashmap::DashMap;
 use std::path::{Path, PathBuf};
 use theseus::prelude::canonicalize;
+use tokio::io::AsyncWriteExt;
 use tokio_util::compat::FuturesAsyncWriteCompatExt;
 use url::Url;
 
@@ -28,7 +30,6 @@ pub fn init<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
             export_launcher_logs,
             show_app_db_backups_folder,
             progress_bars_list,
-            get_opening_command,
             get_minecraft_news
         ])
         .build()
@@ -43,6 +44,7 @@ pub enum OS {
 }
 
 /// Gets OS
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn get_os() -> OS {
     #[cfg(target_os = "windows")]
@@ -54,6 +56,7 @@ pub fn get_os() -> OS {
     os
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn is_network_metered() -> Result<bool> {
     Ok(theseus::prelude::is_network_metered().await?)
@@ -62,6 +65,7 @@ pub async fn is_network_metered() -> Result<bool> {
 // Lists active progress bars
 // Create a new HashMap with the same keys
 // Values provided should not be used directly, as they are not guaranteed to be up-to-date
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn progress_bars_list()
 -> Result<DashMap<uuid::Uuid, theseus::LoadingBar>> {
@@ -70,6 +74,7 @@ pub async fn progress_bars_list()
 }
 
 // disables mouseover and fixes a random crash error only fixed by recent versions of macos
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn should_disable_mouseover() -> bool {
     if cfg!(target_os = "macos") {
@@ -89,6 +94,7 @@ pub async fn should_disable_mouseover() -> bool {
     }
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn highlight_in_folder<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -103,6 +109,7 @@ pub async fn highlight_in_folder<R: Runtime>(
     .ok();
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn open_path<R: Runtime>(app: tauri::AppHandle<R>, path: PathBuf) {
     tauri::async_runtime::spawn_blocking(move || {
@@ -116,6 +123,7 @@ pub async fn open_path<R: Runtime>(app: tauri::AppHandle<R>, path: PathBuf) {
     .ok();
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn show_launcher_logs_folder<R: Runtime>(app: tauri::AppHandle<R>) {
     if let Some(d) = DirectoryInfo::global_handle_if_ready() {
@@ -126,6 +134,7 @@ pub async fn show_launcher_logs_folder<R: Runtime>(app: tauri::AppHandle<R>) {
     }
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn export_error_logs(
     output_path: PathBuf,
@@ -134,7 +143,7 @@ pub async fn export_error_logs(
     let archive = tokio::fs::File::create(&output_path).await?;
     let mut writer = ZipFileWriter::with_tokio(archive);
     let report = format!(
-        "Axolotl Launcher error report\nExported at: {}\n\nError:\n{}\n",
+        "Starlight Launcher error report\nExported at: {}\n\nError:\n{}\n",
         chrono::Local::now().to_rfc3339(),
         error_message
     );
@@ -152,6 +161,10 @@ pub async fn export_error_logs(
             }
 
             let file_name = entry.file_name().to_string_lossy().to_string();
+            // Scratch files from an interrupted log rewrite are not logs.
+            if file_name.ends_with(".log.pruning") {
+                continue;
+            }
             write_zip_file(
                 &mut writer,
                 &format!("launcher_logs/{file_name}"),
@@ -226,9 +239,50 @@ impl LogExportLevel {
 /// Instance log tail included in an export, in bytes.
 const LOG_EXPORT_INSTANCE_LOG_TAIL_BYTES: u64 = 512 * 1024;
 
+struct LauncherLogArchive {
+    writer: ZipFileWriter<tokio::fs::File>,
+    temporary_path: tempfile::TempPath,
+    output_path: PathBuf,
+}
+
+impl LauncherLogArchive {
+    fn new(output_path: &Path) -> Result<Self> {
+        let directory = output_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let archive = tempfile::Builder::new()
+            .prefix(".axolotl-log-export-")
+            .tempfile_in(directory)?;
+        let (file, temporary_path) = archive.into_parts();
+
+        Ok(Self {
+            writer: ZipFileWriter::with_tokio(tokio::fs::File::from_std(file)),
+            temporary_path,
+            output_path: output_path.to_path_buf(),
+        })
+    }
+
+    async fn finish(self) -> Result<()> {
+        let Self {
+            writer,
+            temporary_path,
+            output_path,
+        } = self;
+        let mut archive = writer.close().await.map_err(zip_error)?.into_inner();
+        archive.flush().await?;
+        drop(archive);
+        temporary_path
+            .persist(output_path)
+            .map_err(|error| error.error)?;
+        Ok(())
+    }
+}
+
 /// Export launcher logs (filtered by time range and level) plus optional
 /// system information, the most recent instance log, and a crash analysis
-/// summary into a ZIP archive.
+/// summary and fresh network connection tests into a ZIP archive.
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn export_launcher_logs(
     output_path: PathBuf,
@@ -237,15 +291,16 @@ pub async fn export_launcher_logs(
     include_system_info: bool,
     include_instance_logs: bool,
     include_crash_analysis: bool,
+    include_network_connections: bool,
 ) -> Result<()> {
     // Censoring needs the app state (credentials, IPs). Without it an export
     // would silently ship secrets, so fail rather than degrade.
     let state = theseus::State::get().await?;
-    let archive = tokio::fs::File::create(&output_path).await?;
-    let mut writer = ZipFileWriter::with_tokio(archive);
+    let mut archive = LauncherLogArchive::new(&output_path)?;
+    let mut writer = &mut archive.writer;
 
     let (exported_logs, skipped_logs) =
-        write_exported_logs(&mut writer, range, level, &state).await?;
+        write_exported_logs(writer, range, level, &state).await?;
 
     let mut manifest = format!(
         "Starlight Launcher log export\n\
@@ -256,8 +311,10 @@ pub async fn export_launcher_logs(
          System information: {}\n\
          Recent instance log: {}\n\
          Crash analysis: {}\n\
+         Network connections: {}\n\
          Log files: {exported_logs}\n\n\
-         Access tokens, Minecraft tokens, and IP addresses are replaced with placeholders.\n",
+         Access tokens and Minecraft tokens are replaced with placeholders.\n\
+         IP addresses are hidden in logs and preserved in network connection reports.\n",
         chrono::Local::now().to_rfc3339(),
         env!("CARGO_PKG_VERSION"),
         range.label(),
@@ -277,6 +334,11 @@ pub async fn export_launcher_logs(
         } else {
             "omitted"
         },
+        if include_network_connections {
+            "included (fresh tests and current-session download diagnostics)"
+        } else {
+            "omitted"
+        },
     );
     if !skipped_logs.is_empty() {
         manifest.push_str("\nSkipped unreadable log files:\n");
@@ -284,13 +346,13 @@ pub async fn export_launcher_logs(
             manifest.push_str(&format!("- {name}\n"));
         }
     }
-    write_zip_entry(&mut writer, "manifest.txt", manifest.as_bytes()).await?;
+    write_zip_entry(writer, "manifest.txt", manifest.as_bytes()).await?;
 
     if include_system_info {
         let environment = build_environment_report();
         let environment = censor_export_text(environment, &state).await?;
         write_zip_entry(
-            &mut writer,
+            writer,
             "system-information.txt",
             environment.as_bytes(),
         )
@@ -309,7 +371,7 @@ pub async fn export_launcher_logs(
         let tail = read_file_tail(path, LOG_EXPORT_INSTANCE_LOG_TAIL_BYTES)?;
         let tail = censor_export_text(tail, &state).await?;
         write_zip_entry(
-            &mut writer,
+            writer,
             &format!("minecraft/{instance_id}/latest.log"),
             tail.as_bytes(),
         )
@@ -330,15 +392,292 @@ pub async fn export_launcher_logs(
         )
         .await?;
         write_zip_entry(
-            &mut writer,
+            writer,
             &format!("minecraft/{instance_id}/crash-analysis.json"),
             report.as_bytes(),
         )
         .await?;
     }
 
-    writer.close().await.map_err(zip_error)?;
-    Ok(())
+    if include_network_connections {
+        let report = build_network_report(|target| {
+            theseus::test_network_connection(
+                target,
+                theseus::NetworkTestMode::Launcher,
+            )
+        })
+        .await;
+        let report = serde_json::to_string_pretty(&report)
+            .map_err(theseus::Error::from)?;
+        let report =
+            theseus::install::censor_shared_credentials(report, &state).await?;
+        write_zip_entry(writer, "network-connections.json", report.as_bytes())
+            .await?;
+
+        let downloads = theseus::export_download_diagnostics(None);
+        let downloads = serde_json::to_string_pretty(&downloads)
+            .map_err(theseus::Error::from)?;
+        let downloads =
+            theseus::install::censor_shared_credentials(downloads, &state)
+                .await?;
+        write_zip_entry(
+            writer,
+            "download-connections.json",
+            downloads.as_bytes(),
+        )
+        .await?;
+    }
+
+    archive.finish().await
+}
+
+async fn build_network_report<F, Fut>(mut probe: F) -> serde_json::Value
+where
+    F: FnMut(theseus::NetworkTestTarget) -> Fut,
+    Fut: std::future::Future<
+            Output = theseus::Result<theseus::NetworkTestResult>,
+        >,
+{
+    use theseus::NetworkTestTarget;
+
+    let generated_at = chrono::Utc::now().to_rfc3339();
+    let mut tests = Vec::new();
+    // Keep the download sample from competing with other probes for bandwidth.
+    for target in [
+        NetworkTestTarget::CurseforgeApi,
+        NetworkTestTarget::ModrinthApi,
+        NetworkTestTarget::ModrinthCdn,
+        NetworkTestTarget::MojangApi,
+        NetworkTestTarget::MinecraftServices,
+    ] {
+        tests.push(match probe(target).await {
+            Ok(result) => serde_json::json!({
+                "target": target,
+                "state": "done",
+                "result": result,
+            }),
+            // Configuration errors may contain proxy credentials; retain only a safe code.
+            Err(_) => serde_json::json!({
+                "target": target,
+                "state": "failed",
+                "error": "request",
+            }),
+        });
+    }
+
+    serde_json::json!({
+        "schema_version": 1,
+        "generated_at": generated_at,
+        "tests": tests,
+    })
+}
+
+#[cfg(test)]
+mod launcher_log_archive_tests {
+    use super::*;
+    use std::io::Read;
+
+    const PREVIOUS_EXPORT: &[u8] = b"previous export";
+
+    fn assert_destination(path: &Path, existed: bool) {
+        if existed {
+            assert_eq!(std::fs::read(path).unwrap(), PREVIOUS_EXPORT);
+        } else {
+            assert!(!path.exists());
+        }
+    }
+
+    fn assert_directory_entries(directory: &Path, expected: usize) {
+        assert_eq!(std::fs::read_dir(directory).unwrap().count(), expected);
+    }
+
+    #[tokio::test]
+    async fn publishes_readable_zip_after_finishing() {
+        for existed in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let output_path = directory.path().join("logs.zip");
+            if existed {
+                std::fs::write(&output_path, PREVIOUS_EXPORT).unwrap();
+            }
+            let mut archive = LauncherLogArchive::new(&output_path).unwrap();
+            write_zip_entry(&mut archive.writer, "manifest.txt", b"complete")
+                .await
+                .unwrap();
+            assert_destination(&output_path, existed);
+
+            archive.finish().await.unwrap();
+
+            let file = std::fs::File::open(&output_path).unwrap();
+            let mut zip = zip::ZipArchive::new(file).unwrap();
+            assert_eq!(zip.len(), 1);
+            let mut contents = String::new();
+            zip.by_name("manifest.txt")
+                .unwrap()
+                .read_to_string(&mut contents)
+                .unwrap();
+            assert_eq!(contents, "complete");
+            assert_directory_entries(directory.path(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn failures_leave_destination_untouched_and_remove_temporary_file() {
+        for existed in [false, true] {
+            for after_entry in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let output_path = directory.path().join("logs.zip");
+                if existed {
+                    std::fs::write(&output_path, PREVIOUS_EXPORT).unwrap();
+                }
+                let result: Result<()> = async {
+                    let mut archive = LauncherLogArchive::new(&output_path)?;
+                    if after_entry {
+                        write_zip_entry(
+                            &mut archive.writer,
+                            "manifest.txt",
+                            b"partial export",
+                        )
+                        .await?;
+                    }
+                    Err(std::io::Error::other("redaction failed").into())
+                }
+                .await;
+
+                assert!(result.is_err());
+                assert_destination(&output_path, existed);
+                assert_directory_entries(
+                    directory.path(),
+                    usize::from(existed),
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_after_a_write_removes_temporary_file() {
+        for existed in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let output_path = directory.path().join("logs.zip");
+            if existed {
+                std::fs::write(&output_path, PREVIOUS_EXPORT).unwrap();
+            }
+            let (ready, started) = tokio::sync::oneshot::channel();
+            let mut export = Box::pin(async {
+                let mut archive = LauncherLogArchive::new(&output_path)?;
+                write_zip_entry(
+                    &mut archive.writer,
+                    "manifest.txt",
+                    b"partial export",
+                )
+                .await?;
+                ready.send(()).unwrap();
+                std::future::pending::<()>().await;
+                archive.finish().await
+            });
+            tokio::select! {
+                result = &mut export => panic!("export ended early: {result:?}"),
+                result = started => result.unwrap(),
+            }
+
+            drop(export);
+
+            assert_destination(&output_path, existed);
+            assert_directory_entries(directory.path(), usize::from(existed));
+        }
+    }
+
+    #[tokio::test]
+    async fn publish_failure_removes_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let output_path = directory.path().join("logs.zip");
+        std::fs::create_dir(&output_path).unwrap();
+        let previous = output_path.join("previous.txt");
+        std::fs::write(&previous, PREVIOUS_EXPORT).unwrap();
+        let mut archive = LauncherLogArchive::new(&output_path).unwrap();
+        write_zip_entry(&mut archive.writer, "manifest.txt", b"complete")
+            .await
+            .unwrap();
+
+        assert!(archive.finish().await.is_err());
+
+        assert_eq!(std::fs::read(previous).unwrap(), PREVIOUS_EXPORT);
+        assert_directory_entries(directory.path(), 1);
+    }
+}
+
+#[cfg(test)]
+mod network_export_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn exports_fresh_results_and_continues_after_setup_failure() {
+        let mut attempts = Vec::new();
+        for _ in 0..2 {
+            let report = build_network_report(|target| {
+                attempts.push(serde_json::to_value(target).unwrap());
+                async move {
+                    if matches!(target, theseus::NetworkTestTarget::ModrinthApi)
+                    {
+                        return Err(theseus::ErrorKind::InputError(
+                            "proxy https://user:secret@localhost".to_string(),
+                        )
+                        .as_error());
+                    }
+                    Ok(theseus::NetworkTestResult {
+                        target,
+                        mode: theseus::NetworkTestMode::Launcher,
+                        tested_at: "2026-10-19T00:00:00Z".to_string(),
+                        launcher_version: "test".to_string(),
+                        platform: "test".to_string(),
+                        url: "https://example.com".to_string(),
+                        proxy_mode: "none".to_string(),
+                        dns_mode: "system".to_string(),
+                        tls_verification: true,
+                        resolved_ips: vec!["192.0.2.1".to_string()],
+                        dns_ms: 1,
+                        dns_error: None,
+                        peer_ip: Some("192.0.2.1".to_string()),
+                        status: Some(200),
+                        response_ms: Some(2),
+                        total_ms: 3,
+                        http_version: Some("HTTP/2.0".to_string()),
+                        server: None,
+                        served_by: None,
+                        cache: None,
+                        bytes_received: 0,
+                        sample_ms: None,
+                        sample_mib_per_second: None,
+                        error: None,
+                    })
+                }
+            })
+            .await;
+
+            assert_eq!(report["schema_version"], 1);
+            assert_eq!(report["tests"].as_array().unwrap().len(), 5);
+            assert_eq!(report["tests"][0]["result"]["status"], 200);
+            assert_eq!(report["tests"][0]["result"]["dns_ms"], 1);
+            assert_eq!(report["tests"][0]["result"]["mode"], "launcher");
+            assert_eq!(report["tests"][1]["state"], "failed");
+            assert_eq!(report["tests"][1]["error"], "request");
+            assert_eq!(report["tests"][4]["state"], "done");
+            assert!(!report.to_string().contains("secret"));
+        }
+        assert_eq!(
+            attempts,
+            [
+                "curseforge_api",
+                "modrinth_api",
+                "modrinth_cdn",
+                "mojang_api",
+                "minecraft_services",
+            ]
+            .repeat(2)
+            .into_iter()
+            .map(serde_json::Value::from)
+            .collect::<Vec<_>>()
+        );
+    }
 }
 
 /// Writes the matching launcher logs and reports how many were written plus
@@ -520,6 +859,7 @@ pub(crate) fn zip_error(
     .into()
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn show_app_db_backups_folder<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -530,49 +870,7 @@ pub async fn show_app_db_backups_folder<R: Runtime>(
     Ok(())
 }
 
-// Get opening command
-// For example, if a user clicks on an .mrpack to open the app.
-// This should be called once and only when the app is done booting up and ready to receive a command
-// Returns a Command struct- see events.js
-#[tauri::command]
-#[cfg(target_os = "macos")]
-pub async fn get_opening_command(
-    state: tauri::State<'_, crate::macos::deep_link::InitialPayload>,
-) -> Result<Option<CommandPayload>> {
-    let payload = state.payload.lock().await;
-    let cmd_arg = std::env::args_os()
-        .nth(1)
-        .map(|path| path.to_string_lossy().to_string());
-
-    return if let Some(payload) = payload.as_ref() {
-        tracing::info!("opening command {payload}");
-
-        Ok(Some(handler::parse_command(payload).await?))
-    } else if let Some(cmd_arg) = cmd_arg {
-        tracing::info!("opening command {cmd_arg:?}");
-
-        Ok(Some(handler::parse_command(&cmd_arg).await?))
-    } else {
-        Ok(None)
-    };
-}
-
-#[tauri::command]
-#[cfg(not(target_os = "macos"))]
-pub async fn get_opening_command() -> Result<Option<CommandPayload>> {
-    // Tauri is not CLI, we use arguments as path to file to call
-    let cmd_arg = std::env::args_os().nth(1);
-
-    tracing::info!("opening command {cmd_arg:?}");
-
-    let cmd_arg = cmd_arg.map(|path| path.to_string_lossy().to_string());
-    if let Some(cmd) = cmd_arg {
-        tracing::debug!("Opening command: {:?}", cmd);
-        return Ok(Some(handler::parse_command(&cmd).await?));
-    }
-    Ok(None)
-}
-
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn get_minecraft_news(
     limit: Option<usize>,
@@ -581,13 +879,6 @@ pub async fn get_minecraft_news(
         theseus::minecraft_news::get_minecraft_news(limit.unwrap_or(12))
             .await?,
     )
-}
-
-// helper function called when redirected by a weblink (ie: modrith://do-something) or when redirected by a .mrpack file (in which case its a filepath)
-// We hijack the deep link library (which also contains functionality for instance-checking)
-pub async fn handle_command(command: String) -> Result<()> {
-    tracing::info!("handle command: {command}");
-    Ok(theseus::handler::parse_and_emit_command(&command).await?)
 }
 
 // Remove when (and if) https://github.com/tauri-apps/tauri/issues/12022 is implemented

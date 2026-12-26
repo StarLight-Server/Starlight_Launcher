@@ -1,49 +1,50 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! HTTP/2 multiplexed file downloads over shared per-authority connections.
 //!
 //! General downloads to the same authority reuse one long-lived HTTP/2
 //! connection. Minecraft assets use the dedicated batch multiplexer below,
 //! which can add one sibling connection only after sustained saturation.
 
+pub(crate) use super::constants::ASSET_BATCH_CONCURRENCY;
+use super::constants::{
+    ASSET_BATCH_RETRY_PASSES, ASSET_RESOURCE_WAIT_TIMEOUT,
+    H2_RANGE_FILE_THRESHOLD, MAX_H2_RANGES_PER_FILE,
+};
 use super::h2_pool::{H2ConnectFailureKind, SharedH2Connection};
+use super::retired_sources;
+use crate::util::download::constants::{
+    API_KEY_HEADER, CURSEFORGE_API_HOST, DOWNLOAD_FAIR_SHARE_DIVISOR,
+    DOWNLOAD_META_HEADER, DOWNLOAD_SCHEDULER_INTERVAL, H2_DOWNLOAD_ASSET,
+    H2_DOWNLOAD_AXOLOTL_LAUNCHER, H2_DOWNLOAD_BELOW_EXPECTATION,
+    H2_DOWNLOAD_BYTES_0_0, H2_DOWNLOAD_CONTENT_RANGE,
+    H2_DOWNLOAD_DOWNLOADED_ASSET_IS_EMPTY,
+    H2_DOWNLOAD_DOWNLOADED_FILE_IS_EMPTY, H2_DOWNLOAD_EMPTY, H2_DOWNLOAD_GET,
+    H2_DOWNLOAD_HTTP_2, H2_DOWNLOAD_INVALID_JAR, H2_DOWNLOAD_PROBE,
+    H2_DOWNLOAD_RANGE_STREAM, H2_DOWNLOAD_SEGMENT,
+    H2_DOWNLOAD_TIMED_OUT_WAITING_FOR_ASSET_DESTINATION_LOCK,
+    H2_DOWNLOAD_TIMED_OUT_WAITING_FOR_ASSET_HTTP_2_STREAM_PERMIT,
+    IDENTITY_ENCODING, MAX_DOWNLOAD_REDIRECTS, MAX_REDIRECT_LOCATION_BYTES,
+    PARTIAL_FILE_SUFFIX,
+};
 use crate::util::fetch;
 use crate::util::fetch::{
-    DownloadRequest, DownloadResult, DownloadRoute, Integrity,
+    DownloadRequest, DownloadResult, DownloadRoute, DownloadRouteSource,
+    Integrity,
 };
 use futures::StreamExt;
-use http::header::{ACCEPT_ENCODING, RANGE, USER_AGENT};
+use http::header::{ACCEPT_ENCODING, LOCATION, RANGE, USER_AGENT};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use std::path::Path;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::Mutex as AsyncMutex;
 use url::Url;
-
-/// Logical worker target for the batch asset downloader. Actual H2 stream
-/// admission is separately capped so assets cannot starve ordinary content.
-pub(crate) const ASSET_BATCH_CONCURRENCY: usize = 256;
-/// Internal retry passes for failed batch items before they are handed back
-/// to the caller for the regular per-file download path.
-const ASSET_BATCH_RETRY_PASSES: usize = 2;
-/// Only expand a busy batch after the first connection has had time to warm
-/// up. This avoids extra handshakes for the common small/low-latency batch.
-const ASSET_BATCH_EXPANSION_DELAY: Duration = Duration::from_millis(500);
-/// Expansion is useful only when the primary is close to the authority-wide
-/// stream budget (currently 32). The remaining streams can then be assigned
-/// to a separate TCP congestion domain.
-const ASSET_BATCH_EXPANSION_STREAMS: usize = 24;
-const ASSET_RESOURCE_WAIT_TIMEOUT: Duration = Duration::from_secs(45);
-
-fn should_expand_asset_batch_connection(
-    elapsed: Duration,
-    primary_active_streams: usize,
-) -> bool {
-    elapsed >= ASSET_BATCH_EXPANSION_DELAY
-        && primary_active_streams >= ASSET_BATCH_EXPANSION_STREAMS
-}
 
 /// Outcome of attempting a multiplexed download.
 pub(crate) enum H2DownloadOutcome {
@@ -62,39 +63,31 @@ pub(crate) enum H2DownloadOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum H2DownloadFailure {
     Ineligible(&'static str),
-    Capacity,
     Connect,
     Tls,
+    /// H2 transfer failure with unknown scope; never proves connection failure.
     Protocol,
+    StreamReset,
     Http,
+    RangeUnsupported,
+    IndependentRanges(u64),
     Integrity,
     Content,
     Io,
     Slow,
+    EndpointChanged,
 }
 
 impl H2DownloadFailure {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ineligible(reason) => reason,
-            Self::Capacity => "HTTP/2 connection capacity is unavailable",
-            Self::Connect => "HTTP/2 TCP connection failed",
-            Self::Tls => "HTTP/2 TLS connection failed",
-            Self::Protocol => "HTTP/2 protocol failed",
-            Self::Http => "HTTP/2 response was unsuccessful",
-            Self::Integrity => "HTTP/2 integrity validation failed",
-            Self::Content => "HTTP/2 content validation failed",
-            Self::Io => "HTTP/2 local I/O failed",
-            Self::Slow => "HTTP/2 single stream stayed below expectation",
-        }
-    }
-
     pub(crate) const fn should_cooldown_authority(self) -> bool {
         matches!(self, Self::Protocol)
     }
 
     pub(crate) const fn is_transfer_failure(self) -> bool {
-        matches!(self, Self::Connect | Self::Tls | Self::Protocol)
+        matches!(
+            self,
+            Self::Connect | Self::Tls | Self::Protocol | Self::StreamReset
+        )
     }
 
     pub(crate) const fn integrity_failure(self) -> bool {
@@ -106,11 +99,10 @@ impl H2DownloadFailure {
 pub(crate) async fn try_download_via_h2(
     request: &DownloadRequest,
     route: &DownloadRoute,
-    semaphore: &fetch::FetchSemaphore,
     destination: &Path,
     part_path: &Path,
     policy: super::native::NativeH2Policy,
-    progress: Option<&mut fetch::FetchProgressFn<'_>>,
+    semaphore: &fetch::FetchSemaphore,
 ) -> H2DownloadOutcome {
     if request
         .cancellation
@@ -125,19 +117,14 @@ pub(crate) async fn try_download_via_h2(
             preserve_partial: false,
         };
     }
-    let connection_wait =
-        connect_authority(route, true, policy.allow_cold_connection);
-    let connection_result = if let Some(cancellation) =
-        request.cancellation.as_ref()
+    let connection = match connect_authority(
+        route,
+        request.resource,
+        true,
+        policy.allow_cold_connection,
+    )
+    .await
     {
-        tokio::select! {
-            _ = cancellation.cancelled() => return H2DownloadOutcome::Canceled,
-            result = connection_wait => result,
-        }
-    } else {
-        connection_wait.await
-    };
-    let connection = match connection_result {
         Ok(connection) => connection,
         Err(failure) => {
             return H2DownloadOutcome::Fallback {
@@ -146,30 +133,7 @@ pub(crate) async fn try_download_via_h2(
             };
         }
     };
-    // The shared connection reserves native capacity when it is created.
-    // Acquire the per-download permit afterwards so every native path uses
-    // the same native-then-fetch order and cannot form a circular wait.
-    let fetch_permit_wait =
-        fetch::acquire_fetch_permit_with_pressure(semaphore);
-    let fetch_permit_result = if let Some(cancellation) =
-        request.cancellation.as_ref()
-    {
-        tokio::select! {
-            _ = cancellation.cancelled() => return H2DownloadOutcome::Canceled,
-            result = fetch_permit_wait => result,
-        }
-    } else {
-        fetch_permit_wait.await
-    };
-    let _fetch_permit = match fetch_permit_result {
-        Ok(permit) => permit,
-        Err(_) => {
-            return H2DownloadOutcome::Fallback {
-                failure: H2DownloadFailure::Connect,
-                preserve_partial: false,
-            };
-        }
-    };
+    let connection_activity = connection.track_stream();
     let Ok(uri) = route.url.parse::<Uri>() else {
         return H2DownloadOutcome::Fallback {
             failure: H2DownloadFailure::Http,
@@ -189,20 +153,18 @@ pub(crate) async fn try_download_via_h2(
     let total_size = if let Some(size) = expected_size {
         size
     } else {
-        let probe_wait = super::h2_stream_budget::acquire_with_pressure(route);
-        let probe_result = if let Some(cancellation) =
-            request.cancellation.as_ref()
+        let _probe_stream_permit = match tokio::time::timeout(
+            ASSET_RESOURCE_WAIT_TIMEOUT,
+            super::h2_stream_budget::acquire_download(
+                route,
+                Some(semaphore),
+                false,
+            ),
+        )
+        .await
         {
-            tokio::select! {
-                _ = cancellation.cancelled() => return H2DownloadOutcome::Canceled,
-                result = probe_wait => result,
-            }
-        } else {
-            probe_wait.await
-        };
-        let _probe_stream_permit = match probe_result {
-            Ok(permit) => permit,
-            Err(_) => {
+            Ok(Ok(permit)) => permit,
+            Ok(Err(_)) | Err(_) => {
                 return H2DownloadOutcome::Fallback {
                     failure: H2DownloadFailure::Connect,
                     preserve_partial: false,
@@ -210,9 +172,12 @@ pub(crate) async fn try_download_via_h2(
             }
         };
         let mut probe_headers = request_headers(request, route);
-        probe_headers.insert(RANGE, HeaderValue::from_static("bytes=0-0"));
         probe_headers
-            .insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+            .insert(RANGE, HeaderValue::from_static(H2_DOWNLOAD_BYTES_0_0));
+        probe_headers.insert(
+            ACCEPT_ENCODING,
+            HeaderValue::from_static(IDENTITY_ENCODING),
+        );
 
         let (response, mut probe_body) =
             match open_stream(&connection, &uri, probe_headers).await {
@@ -232,8 +197,21 @@ pub(crate) async fn try_download_via_h2(
 
         let status = response.status();
         let headers = response.headers();
+        super::native_breaker::record_response_status_failure(
+            route,
+            status.as_u16(),
+            fetch::retry_after_headers(headers),
+        );
         let total_size = parse_content_range_total(headers)
             .or_else(|| parse_content_length(headers));
+        if status != StatusCode::PARTIAL_CONTENT {
+            // A server ignoring the probe may send the whole Java archive.
+            // Cancel that body before the fallback downloads it again.
+            return H2DownloadOutcome::Fallback {
+                failure: H2DownloadFailure::Http,
+                preserve_partial: false,
+            };
+        }
         // Drain the probe body so the stream slot is released.
         drain_body(&mut probe_body).await;
         drop(probe_body);
@@ -250,16 +228,29 @@ pub(crate) async fn try_download_via_h2(
                 preserve_partial: false,
             };
         }
-        if status != StatusCode::PARTIAL_CONTENT {
-            return H2DownloadOutcome::Fallback {
-                failure: H2DownloadFailure::Http,
-                preserve_partial: false,
-            };
-        }
         total_size
     };
 
+    if request.prefers_independent_ranges(total_size)
+        && route.supports_range
+        && fetch::range_splitting_allowed(route)
+    {
+        tracing::debug!(
+            url = %fetch::sanitize_url_for_log(&route.url),
+            total_size,
+            "Moving verified large file from HTTP/2 probe to independent ranges"
+        );
+        return H2DownloadOutcome::Fallback {
+            failure: H2DownloadFailure::IndependentRanges(total_size),
+            preserve_partial: false,
+        };
+    }
     if let Some(concurrency) = request.h2_range_concurrency {
+        drop(connection_activity);
+        let configured = fetch::configured_semaphore_limit(semaphore);
+        let disk_limit = super::local_resources::range_limit(part_path).await;
+        let concurrency =
+            h2_range_limit(total_size, concurrency, configured, disk_limit);
         return super::h2_range::download(
             &connection,
             &uri,
@@ -269,7 +260,7 @@ pub(crate) async fn try_download_via_h2(
             part_path,
             total_size,
             concurrency,
-            progress,
+            Some(semaphore),
         )
         .await;
     }
@@ -278,7 +269,14 @@ pub(crate) async fn try_download_via_h2(
         crate::install::DownloadItemStatus::WaitingForResource,
     )
     .await;
-    let stream_wait = super::h2_stream_budget::acquire_with_pressure(route);
+    let stream_wait = tokio::time::timeout(
+        ASSET_RESOURCE_WAIT_TIMEOUT,
+        super::h2_stream_budget::acquire_download(
+            route,
+            Some(semaphore),
+            false,
+        ),
+    );
     let stream_wait_started = Instant::now();
     let stream_result = if let Some(cancellation) =
         request.cancellation.as_ref()
@@ -291,8 +289,8 @@ pub(crate) async fn try_download_via_h2(
         stream_wait.await
     };
     let _stream_permit = match stream_result {
-        Ok(permit) => permit,
-        Err(_) => {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) | Err(_) => {
             return H2DownloadOutcome::Fallback {
                 failure: H2DownloadFailure::Connect,
                 preserve_partial: false,
@@ -320,13 +318,33 @@ pub(crate) async fn try_download_via_h2(
         &integrity,
         total_size,
         policy,
-        progress,
+        _stream_permit,
+        connection_activity,
+        semaphore,
     )
     .await;
     match result {
         Ok(result) => H2DownloadOutcome::Completed(result),
         Err(error) => {
+            if request
+                .cancellation
+                .as_ref()
+                .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+            {
+                return H2DownloadOutcome::Canceled;
+            }
             let failure = classify_download_error(&error);
+            if matches!(
+                failure,
+                H2DownloadFailure::Protocol
+                    | H2DownloadFailure::Connect
+                    | H2DownloadFailure::Tls
+            ) {
+                connection.record_stream_failure();
+            }
+            if failure == H2DownloadFailure::Protocol {
+                connection.retire();
+            }
             tracing::debug!(
                 url = %fetch::sanitize_url_for_log(&request.url),
                 error = %error,
@@ -335,14 +353,53 @@ pub(crate) async fn try_download_via_h2(
             H2DownloadOutcome::Fallback {
                 failure,
                 preserve_partial: integrity.supports_resume()
-                    && matches!(failure, H2DownloadFailure::Protocol),
+                    && matches!(
+                        failure,
+                        H2DownloadFailure::Protocol
+                            | H2DownloadFailure::Connect
+                            | H2DownloadFailure::StreamReset
+                            | H2DownloadFailure::Slow
+                            | H2DownloadFailure::EndpointChanged
+                    ),
             }
         }
     }
 }
 
+fn h2_range_limit(
+    size: u64,
+    requested: usize,
+    global_limit: usize,
+    disk_limit: usize,
+) -> usize {
+    let size_limit = if size >= H2_RANGE_FILE_THRESHOLD {
+        MAX_H2_RANGES_PER_FILE
+    } else {
+        1
+    };
+    requested
+        .max(1)
+        .min(size_limit)
+        .min((global_limit / DOWNLOAD_FAIR_SHARE_DIVISOR).max(1))
+        .min(disk_limit.max(1))
+}
+
+#[cfg(test)]
+mod range_policy_tests {
+    use super::*;
+
+    #[test]
+    fn large_ranges_reserve_global_capacity_and_respect_disk_limit() {
+        assert_eq!(h2_range_limit(128 * 1024 * 1024, 16, 64, 8), 8);
+        assert_eq!(h2_range_limit(128 * 1024 * 1024, 16, 4, 8), 2);
+        assert_eq!(h2_range_limit(128 * 1024 * 1024, 16, 64, 1), 1);
+        assert_eq!(h2_range_limit(1024 * 1024, 16, 64, 8), 1);
+    }
+}
+
 async fn connect_authority(
     route: &DownloadRoute,
+    resource: fetch::ResourceClass,
     reserve_native_budget: bool,
     allow_cold_connection: bool,
 ) -> Result<Arc<SharedH2Connection>, H2DownloadFailure> {
@@ -352,6 +409,7 @@ async fn connect_authority(
         route,
         reserve_native_budget,
         allow_cold_connection,
+        resource != fetch::ResourceClass::Metadata,
     )
     .await
     {
@@ -363,7 +421,6 @@ async fn connect_authority(
                 "Failed to establish shared HTTP/2 connection"
             );
             Err(match error.kind {
-                H2ConnectFailureKind::Capacity => H2DownloadFailure::Capacity,
                 H2ConnectFailureKind::Tcp => H2DownloadFailure::Connect,
                 H2ConnectFailureKind::Tls => H2DownloadFailure::Tls,
                 H2ConnectFailureKind::Protocol => H2DownloadFailure::Protocol,
@@ -372,11 +429,42 @@ async fn connect_authority(
     }
 }
 
-fn classify_download_error(error: &crate::Error) -> H2DownloadFailure {
+pub(crate) fn classify_download_error(
+    error: &crate::Error,
+) -> H2DownloadFailure {
     if fetch::is_integrity_error(error) {
         return H2DownloadFailure::Integrity;
     }
     match error.raw.as_ref() {
+        crate::ErrorKind::FetchError(source) => {
+            if source.status().is_some() {
+                H2DownloadFailure::Http
+            } else if source.is_timeout() && !source.is_connect() {
+                H2DownloadFailure::Slow
+            } else if source.is_connect()
+                && super::endpoint_selection::invalid_certificate(source)
+            {
+                H2DownloadFailure::Tls
+            } else {
+                H2DownloadFailure::Connect
+            }
+        }
+        crate::ErrorKind::DownloadH2Error(error) => {
+            if error.is_reset() {
+                H2DownloadFailure::StreamReset
+            } else if error.is_io() {
+                H2DownloadFailure::Connect
+            } else {
+                H2DownloadFailure::Protocol
+            }
+        }
+        crate::ErrorKind::DownloadEndpointChanged => {
+            H2DownloadFailure::EndpointChanged
+        }
+        crate::ErrorKind::DownloadTransferSlow
+        | crate::ErrorKind::DownloadStreamStalled { .. } => {
+            H2DownloadFailure::Slow
+        }
         crate::ErrorKind::HttpError { .. }
         | crate::ErrorKind::LabrinthError(_) => H2DownloadFailure::Http,
         crate::ErrorKind::IOError(_) | crate::ErrorKind::StdIOError(_) => {
@@ -384,25 +472,26 @@ fn classify_download_error(error: &crate::Error) -> H2DownloadFailure {
         }
         crate::ErrorKind::JSONError(_) => H2DownloadFailure::Content,
         crate::ErrorKind::NetworkError(message)
-            if message.contains("below expectation") =>
+            if message.contains(H2_DOWNLOAD_BELOW_EXPECTATION) =>
         {
             H2DownloadFailure::Slow
         }
         crate::ErrorKind::NetworkError(message)
-            if message.contains("HTTP/2")
-                || message.contains("range stream") =>
+            if message.contains(H2_DOWNLOAD_HTTP_2)
+                || message.contains(H2_DOWNLOAD_RANGE_STREAM) =>
         {
             H2DownloadFailure::Protocol
         }
         crate::ErrorKind::OtherError(message)
-            if message.contains("HTTP/2")
-                || message.contains("Content-Range")
-                || message.contains("segment") =>
+            if message.contains(H2_DOWNLOAD_HTTP_2)
+                || message.contains(H2_DOWNLOAD_CONTENT_RANGE)
+                || message.contains(H2_DOWNLOAD_SEGMENT) =>
         {
             H2DownloadFailure::Protocol
         }
         crate::ErrorKind::OtherError(message)
-            if message.contains("empty") || message.contains("Invalid JAR") =>
+            if message.contains(H2_DOWNLOAD_EMPTY)
+                || message.contains(H2_DOWNLOAD_INVALID_JAR) =>
         {
             H2DownloadFailure::Content
         }
@@ -417,22 +506,29 @@ pub(crate) fn request_headers(
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
-        HeaderValue::from_str(&crate::launcher_user_agent())
-            .unwrap_or_else(|_| HeaderValue::from_static("Axolotl Launcher")),
+        HeaderValue::from_str(&crate::launcher_user_agent()).unwrap_or_else(
+            |_| HeaderValue::from_static(H2_DOWNLOAD_AXOLOTL_LAUNCHER),
+        ),
     );
     let route_host = Url::parse(&route.url)
         .ok()
         .and_then(|url| url.host_str().map(str::to_string));
     if let Some((name, value)) = &request.header
         && (route.allow_sensitive_headers || !fetch::is_sensitive_header(name))
-        && (!name.eq_ignore_ascii_case("x-api-key")
-            || route_host.as_deref() == Some("api.curseforge.com"))
+        && (!name.eq_ignore_ascii_case(API_KEY_HEADER)
+            || route_host.as_deref() == Some(CURSEFORGE_API_HOST))
+        && let Ok(name) = http::header::HeaderName::from_str(name)
+        && let Ok(value) = HeaderValue::from_str(value)
     {
-        if let Ok(name) = http::header::HeaderName::from_str(name) {
-            if let Ok(value) = HeaderValue::from_str(value) {
-                headers.insert(name, value);
-            }
-        }
+        headers.insert(name, value);
+    }
+    if route.source == DownloadRouteSource::Official
+        && fetch::is_official_modrinth_download_url(&request.url)
+        && let Some(download_meta) = &request.download_meta
+        && let Ok(value) =
+            HeaderValue::from_str(&download_meta.to_header_value())
+    {
+        headers.insert(DOWNLOAD_META_HEADER, value);
     }
     headers
 }
@@ -467,9 +563,7 @@ pub(crate) async fn open_stream(
         .body(())
         .unwrap();
     *request.headers_mut() = headers;
-    let response = connection.open(request).await.map_err(|error| {
-        crate::ErrorKind::NetworkError(format!("HTTP/2 stream error: {error}"))
-    })?;
+    let response = connection.open(request).await?;
     let (parts, body) = response.into_parts();
     let response = http::Response::from_parts(parts, ());
     Ok((response, body))
@@ -478,7 +572,9 @@ pub(crate) async fn open_stream(
 async fn drain_body(stream: &mut h2::RecvStream) {
     loop {
         let chunk =
-            match super::h2_receive::receive_chunk(stream, "probe").await {
+            match super::h2_receive::receive_chunk(stream, H2_DOWNLOAD_PROBE)
+                .await
+            {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) | Err(_) => break,
             };
@@ -500,83 +596,193 @@ async fn single_stream(
     integrity: &Integrity,
     total_size: u64,
     policy: super::native::NativeH2Policy,
-    mut progress: Option<&mut fetch::FetchProgressFn<'_>>,
+    permit: super::h2_stream_budget::H2DownloadPermit<'_>,
+    connection_activity: super::h2_pool::H2StreamActivity,
+    semaphore: &fetch::FetchSemaphore,
 ) -> crate::Result<DownloadResult> {
     let mut headers = request_headers(request, route);
-    headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+    let telemetry = super::telemetry::begin_h2(request, route, connection);
+    headers
+        .insert(ACCEPT_ENCODING, HeaderValue::from_static(IDENTITY_ENCODING));
 
     let (response, mut stream) = open_stream(connection, uri, headers).await?;
+    super::native_breaker::record_response_status_failure(
+        route,
+        response.status().as_u16(),
+        fetch::retry_after_headers(response.headers()),
+    );
     if !response.status().is_success() {
-        let current_url = Url::parse(uri.to_string().as_str()).ok();
-        if response.status().is_redirection()
-            && current_url.as_ref().is_some_and(|current_url| {
-                crate::util::download::modrinth_redirect::is_tianpao_official_redirect(
-                    current_url,
-                    response
-                        .headers()
-                        .get(http::header::LOCATION)
-                        .and_then(|location| location.to_str().ok()),
-                )
-            })
-        {
-            return Err(crate::ErrorKind::OtherError(
-                "Tianpao redirected Modrinth content to the official CDN".to_string(),
-            )
-            .into());
-        }
         return Err(crate::ErrorKind::HttpError {
             status: response.status().as_u16(),
-            method: "GET".to_string(),
+            method: H2_DOWNLOAD_GET.to_string(),
             url: fetch::sanitize_url_for_log(uri.to_string().as_str()),
         }
         .into());
     }
 
     let mut hashers = fetch::IntegrityHashers::new_integrity_hashers(integrity);
-    let mut file = tokio::fs::File::create(part_path).await?;
+    let mut file = super::stream_output::StreamOutput::new(
+        tokio::fs::File::create(part_path).await?,
+        part_path,
+    );
     let mut downloaded = 0_u64;
     let activity = super::h2_receive::H2TransferActivity::begin();
     let mut progress_gate = super::h2_receive::H2ProgressGate::new(total_size);
-    let mut slow_policy =
-        super::native_slow::NativeSlowPolicy::new(0, policy.expected_speed);
+    let mut slow_policy = super::native_slow::NativeSlowPolicy::for_http2(
+        0,
+        policy.expected_speed,
+    );
+    let transfer_started = Instant::now();
+    let mut aggregate_window = super::h2_receive::ConnectionRateWindow::new(
+        connection.bytes_transferred_for_scheduler(),
+        transfer_started,
+    );
+    let mut timer = tokio::time::interval(DOWNLOAD_SCHEDULER_INTERVAL);
+    let mut last_endpoint_speed = 0;
+    let mut dns_slow_recovery_requested = false;
+    let mut batch_tail =
+        super::h2_receive::BatchTailWindow::new(transfer_started);
+    timer.tick().await;
     loop {
-        let chunk =
-            super::h2_receive::receive_chunk(&mut stream, "file").await?;
+        let chunk = tokio::select! {
+            chunk = super::h2_receive::receive_chunk(&mut stream, "file") => {
+                if let Err(error) = &chunk
+                    && matches!(classify_download_error(error), H2DownloadFailure::Slow | H2DownloadFailure::Connect)
+                        && super::h2_receive::endpoint_speed(0, connection.active_streams(),
+                            aggregate_window.observe(connection.bytes_transferred_for_scheduler(), Instant::now())).is_some() {
+                        fetch::request_dns_system_recovery(route, &uri.to_string());
+                    }
+                chunk?
+            },
+            _ = async {
+                match &request.cancellation {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending().await,
+                }
+            } => return Err(crate::ErrorKind::OtherError("download canceled".into()).into()),
+            _ = timer.tick(), if policy.abort_if_slow => {
+                let persisted = downloaded.saturating_sub(file.pending_bytes());
+                if progress_gate.should_report(persisted, total_size) {
+                    record_install_progress(request, persisted, total_size).await;
+                }
+                let aggregate = aggregate_window.observe(connection.bytes_transferred_for_scheduler(), Instant::now());
+                let pressure = super::local_resources::pressure(part_path);
+                let can_recover_batch = request.supports_range_recovery()
+                    && !pressure.blocks_expansion()
+                    && semaphore.0.available_permits() >= super::constants::BATCH_DOWNLOAD_CONNECTION_FLOOR
+                    && super::native_budget::available(route) >= super::constants::BATCH_DOWNLOAD_CONNECTION_FLOOR;
+                if batch_tail.observe(downloaded, can_recover_batch, Instant::now())
+                    && downloaded < total_size
+                {
+                    tracing::debug!(
+                        url = %fetch::sanitize_url_for_log(&route.url),
+                        physical_connections = super::native_budget::in_use(route),
+                        active_streams = connection.active_streams(),
+                        remaining_bytes = total_size - downloaded,
+                        "Moving slow batch tail from shared HTTP/2 to an independent connection"
+                    );
+                    drop(stream);
+                    file.flush().await?;
+                    request.transfer_counters.commit(0, downloaded);
+                    return Err(crate::ErrorKind::DownloadTransferSlow.into());
+                }
+                let mut decision = slow_policy.observe_with_pressure(
+                    downloaded,
+                    total_size.saturating_sub(downloaded),
+                    pressure,
+                );
+                if connection.active_streams() > 1 {
+                    if let Some(speed) = super::h2_receive::endpoint_speed(last_endpoint_speed,
+                        connection.active_streams(), aggregate) {
+                        if let super::native_slow::SlowDecision::Probe { .. } = decision {
+                            decision = super::native_slow::SlowDecision::Probe { bytes_per_second: speed };
+                        }
+                    } else {
+                        last_endpoint_speed = 0;
+                        // One slow object is not evidence to change the host
+                        // while the same socket serves healthy sibling streams.
+                        if !matches!(decision, super::native_slow::SlowDecision::Idle { .. }) {
+                            decision = super::native_slow::SlowDecision::Continue;
+                        }
+                    }
+                }
+                if let super::native_slow::SlowDecision::Probe { bytes_per_second } = decision {
+                    last_endpoint_speed = bytes_per_second;
+                }
+                if !dns_slow_recovery_requested && matches!(decision,
+                    super::native_slow::SlowDecision::Probe { .. } | super::native_slow::SlowDecision::Idle { .. })
+                    && super::h2_receive::endpoint_speed(last_endpoint_speed, connection.active_streams(), aggregate).is_some() {
+                    crate::util::fetch::request_dns_system_recovery(route, &uri.to_string());
+                    dns_slow_recovery_requested = true;
+                }
+                if !pressure.blocks_expansion()
+                    && let Some(clients) = super::proxy_context::clients()
+                    && clients.endpoints.recovery_lease(request, route, super::endpoint_selection::Protocol::H2,
+                        connection.remote_addr, last_endpoint_speed, total_size.saturating_sub(downloaded)).is_some()
+                {
+                    drop(stream);
+                    file.flush().await?;
+                    request.transfer_counters.commit(0, downloaded);
+                    return Err(crate::ErrorKind::DownloadEndpointChanged.into());
+                }
+                if matches!(decision, super::native_slow::SlowDecision::Probe { .. })
+                    && let Some(clients) = super::proxy_context::clients()
+                {
+                    clients.endpoints.on_slow_region(request, route, &clients,
+                        super::endpoint_selection::Protocol::H2,
+                        connection.remote_addr.map(|address| address.ip()),
+                        downloaded..total_size, Some(last_endpoint_speed), super::local_resources::pressure(part_path));
+                    if clients.endpoints.is_probing() { continue; }
+                }
+                if matches!(decision, super::native_slow::SlowDecision::Probe { .. }
+                    | super::native_slow::SlowDecision::Idle { .. }) {
+                    tracing::warn!(
+                        url = %fetch::sanitize_url_for_log(&route.url),
+                        http_version = "HTTP/2",
+                        remote_addr = ?connection.remote_addr,
+                        downloaded_bytes = downloaded,
+                        elapsed_ms = transfer_started.elapsed().as_millis(),
+                        reason = ?decision,
+                        "Native HTTP/2 download stayed slow; falling back to HTTP/1.1"
+                    );
+                    drop(stream);
+                    file.flush().await?;
+                    request.transfer_counters.commit(0, downloaded);
+                    return Err(crate::ErrorKind::DownloadTransferSlow.into());
+                }
+                continue;
+            }
+        };
         let Some(chunk) = chunk else {
             break;
         };
-        file.write_all(&chunk).await?;
+        request.transfer_counters.received(chunk.len() as u64);
+        if let Some(telemetry) = &telemetry {
+            telemetry.received(chunk.len());
+        }
+        file.write_chunk(&chunk).await?;
         hashers.update(&chunk);
         downloaded += chunk.len() as u64;
+        request
+            .transfer_counters
+            .commit(0, downloaded.saturating_sub(file.pending_bytes()));
+        connection.record_bytes(chunk.len());
         activity.record_bytes(chunk.len());
         super::h2_receive::release_capacity(&mut stream, chunk.len())?;
-        if progress_gate.should_report(downloaded, total_size) {
-            record_install_progress(request, downloaded, total_size).await;
-            if let Some(callback) = progress.as_deref_mut() {
-                callback(downloaded, total_size).await?;
-            }
-        }
-        if policy.abort_if_slow
-            && matches!(
-                slow_policy.observe(
-                    downloaded,
-                    total_size.saturating_sub(downloaded),
-                ),
-                super::native_slow::SlowDecision::Probe { .. }
-                    | super::native_slow::SlowDecision::Idle { .. }
-            )
-        {
-            return Err(crate::ErrorKind::NetworkError(
-                "HTTP/2 single stream stayed below expectation".to_string(),
-            )
-            .into());
+        let persisted = downloaded.saturating_sub(file.pending_bytes());
+        if progress_gate.should_report(persisted, total_size) {
+            record_install_progress(request, persisted, total_size).await;
         }
     }
     file.flush().await?;
-    drop(file);
-    if let Some(callback) = progress.as_deref_mut() {
-        callback(downloaded, total_size).await?;
+    if let Some(telemetry) = &telemetry {
+        telemetry.finish();
     }
+    request.transfer_counters.commit(0, downloaded);
+    record_install_progress(request, downloaded, total_size).await;
+    drop(file);
+    drop(permit);
+    drop(connection_activity);
     let computed = hashers.finish(downloaded);
     record_install_stage(
         request,
@@ -601,6 +807,9 @@ async fn single_stream(
         size: downloaded,
         attempts: 1,
         fallback_count: 0,
+        verified_sha1: request.integrity.sha1.clone(),
+        verified_sha512: request.integrity.sha512.clone(),
+        verified_file: None,
     })
 }
 
@@ -639,17 +848,11 @@ async fn verify_and_finalize(
 ) -> crate::Result<()> {
     // The size check lives inside `verify_computed_integrity`: the hash is
     // authoritative whenever one is available, mirroring the legacy path.
-    if let Err(error) = fetch::verify_computed_integrity(integrity, &hashers) {
-        return Err(error);
-    }
-    if let Err(error) =
-        fetch::validate_file_content(part_path, integrity.content).await
-    {
-        return Err(error);
-    }
+    fetch::verify_computed_integrity(integrity, &hashers)?;
+    fetch::validate_file_content(part_path, integrity.content).await?;
     if downloaded == 0 {
         return Err(crate::ErrorKind::OtherError(
-            "downloaded file is empty".to_string(),
+            H2_DOWNLOAD_DOWNLOADED_FILE_IS_EMPTY.to_string(),
         )
         .into());
     }
@@ -660,8 +863,6 @@ async fn verify_and_finalize(
 /// A single small file (a Minecraft asset object) to download over a shared
 /// HTTP/2 connection. All items in one batch must share the same authority.
 pub(crate) struct H2BatchAsset {
-    /// Canonical asset URL used to rebuild routes after batch failure.
-    pub original_url: String,
     /// Route-resolved URL for the asset.
     pub url: String,
     /// Destination for the object (`assets/objects/<hh>/<hash>`).
@@ -693,18 +894,25 @@ enum AssetBatchItemOutcome {
     LocalObjectFailed {
         error: crate::Error,
     },
-    /// The server answered with a redirect status that only the regular
-    /// per-file download layer can explain: it owns Location following, hop
-    /// limits and route selection. The item is handed straight back to that
-    /// layer, never counted as a line-level transfer failure and never
-    /// retried inside the batch.
-    RedirectFallback,
+}
+
+async fn complete_asset_attempt<F>(
+    item: H2BatchAsset,
+    result: crate::Result<AssetBatchItemOutcome>,
+    on_completed: &F,
+) -> (H2BatchAsset, crate::Result<AssetBatchItemOutcome>)
+where
+    F: Fn(H2BatchAsset) -> Pin<Box<dyn Future<Output = ()> + Send>>,
+{
+    if matches!(&result, Ok(AssetBatchItemOutcome::Completed { .. })) {
+        on_completed(item.clone()).await;
+    }
+    (item, result)
 }
 
 impl Clone for H2BatchAsset {
     fn clone(&self) -> Self {
         Self {
-            original_url: self.original_url.clone(),
             url: self.url.clone(),
             destination: self.destination.clone(),
             legacy_destinations: self.legacy_destinations.clone(),
@@ -715,18 +923,11 @@ impl Clone for H2BatchAsset {
     }
 }
 
-/// Selects the least busy connection in an asset batch. A sibling connection
-/// is created once, at most, when the initial connection remains saturated
-/// beyond the warm-up period; this keeps the normal case at one TCP/TLS
-/// connection while giving a degraded long batch an independent recovery and
-/// congestion domain.
+/// Selects every asset stream through the shared authority scheduler.
 struct AssetBatchConnectionGroup {
     primary: Arc<SharedH2Connection>,
-    sibling: AsyncMutex<Option<Arc<SharedH2Connection>>>,
-    expansion_attempted: AtomicBool,
     route: DownloadRoute,
     reserve_native_budget: bool,
-    started: Instant,
 }
 
 impl AssetBatchConnectionGroup {
@@ -737,186 +938,279 @@ impl AssetBatchConnectionGroup {
     ) -> Self {
         Self {
             primary,
-            sibling: AsyncMutex::new(None),
-            expansion_attempted: AtomicBool::new(false),
             route: route.clone(),
             reserve_native_budget,
-            started: Instant::now(),
         }
     }
 
-    fn should_expand(&self) -> bool {
-        should_expand_asset_batch_connection(
-            self.started.elapsed(),
-            self.primary.active_streams(),
+    async fn connection_for(
+        &self,
+        route: &DownloadRoute,
+        rescue: bool,
+    ) -> Arc<SharedH2Connection> {
+        match super::h2_pool::shared_batch_connection(
+            route,
+            self.reserve_native_budget,
         )
+        .await
+        {
+            Ok(connection) => connection,
+            Err(error) => {
+                tracing::debug!(
+                    rescue,
+                    error = %error,
+                    "Asset scheduler fell back to its primary H2 connection"
+                );
+                Arc::clone(&self.primary)
+            }
+        }
     }
 
     async fn connection(&self, rescue: bool) -> Arc<SharedH2Connection> {
-        if (rescue || self.should_expand())
-            && self
-                .expansion_attempted
-                .compare_exchange(
-                    false,
-                    true,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                )
-                .is_ok()
-        {
-            match super::h2_pool::shared_batch_connection(
-                &self.route,
-                self.reserve_native_budget,
-            )
-            .await
-            {
-                Ok(connection) => {
-                    tracing::info!(
-                        authority = %fetch::url_authority(&self.route.url).unwrap_or_default(),
-                        primary_active_streams = self.primary.active_streams(),
-                        "Expanded saturated HTTP/2 asset batch with a sibling connection"
-                    );
-                    *self.sibling.lock().await = Some(connection);
-                }
-                Err(error) => {
-                    tracing::debug!(
-                        authority = %fetch::url_authority(&self.route.url).unwrap_or_default(),
-                        error = %error,
-                        "Could not expand HTTP/2 asset batch; retaining primary connection"
-                    );
-                }
-            }
-        }
-
-        let sibling = self.sibling.lock().await.clone();
-        match sibling {
-            Some(sibling) if rescue && !sibling.is_dead() => sibling,
-            Some(sibling)
-                if !sibling.is_dead()
-                    && sibling.active_streams()
-                        < self.primary.active_streams() =>
-            {
-                sibling
-            }
-            _ => Arc::clone(&self.primary),
-        }
+        self.connection_for(&self.route, rescue).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytes::Bytes;
 
-    #[test]
-    fn capacity_wait_is_not_classified_as_a_transport_failure() {
-        assert!(!H2DownloadFailure::Capacity.is_transfer_failure());
-        assert!(!H2DownloadFailure::Capacity.should_cooldown_authority());
+    #[tokio::test]
+    async fn partial_batch_reports_only_completed_objects_once() {
+        let reported = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let callback = {
+            let reported = reported.clone();
+            move |item: H2BatchAsset| -> Pin<Box<dyn Future<Output = ()> + Send>> {
+                let reported = reported.clone();
+                Box::pin(async move { reported.fetch_add(item.logical_items, std::sync::atomic::Ordering::Relaxed); })
+            }
+        };
+        let item = H2BatchAsset {
+            url: "https://assets.example/object".into(),
+            destination: "unused".into(),
+            legacy_destinations: vec![],
+            sha1: "ab".repeat(20),
+            size: 7,
+            logical_items: 3,
+        };
+        let (_, complete) = complete_asset_attempt(
+            item.clone(),
+            Ok(AssetBatchItemOutcome::Completed { downloaded: true }),
+            &callback,
+        )
+        .await;
+        assert!(matches!(
+            complete,
+            Ok(AssetBatchItemOutcome::Completed { .. })
+        ));
+        let (_, retry) = complete_asset_attempt(
+            item.clone(),
+            Err(crate::ErrorKind::NetworkError("stream reset".into()).into()),
+            &callback,
+        )
+        .await;
+        assert!(asset_transport_failure(&retry.err().unwrap()));
+        let (_, local) = complete_asset_attempt(
+            item.clone(),
+            Ok(AssetBatchItemOutcome::LocalCopyFailed {
+                downloaded: true,
+                error: std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "legacy readonly",
+                )
+                .into(),
+            }),
+            &callback,
+        )
+        .await;
+        assert!(matches!(
+            local,
+            Ok(AssetBatchItemOutcome::LocalCopyFailed { .. })
+        ));
+        assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 3);
+        // Only the unresolved transport item is sent to ordinary download;
+        // its completion adds its logical aliases, not the successful sibling.
+        let (_, completed) = complete_asset_attempt(
+            item,
+            Ok(AssetBatchItemOutcome::Completed { downloaded: true }),
+            &callback,
+        )
+        .await;
+        assert!(matches!(
+            completed,
+            Ok(AssetBatchItemOutcome::Completed { .. })
+        ));
+        assert_eq!(reported.load(std::sync::atomic::Ordering::Relaxed), 6);
     }
 
     #[tokio::test]
-    async fn single_stream_reports_bytes_before_the_response_finishes() {
-        let size = 512 * 1024;
-        let data = Bytes::from(vec![42; size]);
-        let progress_seen = Arc::new(tokio::sync::Notify::new());
-        let server_progress = Arc::clone(&progress_seen);
-        let server_data = data.clone();
-        let (client_io, server_io) = tokio::io::duplex(1024 * 1024);
-        let server = tokio::spawn(async move {
-            let mut connection =
-                h2::server::handshake(server_io).await.unwrap();
-            while let Some(result) = connection.accept().await {
-                let (_, mut respond) = result.unwrap();
-                let data = server_data.clone();
-                let progress = Arc::clone(&server_progress);
-                tokio::spawn(async move {
-                    let mut stream = respond
-                        .send_response(http::Response::new(()), false)
-                        .unwrap();
-                    stream.send_data(data.slice(..size / 2), false).unwrap();
-                    progress.notified().await;
-                    stream.send_data(data.slice(size / 2..), true).unwrap();
-                });
-            }
-        });
-        let mut builder = h2::client::Builder::new();
-        builder.initial_window_size(1024 * 1024);
-        let (sender, driver) =
-            builder.handshake::<_, Bytes>(client_io).await.unwrap();
-        let client = tokio::spawn(driver);
-        let connection = SharedH2Connection::for_test(sender);
-        let directory = tempfile::tempdir().unwrap();
-        let destination = directory.path().join("pack.zip");
-        let part = directory.path().join("pack.zip.part");
-        let integrity =
-            Integrity::sha1(sha1_smol::Sha1::from(&data[..]).hexdigest())
-                .with_size(size as u64);
-        let request = DownloadRequest::new(
-            "https://h2-progress.test/pack.zip",
-            fetch::ResourceClass::Modpack,
-        )
-        .with_integrity(integrity.clone());
-        let route = DownloadRoute {
-            url: request.url.clone(),
-            source: fetch::DownloadRouteSource::Official,
-            is_mirror: false,
-            allow_sensitive_headers: true,
-            supports_range: true,
-            proxy: fetch::ProxyPolicy::Direct,
-        };
-        let mut reports = Vec::new();
-        let mut progress = |current, total| {
-            reports.push((current, total));
-            progress_seen.notify_one();
-            Box::pin(async { Ok(()) })
-                as Pin<Box<dyn Future<Output = crate::Result<()>> + Send>>
-        };
-        let result = tokio::time::timeout(
-            Duration::from_secs(5),
-            single_stream(
-                &connection,
-                &request.url.parse().unwrap(),
-                &request,
-                &route,
-                &destination,
-                &part,
-                &integrity,
-                size as u64,
-                super::super::native::NativeH2Policy {
-                    allow_cold_connection: true,
-                    abort_if_slow: false,
-                    expected_speed: None,
-                },
-                Some(&mut progress),
-            ),
-        )
-        .await;
-        client.abort();
-        server.abort();
-        result.unwrap().unwrap();
-        assert!(
-            reports
-                .iter()
-                .any(|&(current, total)| current > 0 && current < total)
-        );
-        assert_eq!(reports.last(), Some(&(size as u64, size as u64)));
-        assert_eq!(tokio::fs::read(destination).await.unwrap(), data);
+    async fn ineligible_asset_batch_returns_all_items_without_reporting_completion()
+     {
+        for (proxy, ignore_ssl, force_http1) in [
+            (crate::util::proxy::ProxyMode::None, true, false),
+            (crate::util::proxy::ProxyMode::Custom, false, false),
+            (crate::util::proxy::ProxyMode::None, false, true),
+        ] {
+            let config = crate::util::proxy::ProxyConfig {
+                mode: proxy,
+                url: "http://127.0.0.1:9".into(),
+                ..Default::default()
+            };
+            let mut clients =
+                fetch::DownloadClients::build(&config, ignore_ssl, false)
+                    .unwrap();
+            clients.force_http1 = force_http1;
+            let route = DownloadRoute {
+                url: "https://assets.example/ab/hash".into(),
+                source: DownloadRouteSource::Official,
+                is_mirror: false,
+                allow_sensitive_headers: true,
+                supports_range: true,
+                proxy: fetch::ProxyPolicy::System,
+            };
+            let item = H2BatchAsset {
+                url: route.url.clone(),
+                destination: "unused-asset".into(),
+                legacy_destinations: vec![],
+                sha1: "ab".repeat(20),
+                size: 7,
+                logical_items: 2,
+            };
+            let pending = super::super::proxy_context::with_snapshot(
+                clients,
+                download_asset_batch_via_h2(
+                    &route,
+                    vec![item],
+                    1,
+                    true,
+                    |_| {
+                        Box::pin(async {
+                            panic!("ineligible batch cannot complete an item")
+                        })
+                    },
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].logical_items, 2);
+        }
     }
 
     #[test]
-    fn asset_batch_expansion_requires_sustained_saturation() {
-        assert!(!should_expand_asset_batch_connection(
-            ASSET_BATCH_EXPANSION_DELAY,
-            ASSET_BATCH_EXPANSION_STREAMS - 1,
+    fn asset_fallback_only_accepts_transport_failures() {
+        assert!(asset_transport_failure(
+            &crate::ErrorKind::NetworkError("connect".into()).into()
         ));
-        assert!(!should_expand_asset_batch_connection(
-            ASSET_BATCH_EXPANSION_DELAY - Duration::from_millis(1),
-            ASSET_BATCH_EXPANSION_STREAMS,
+        assert!(asset_transport_failure(
+            &crate::ErrorKind::HttpError {
+                status: 503,
+                method: "GET".into(),
+                url: "https://assets.example".into()
+            }
+            .into()
         ));
-        assert!(should_expand_asset_batch_connection(
-            ASSET_BATCH_EXPANSION_DELAY,
-            ASSET_BATCH_EXPANSION_STREAMS,
-        ));
+        for error in [
+            crate::ErrorKind::HashError("expected".into(), "actual".into())
+                .into(),
+            crate::ErrorKind::InputError("unsafe redirect".into()).into(),
+            crate::ErrorKind::OtherError(
+                "Incorrect SHA1 hash for download".into(),
+            )
+            .into(),
+            crate::Error::from(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "readonly",
+            )),
+            crate::Error::from(crate::ErrorKind::ResourceError(
+                crate::resources::ResourceError::Canceled,
+            )),
+        ] {
+            assert!(!asset_transport_failure(&error));
+        }
+    }
+
+    #[test]
+    fn typed_transfer_recovery_is_not_a_protocol_failure() {
+        for error in [
+            crate::ErrorKind::DownloadTransferSlow,
+            crate::ErrorKind::DownloadStreamStalled {
+                context: "range".into(),
+            },
+        ] {
+            assert_eq!(
+                classify_download_error(&error.into()),
+                H2DownloadFailure::Slow
+            );
+        }
+        assert_eq!(
+            classify_download_error(
+                &crate::ErrorKind::DownloadEndpointChanged.into()
+            ),
+            H2DownloadFailure::EndpointChanged
+        );
+        assert_eq!(
+            classify_download_error(
+                &crate::ErrorKind::DownloadH2Error(
+                    h2::Reason::PROTOCOL_ERROR.into()
+                )
+                .into()
+            ),
+            H2DownloadFailure::Protocol
+        );
+    }
+
+    #[test]
+    fn slow_h2_transfers_do_not_poison_protocol_health() {
+        assert!(!H2DownloadFailure::Slow.should_cooldown_authority());
+        assert!(
+            !H2DownloadFailure::EndpointChanged.should_cooldown_authority()
+        );
+        assert!(H2DownloadFailure::Protocol.should_cooldown_authority());
+        assert!(!H2DownloadFailure::Http.should_cooldown_authority());
+    }
+
+    #[tokio::test]
+    async fn reqwest_range_body_timeout_does_not_become_an_h2_protocol_failure()
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _bytes_read = stream.read(&mut request).await.unwrap();
+            stream.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 0-65535/65536\r\n\r\nx").await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let result = tokio::time::timeout(Duration::from_secs(2), async {
+            let client = crate::util::http::client_builder()
+                .no_proxy()
+                .read_timeout(Duration::from_millis(100))
+                .build()
+                .unwrap();
+            let mut response = client
+                .get(format!("http://{address}/file"))
+                .send()
+                .await
+                .unwrap();
+            let error = loop {
+                match response.chunk().await {
+                    Err(error) => break error,
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        panic!("truncated test body unexpectedly completed")
+                    }
+                }
+            };
+            let failure = classify_download_error(&error.into());
+            assert_eq!(failure, H2DownloadFailure::Slow);
+            assert!(!failure.should_cooldown_authority());
+        })
+        .await;
+        server.abort();
+        result.unwrap();
     }
 
     #[tokio::test]
@@ -932,8 +1226,6 @@ mod tests {
             .unwrap();
         let legacy = blocked_parent.join("resource");
         let item = H2BatchAsset {
-            original_url: "https://resources.download.minecraft.net/aa/object"
-                .into(),
             url: "https://resources.download.minecraft.net/aa/object".into(),
             destination: destination.clone(),
             legacy_destinations: vec![legacy.clone()],
@@ -975,19 +1267,15 @@ mod tests {
 
 /// Downloads a batch of small files over a shared HTTP/2 connection group,
 /// multiplexing up to `concurrency` logical workers. Physical H2 streams are
-/// governed by the dedicated asset stream budget. The group begins with one
-/// connection and may add one sibling only for a sustained saturated batch;
-/// it never creates one connection per file. Items that cannot be downloaded
-/// after internal retries are returned so the caller can retry them through
-/// the regular per-file path (which performs route fallback).
-/// Returned items have exhausted every batch pass, so downstream can treat
-/// them as persistently failing against the chosen route.
+/// governed by the shared authority stream budget. The group begins with one
+/// connection and expands the shared authority pool under sustained load.
+/// Returns only unresolved transport failures for the policy-aware per-file
+/// downloader. Local I/O, integrity and cancellation errors remain failures.
 pub(crate) async fn download_asset_batch_via_h2<F>(
     route: &DownloadRoute,
     items: Vec<H2BatchAsset>,
     concurrency: usize,
     apply_native_policy: bool,
-    native_semaphore: Option<&fetch::FetchSemaphore>,
     on_completed: F,
 ) -> crate::Result<Vec<H2BatchAsset>>
 where
@@ -996,37 +1284,86 @@ where
         + Sync
         + 'static,
 {
+    super::proxy_context::with_clients(download_asset_batch_inner(
+        route,
+        items,
+        concurrency,
+        apply_native_policy,
+        on_completed,
+    ))
+    .await
+}
+
+async fn download_asset_batch_inner<F>(
+    route: &DownloadRoute,
+    items: Vec<H2BatchAsset>,
+    concurrency: usize,
+    apply_native_policy: bool,
+    on_completed: F,
+) -> crate::Result<Vec<H2BatchAsset>>
+where
+    F: Fn(H2BatchAsset) -> Pin<Box<dyn Future<Output = ()> + Send>>
+        + Send
+        + Sync
+        + 'static,
+{
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
     let concurrency = concurrency.max(1);
-    if apply_native_policy
-        && super::native::h2_ineligible_reason(route).is_some()
+    let parsed = Url::parse(&route.url)?;
+    if !fetch::is_allowed_download_redirect(&parsed)
+        && !retired_sources::is_retired(&parsed)
     {
+        return Err(crate::ErrorKind::InputError(
+            "unsafe asset batch route".into(),
+        )
+        .into());
+    }
+    if apply_native_policy
+        && let Some(reason) = super::native::h2_ineligible_reason(route)
+    {
+        tracing::debug!(
+            ?reason,
+            "Minecraft assets require the policy-aware per-file transport"
+        );
         return Ok(items);
     }
     // Local object I/O failures are deterministic per destination; remember the
     // first one and keep draining the batch so siblings already in flight or
     // still queued are not abandoned, then surface the error to the caller.
     let mut local_object_error: Option<crate::Error> = None;
-    let connection =
-        match connect_authority(route, apply_native_policy, true).await {
-            Ok(connection) => connection,
-            Err(failure) => {
-                if apply_native_policy
-                    && failure.should_cooldown_authority()
-                    && let Some(authority) = fetch::url_authority(&route.url)
-                {
-                    fetch::record_authority_h2_failure(&authority);
-                }
-                if apply_native_policy && failure.is_transfer_failure() {
-                    super::native_breaker::record_failure(route);
-                    fetch::record_route_health_failure(
-                        route,
-                        fetch::ResourceClass::MinecraftAsset,
-                        None,
-                    );
-                }
-                return Ok(items);
+    let connection = match connect_authority(
+        route,
+        fetch::ResourceClass::MinecraftAsset,
+        apply_native_policy,
+        true,
+    )
+    .await
+    {
+        Ok(connection) => connection,
+        Err(failure) => {
+            if apply_native_policy
+                && failure.should_cooldown_authority()
+                && let Some(authority) = fetch::url_authority(&route.url)
+            {
+                fetch::record_authority_h2_failure_for(&authority, route.proxy);
             }
-        };
+            if apply_native_policy && failure.is_transfer_failure() {
+                super::native_breaker::record_failure(route);
+                fetch::record_route_health_failure(
+                    route,
+                    fetch::ResourceClass::MinecraftAsset,
+                    None,
+                );
+            }
+            tracing::debug!(
+                ?failure,
+                "HTTP/2 asset connection unavailable; using per-file transport"
+            );
+            return Ok(items);
+        }
+    };
     let connections = Arc::new(AssetBatchConnectionGroup::new(
         connection,
         route,
@@ -1074,17 +1411,11 @@ where
                         &item,
                         route,
                         apply_native_policy,
-                        native_semaphore,
                         pass > 0,
                     )
                     .await;
-                    if matches!(
-                        &result,
-                        Ok(AssetBatchItemOutcome::Completed { .. })
-                    ) {
-                        callback(item.clone()).await;
-                    }
-                    (item, result)
+                    complete_asset_attempt(item, result, callback.as_ref())
+                        .await
                 }
             })
             .buffer_unordered(concurrency)
@@ -1111,12 +1442,11 @@ where
                         url = %fetch::sanitize_url_for_log(&item.url),
                         destination = %item.destination.display(),
                         error = %error,
-                        "Asset object is committed, but copying its legacy resource failed; retrying locally without another download"
+                        "Asset object is committed, but copying its legacy resource failed"
                     );
-                    // The ordinary fallback path sees the valid object and
-                    // performs only the outstanding local copy. Do not spend
-                    // another network retry pass on a local filesystem error.
-                    failed.push(item);
+                    if local_object_error.is_none() {
+                        local_object_error = Some(error);
+                    }
                 }
                 Ok(AssetBatchItemOutcome::LocalObjectFailed { error }) => {
                     tracing::warn!(
@@ -1129,19 +1459,13 @@ where
                         local_object_error = Some(error);
                     }
                 }
-                Ok(AssetBatchItemOutcome::RedirectFallback) => {
-                    tracing::debug!(
-                        url = %fetch::sanitize_url_for_log(&item.url),
-                        "Asset batch received a redirect status; deferring to the regular download path"
-                    );
-                    // Redirect responses are explained by the regular per-file
-                    // layer (Location following, hop limit, route fallback).
-                    // Do not spend another batch pass on them and do not count
-                    // them as transfer failures: #487 keeps original_url so the
-                    // ordinary path can rebuild official and mirror candidates.
-                    failed.push(item);
-                }
                 Err(error) => {
+                    if !asset_transport_failure(&error) {
+                        if local_object_error.is_none() {
+                            local_object_error = Some(error);
+                        }
+                        continue;
+                    }
                     network_failures = network_failures.saturating_add(1);
                     tracing::debug!(
                         url = %fetch::sanitize_url_for_log(&item.url),
@@ -1191,10 +1515,24 @@ where
     Ok(failed)
 }
 
+fn asset_transport_failure(error: &crate::Error) -> bool {
+    matches!(
+        error.raw.as_ref(),
+        crate::ErrorKind::NetworkError(_)
+            | crate::ErrorKind::FetchError(_)
+            | crate::ErrorKind::HttpError { .. }
+            | crate::ErrorKind::DownloadH2Error(_)
+            | crate::ErrorKind::DownloadStreamStalled { .. }
+            | crate::ErrorKind::DownloadResourceWaitTimeout(_)
+            | crate::ErrorKind::DownloadEndpointChanged
+            | crate::ErrorKind::DownloadTransferSlow
+    )
+}
+
 async fn prepare_asset_part_path(
     destination: &Path,
 ) -> crate::Result<std::path::PathBuf> {
-    let part_path = fetch::suffixed_path(destination, ".part");
+    let part_path = fetch::suffixed_path(destination, PARTIAL_FILE_SUFFIX);
     if let Some(parent) = part_path.parent() {
         crate::util::io::create_dir_all(parent).await?;
     }
@@ -1207,7 +1545,6 @@ async fn download_asset_item(
     item: &H2BatchAsset,
     route: &DownloadRoute,
     apply_native_policy: bool,
-    native_semaphore: Option<&fetch::FetchSemaphore>,
     rescue: bool,
 ) -> crate::Result<AssetBatchItemOutcome> {
     let integrity = Integrity {
@@ -1223,7 +1560,8 @@ async fn download_asset_item(
     .await
     .map_err(|_| {
         crate::ErrorKind::NetworkError(
-            "timed out waiting for asset destination lock".to_string(),
+            H2_DOWNLOAD_TIMED_OUT_WAITING_FOR_ASSET_DESTINATION_LOCK
+                .to_string(),
         )
     })?;
     // A different downloader may have committed the object while this item
@@ -1236,19 +1574,29 @@ async fn download_asset_item(
     // never treated as correctness; an existing object is still verified.
     match tokio::fs::try_exists(&item.destination).await {
         Ok(true) => {
-            if fetch::verify_file(&item.destination, &integrity)
-                .await
-                .is_ok()
-            {
-                return Ok(match copy_asset_legacy_destinations(item).await {
-                    Ok(()) => {
-                        AssetBatchItemOutcome::Completed { downloaded: false }
-                    }
-                    Err(error) => AssetBatchItemOutcome::LocalCopyFailed {
-                        downloaded: false,
+            match fetch::verify_file(&item.destination, &integrity).await {
+                Ok(size) if size == item.size => {
+                    return Ok(
+                        match copy_asset_legacy_destinations(item).await {
+                            Ok(()) => AssetBatchItemOutcome::Completed {
+                                downloaded: false,
+                            },
+                            Err(error) => {
+                                AssetBatchItemOutcome::LocalCopyFailed {
+                                    downloaded: false,
+                                    error,
+                                }
+                            }
+                        },
+                    );
+                }
+                Ok(_) => {}
+                Err(error) if fetch::is_integrity_error(&error) => {}
+                Err(error) => {
+                    return Ok(AssetBatchItemOutcome::LocalObjectFailed {
                         error,
-                    },
-                });
+                    });
+                }
             }
         }
         Ok(false) => {}
@@ -1264,49 +1612,123 @@ async fn download_asset_item(
             return Ok(AssetBatchItemOutcome::LocalObjectFailed { error });
         }
     };
-    // Resolve the primary or lazily expanded sibling before taking the fetch
-    // permit. Shared connections reserve native capacity, so this preserves
-    // the native-then-fetch order used by every other native path.
-    let connection = connections.connection(rescue).await;
-    let fetch_permit = if apply_native_policy {
-        let Some(semaphore) = native_semaphore else {
-            return Err(crate::ErrorKind::OtherError(
-                "native asset batch is missing fetch budget".to_string(),
+    let mut current_uri = uri.clone();
+    let mut current_route = route.clone();
+    let mut redirect_count = 0;
+    let (connection, _stream_permit, _connection_stream, response, mut stream) = loop {
+        let _stream_permit = if apply_native_policy {
+            Some(
+                tokio::time::timeout(
+                    ASSET_RESOURCE_WAIT_TIMEOUT,
+                    super::h2_stream_budget::acquire_download(
+                        &current_route,
+                        None,
+                        true,
+                    ),
+                )
+                .await
+                .map_err(|_| {
+                    crate::ErrorKind::NetworkError(
+                        H2_DOWNLOAD_TIMED_OUT_WAITING_FOR_ASSET_HTTP_2_STREAM_PERMIT
+                            .to_string(),
+                    )
+                })??,
             )
-            .into());
+        } else {
+            None
         };
-        Some(fetch::acquire_fetch_permit_with_pressure(semaphore).await?)
-    } else {
-        None
-    };
-    let _stream_permit = if apply_native_policy {
-        Some(super::h2_stream_budget::acquire_asset_with_pressure(route).await?)
-    } else {
-        None
-    };
-    let _connection_stream = connection.track_stream();
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        USER_AGENT,
-        HeaderValue::from_str(&crate::launcher_user_agent())
-            .unwrap_or_else(|_| HeaderValue::from_static("Axolotl Launcher")),
-    );
-    headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        let connection =
+            connections.connection_for(&current_route, rescue).await;
+        let connection_stream = connection.track_stream();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            USER_AGENT,
+            HeaderValue::from_str(&crate::launcher_user_agent())
+                .unwrap_or_else(|_| {
+                    HeaderValue::from_static(H2_DOWNLOAD_AXOLOTL_LAUNCHER)
+                }),
+        );
+        headers.insert(
+            ACCEPT_ENCODING,
+            HeaderValue::from_static(IDENTITY_ENCODING),
+        );
 
-    let (response, mut stream) = open_stream(&connection, uri, headers).await?;
-    drop(fetch_permit);
-    if !response.status().is_success() {
-        // 301/302/303/307/308 are redirect responses that must be interpreted
-        // by the redirect-handling layer, not treated as line-level transfer
-        // failures. 304 is deliberately excluded: it is not a downloadable
-        // redirect for these objects.
-        if matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
-            return Ok(AssetBatchItemOutcome::RedirectFallback);
+        let (response, mut stream) =
+            open_stream(&connection, &current_uri, headers).await?;
+        super::native_breaker::record_response_status_failure(
+            &current_route,
+            response.status().as_u16(),
+            fetch::retry_after_headers(response.headers()),
+        );
+        if !response.status().is_redirection() {
+            break (
+                connection,
+                _stream_permit,
+                connection_stream,
+                response,
+                stream,
+            );
         }
-        return Err(crate::ErrorKind::OtherError(format!(
-            "HTTP/2 GET failed with status {}",
-            response.status()
-        ))
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            return Err(crate::ErrorKind::OtherError(format!(
+                "HTTP/2 GET failed with status {}",
+                response.status()
+            ))
+            .into());
+        }
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| {
+                crate::ErrorKind::OtherError(format!(
+                    "Redirect from {current_uri} did not include a valid Location header"
+                ))
+            })?;
+        if location.len() > MAX_REDIRECT_LOCATION_BYTES
+            || location.chars().any(char::is_control)
+        {
+            return Err(crate::ErrorKind::OtherError(format!(
+                "Redirect from {current_uri} included an unsafe Location header"
+            ))
+            .into());
+        }
+        let current_url = Url::parse(&current_uri.to_string())?;
+        let next_url =
+            retired_sources::normalize_parsed(current_url.join(location)?)?;
+        if !fetch::is_allowed_download_redirect(&next_url) {
+            return Err(crate::ErrorKind::OtherError(format!(
+                "Refusing insecure redirect from {current_url} to {next_url}"
+            ))
+            .into());
+        }
+        if redirect_count >= MAX_DOWNLOAD_REDIRECTS {
+            return Err(crate::ErrorKind::OtherError(format!(
+                "Too many redirects while downloading {}",
+                route.url
+            ))
+            .into());
+        }
+        drain_body(&mut stream).await;
+        current_uri = next_url.as_str().parse().map_err(|error| {
+            crate::ErrorKind::OtherError(format!(
+                "Invalid redirect target {next_url}: {error}"
+            ))
+        })?;
+        current_route.url = next_url.into();
+        redirect_count += 1;
+    };
+    super::native_breaker::record_response_status_failure(
+        &current_route,
+        response.status().as_u16(),
+        fetch::retry_after_headers(response.headers()),
+    );
+    if !response.status().is_success() {
+        return Err(crate::ErrorKind::HttpError {
+            status: response.status().as_u16(),
+            method: "GET".into(),
+            url: fetch::sanitize_url_for_log(&current_route.url),
+        }
         .into());
     }
 
@@ -1326,30 +1748,53 @@ async fn download_asset_item(
         let mut downloaded = 0_u64;
         let activity = super::h2_receive::H2TransferActivity::begin();
         loop {
-            let chunk =
-                super::h2_receive::receive_chunk(&mut stream, "asset").await?;
+            let chunk = super::h2_receive::receive_chunk(
+                &mut stream,
+                H2_DOWNLOAD_ASSET,
+            )
+            .await?;
             let Some(chunk) = chunk else {
                 break;
             };
-            if let Err(error) = file.write_all(&chunk).await {
+            if let Err(error) = super::local_resources::write(
+                &part_path,
+                chunk.len() as u64,
+                async {
+                    file.write_all(&chunk).await?;
+                    file.flush().await
+                },
+            )
+            .await
+            {
                 return Ok(AssetBatchItemOutcome::LocalObjectFailed {
                     error: error.into(),
                 });
             }
             hashers.update(&chunk);
             downloaded += chunk.len() as u64;
+            connection.record_bytes(chunk.len());
             activity.record_bytes(chunk.len());
             super::h2_receive::release_capacity(&mut stream, chunk.len())?;
         }
-        if let Err(error) = file.flush().await {
+        if let Err(error) =
+            super::local_resources::write(&part_path, 0, file.flush()).await
+        {
             return Ok(AssetBatchItemOutcome::LocalObjectFailed {
                 error: error.into(),
             });
         }
         drop(file);
+        drop(_stream_permit);
+        if downloaded != item.size {
+            return Err(crate::ErrorKind::OtherError(format!(
+                "Incorrect asset size: expected {}, received {downloaded}",
+                item.size
+            ))
+            .into());
+        }
         if downloaded == 0 {
             return Err(crate::ErrorKind::OtherError(
-                "downloaded asset is empty".to_string(),
+                H2_DOWNLOAD_DOWNLOADED_ASSET_IS_EMPTY.to_string(),
             )
             .into());
         }

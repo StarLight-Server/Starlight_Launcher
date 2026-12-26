@@ -189,8 +189,8 @@ onMounted(() => void load())
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
-			<span class="text-xs text-secondary">
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
+			<span class="text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.total, { count: total }) }}
 			</span>
 		</div>
@@ -199,10 +199,10 @@ onMounted(() => void load())
 			v-if="state && state.latestUrl"
 			class="flex flex-wrap items-center gap-2 rounded-xl bg-bg-raised p-3"
 		>
-			<span class="text-xs font-semibold text-contrast">
+			<span class="text-xs font-semibold text-[var(--color-text-primary)]">
 				{{ formatMessage(messages.latestUrl) }}
 			</span>
-			<code class="min-w-0 flex-1 truncate text-xs text-secondary">{{ state.latestUrl }}</code>
+			<code class="min-w-0 flex-1 truncate text-xs text-[var(--color-text-tertiary)]">{{ state.latestUrl }}</code>
 		</div>
 
 		<div class="flex flex-wrap items-center gap-2">
@@ -215,32 +215,32 @@ onMounted(() => void load())
 			/>
 			<button
 				type="button"
-				class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="mutating || loading"
 				@click="pickFile"
 			>
 				{{ formatMessage(messages.upload) }}
 			</button>
-			<label class="flex items-center gap-2 text-xs text-contrast">
+			<label class="flex items-center gap-2 text-xs text-[var(--color-text-primary)]">
 				<input v-model="forceUpdate" type="checkbox" :disabled="uploading" />
 				{{ formatMessage(messages.forceFlag) }}
 			</label>
-			<span class="text-xs text-secondary">{{ formatMessage(messages.uploadHint) }}</span>
+			<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.uploadHint) }}</span>
 		</div>
 
-		<div v-if="uploading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="uploading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.uploading) }} {{ uploadPercent }}%
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!total" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+		<p v-else-if="!total" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-2">
@@ -250,36 +250,36 @@ onMounted(() => void load())
 				class="flex flex-wrap items-center gap-3 rounded-xl bg-bg-raised p-3"
 			>
 				<div class="flex min-w-0 flex-1 flex-col">
-					<span class="truncate text-sm font-semibold text-contrast">
+					<span class="truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ release.version }}
-						<span class="text-xs font-normal text-secondary">#{{ release.id }}</span>
+						<span class="text-xs font-normal text-[var(--color-text-tertiary)]">#{{ release.id }}</span>
 					</span>
-					<span class="truncate text-xs text-secondary">
+					<span class="truncate text-xs text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.uploader) }}: {{ release.uploadedBy }} ·
 						{{ formatDateTime(release.uploadedAt) }}
 					</span>
 				</div>
 				<span
-					class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+					class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 				>
 					{{ release.channel }}
 				</span>
 				<span
 					v-if="release.forceUpdate"
-					class="shrink-0 rounded-full bg-orange px-2 py-0.5 text-[10px] font-semibold text-contrast"
+					class="shrink-0 rounded-full bg-orange px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 				>
 					{{ formatMessage(messages.forceUpdate) }}
 				</span>
 				<span
 					v-if="release.active"
-					class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-contrast"
+					class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 				>
 					{{ formatMessage(messages.active) }}
 				</span>
 				<button
 					v-if="!release.active"
 					type="button"
-					class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="mutating"
 					@click="activate(release)"
 				>
@@ -288,7 +288,7 @@ onMounted(() => void load())
 				<button
 					v-if="!release.active"
 					type="button"
-					class="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-red hover:brightness-110 active:brightness-90 disabled:cursor-not-allowed disabled:opacity-50"
+					class="flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-red hover:brightness-110 active:brightness-90 disabled:cursor-not-allowed disabled:opacity-50"
 					:disabled="mutating"
 					@click="remove(release)"
 				>
@@ -300,18 +300,18 @@ onMounted(() => void load())
 			<div class="flex items-center justify-center gap-3 pt-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="!hasPrev"
 					@click="prevPage"
 				>
 					{{ formatMessage(messages.prev) }}
 				</button>
-				<span class="text-xs text-secondary">
+				<span class="text-xs text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.page, { page }) }} / {{ pageCount }}
 				</span>
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="!hasNext"
 					@click="nextPage"
 				>

@@ -71,16 +71,16 @@ onMounted(load)
 		<div class="flex flex-wrap items-center gap-2">
 			<button
 				type="button"
-				class="flex items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+				class="flex items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="emit('back')"
 			>
 				← {{ formatMessage(messages.back) }}
 			</button>
-			<h1 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h1>
+			<h1 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h1>
 
 			<select
 				v-model="internal"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 			>
 				<option :value="false">{{ formatMessage(messages.external) }}</option>
 				<option :value="true">{{ formatMessage(messages.internal) }}</option>
@@ -89,7 +89,7 @@ onMounted(load)
 			<select
 				v-if="filteredServers.length"
 				v-model.number="serverIndex"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 			>
 				<option v-for="(server, index) in filteredServers" :key="index" :value="index">
 					{{ server.name }}
@@ -99,7 +99,7 @@ onMounted(load)
 			<select
 				v-if="selectedServer?.maps.length"
 				v-model.number="mapIndex"
-				class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+				class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 			>
 				<option v-for="(map, index) in selectedServer.maps" :key="index" :value="index">
 					{{ map.name }}
@@ -109,7 +109,7 @@ onMounted(load)
 			<button
 				v-if="selectedMap"
 				type="button"
-				class="ml-auto flex items-center gap-1 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+				class="ml-auto flex items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="openExternal"
 			>
 				<ExternalIcon class="size-3.5" />
@@ -119,15 +119,15 @@ onMounted(load)
 
 		<div
 			v-if="loading"
-			class="flex flex-1 items-center justify-center gap-2 text-sm text-secondary"
+			class="flex flex-1 items-center justify-center gap-2 text-sm text-[var(--color-text-tertiary)]"
 		>
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 flex-1 text-center text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 flex-1 text-center text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!selectedMap" class="m-0 flex-1 text-center text-sm text-secondary">
+		<p v-else-if="!selectedMap" class="m-0 flex-1 text-center text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<iframe

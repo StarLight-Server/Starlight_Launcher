@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { ref } from 'vue'
 
 import type { GcLaunchReport } from '@/helpers/instance'
@@ -9,5 +12,5 @@ import type { GcLaunchReport } from '@/helpers/instance'
 export const lastGcLaunchReport = ref<GcLaunchReport | null>(null)
 
 export function setLastGcLaunchReport(report: GcLaunchReport | null) {
-	lastGcLaunchReport.value = report
+    lastGcLaunchReport.value = report
 }

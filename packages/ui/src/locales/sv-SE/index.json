@@ -179,9 +179,6 @@
   "button.reset": {
     "defaultMessage": "Återställ"
   },
-  "button.reset-server": {
-    "defaultMessage": "Återställ server"
-  },
   "button.retry": {
     "defaultMessage": "Försök igen"
   },
@@ -455,9 +452,6 @@
   "creation-flow.button.import-instances": {
     "defaultMessage": "Importera {count, plural, one {# instans} other {# instanser}}"
   },
-  "creation-flow.button.setup-server": {
-    "defaultMessage": "Initiera server"
-  },
   "creation-flow.modal.custom-setup.game-version.placeholder": {
     "defaultMessage": "Välj spelversion"
   },
@@ -686,9 +680,6 @@
   "files.navbar.search-files": {
     "defaultMessage": "Sök filer"
   },
-  "files.navbar.upload-from-zip": {
-    "defaultMessage": "Ladda upp .zip-fil"
-  },
   "files.rename-modal.header": {
     "defaultMessage": "Ändra namn på {name}"
   },
@@ -730,27 +721,6 @@
   },
   "files.validation.name-required": {
     "defaultMessage": "Namn krävs."
-  },
-  "files.zip-url-modal.error-url-invalid": {
-    "defaultMessage": "URL måste vara giltig."
-  },
-  "files.zip-url-modal.error-url-required": {
-    "defaultMessage": "Länk krävs."
-  },
-  "files.zip-url-modal.install-button": {
-    "defaultMessage": "Installera"
-  },
-  "files.zip-url-modal.install-failed-title": {
-    "defaultMessage": "Installation misslyckades"
-  },
-  "files.zip-url-modal.step-copy-title": {
-    "defaultMessage": "Kopiera URL"
-  },
-  "files.zip-url-modal.step-select-title": {
-    "defaultMessage": "Välj en version"
-  },
-  "files.zip-url-modal.unknown-error": {
-    "defaultMessage": "Ett okänt fel inträffade"
   },
   "form.label.address-line": {
     "defaultMessage": "Adresslinje"
@@ -868,18 +838,6 @@
   },
   "header.category.resolutions": {
     "defaultMessage": "Kvalitet"
-  },
-  "icon-select.edit": {
-    "defaultMessage": "Redigera-ikon"
-  },
-  "icon-select.remove": {
-    "defaultMessage": "Ta bort ikon"
-  },
-  "icon-select.replace": {
-    "defaultMessage": "Ersätt ikon"
-  },
-  "icon-select.select": {
-    "defaultMessage": "Välj ikon"
   },
   "input.search-version.placeholder": {
     "defaultMessage": "Sök efter version..."
@@ -1057,24 +1015,6 @@
   },
   "instances.content-install.select-icon": {
     "defaultMessage": "Välj ikon"
-  },
-  "instances.modpack-content-modal.empty-description": {
-    "defaultMessage": "Modpaketet innehåller inget ytterligare innehåll."
-  },
-  "instances.modpack-content-modal.empty-title": {
-    "defaultMessage": "Inget innehåll hittades"
-  },
-  "instances.modpack-content-modal.header": {
-    "defaultMessage": "Modpaketets innehåll"
-  },
-  "instances.modpack-content-modal.loading": {
-    "defaultMessage": "Laddar innehåll..."
-  },
-  "instances.modpack-content-modal.no-results": {
-    "defaultMessage": "Inga projekt matchar din sökning."
-  },
-  "instances.modpack-content-modal.search-placeholder": {
-    "defaultMessage": "Sök genom {count, number} projekt"
   },
   "instances.updater-modal.badge.current": {
     "defaultMessage": "Nuvarande"
@@ -1442,102 +1382,6 @@
   "locale.zh-TW": {
     "defaultMessage": "Kinesiska (Traditionell)"
   },
-  "markdown-editor.error-label": {
-    "defaultMessage": "Fel"
-  },
-  "markdown-editor.image-modal.description-field.placeholder": {
-    "defaultMessage": "Beskriv bilden..."
-  },
-  "markdown-editor.image-modal.description-field.title": {
-    "defaultMessage": "Beskrivning (alternativ text)"
-  },
-  "markdown-editor.image-modal.upload-mode.link": {
-    "defaultMessage": "Länk"
-  },
-  "markdown-editor.image-modal.upload-mode.upload": {
-    "defaultMessage": "Ladda upp"
-  },
-  "markdown-editor.image-modal.upload.prompt": {
-    "defaultMessage": "Dra och släpp för att ladda upp eller klicka för att välja fil"
-  },
-  "markdown-editor.link-modal.label-field.title": {
-    "defaultMessage": "Etikett"
-  },
-  "markdown-editor.max-length.unlimited": {
-    "defaultMessage": "Obegränsad"
-  },
-  "markdown-editor.max-length.value": {
-    "defaultMessage": "{currentLength}/{maxLength}"
-  },
-  "markdown-editor.placeholder": {
-    "defaultMessage": "Skriv något..."
-  },
-  "markdown-editor.preview-label": {
-    "defaultMessage": "Förhandsvisa"
-  },
-  "markdown-editor.preview-toggle.label": {
-    "defaultMessage": "Förhandsvisa"
-  },
-  "markdown-editor.toolbar.bold": {
-    "defaultMessage": "Fetstil"
-  },
-  "markdown-editor.toolbar.bulleted-list": {
-    "defaultMessage": "Punktlista"
-  },
-  "markdown-editor.toolbar.code": {
-    "defaultMessage": "Kod"
-  },
-  "markdown-editor.toolbar.heading-1": {
-    "defaultMessage": "Rubrik 1"
-  },
-  "markdown-editor.toolbar.heading-2": {
-    "defaultMessage": "Rubrik 2"
-  },
-  "markdown-editor.toolbar.heading-3": {
-    "defaultMessage": "Rubrik 3"
-  },
-  "markdown-editor.toolbar.image": {
-    "defaultMessage": "Bild"
-  },
-  "markdown-editor.toolbar.italic": {
-    "defaultMessage": "Kursiv"
-  },
-  "markdown-editor.toolbar.link": {
-    "defaultMessage": "Länk"
-  },
-  "markdown-editor.toolbar.ordered-list": {
-    "defaultMessage": "Ordnad lista"
-  },
-  "markdown-editor.toolbar.quote": {
-    "defaultMessage": "Citat"
-  },
-  "markdown-editor.toolbar.spoiler": {
-    "defaultMessage": "Spoiler"
-  },
-  "markdown-editor.toolbar.strikethrough": {
-    "defaultMessage": "Genomstruken"
-  },
-  "markdown-editor.toolbar.video": {
-    "defaultMessage": "Video"
-  },
-  "markdown-editor.upload-error.no-file": {
-    "defaultMessage": "Ingen fil försågs"
-  },
-  "markdown-editor.url-label": {
-    "defaultMessage": "URL"
-  },
-  "markdown-editor.url-validation-error.blocked-domain": {
-    "defaultMessage": "Ogiltig URL. Denna domän är inte tillåten."
-  },
-  "markdown-editor.url-validation-error.malformed": {
-    "defaultMessage": "Ogiltig URL. Se till att URL:en är rätt formaterad."
-  },
-  "markdown-editor.url-validation-error.unsupported-protocol": {
-    "defaultMessage": "Ej stött protokoll. Använd HTTP eller HTTPS."
-  },
-  "markdown-editor.video-embed.title": {
-    "defaultMessage": "YouTube videospelare"
-  },
   "modal.open-in-app.benefit.install": {
     "defaultMessage": "Installera krävt innehåll automatiskt"
   },
@@ -1621,24 +1465,6 @@
   },
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "Kopiera kod till urklipp"
-  },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "Klient"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "Klient och server"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "Klient eller server"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "Server"
-  },
-  "omorphia.component.environment-indicator.label.type": {
-    "defaultMessage": "En {type}"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "Ostöttad"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -2375,17 +2201,8 @@
   "search.server_content_type.vanilla": {
     "defaultMessage": "Vanilla"
   },
-  "servers.notice.dismiss": {
-    "defaultMessage": "Avvisa"
-  },
   "servers.notice.dismissable": {
     "defaultMessage": "Kan avvisas"
-  },
-  "servers.notice.heading.attention": {
-    "defaultMessage": "Uppmärksamhet"
-  },
-  "servers.notice.heading.info": {
-    "defaultMessage": "Info"
   },
   "servers.notice.level.critical.name": {
     "defaultMessage": "Kritisk"
@@ -2456,29 +2273,14 @@
   "settings.display.theme.title": {
     "defaultMessage": "Färgtema"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "Standardspråk"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "Sökresultat"
-  },
   "settings.language.description": {
     "defaultMessage": "Välj språk för {platform}n. Översättningar görs av volontärer <crowdin-link>på Crowdin</crowdin-link>."
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "Sök efter ett språk..."
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "{matches, plural, =0 {Inga språk matchar} other {# språk matchar}} din sökning."
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "Inget språk matchar din sökning."
-  },
   "settings.language.platform.app": {
     "defaultMessage": "app"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "webbsida"
   },
   "settings.language.title": {
     "defaultMessage": "Språk"
@@ -2887,8 +2689,5 @@
   },
   "tag.loader.waterfall": {
     "defaultMessage": "Waterfall"
-  },
-  "ui.component.unsaved-changes-popup.body": {
-    "defaultMessage": "Du har osparade ändringar."
   }
 }

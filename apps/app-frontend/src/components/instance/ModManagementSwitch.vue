@@ -10,7 +10,7 @@
 			aria-hidden="true"
 		/>
 		<button
-			class="flex-1 cursor-pointer border-0 bg-transparent px-4 py-2.5 font-semibold text-base aria-pressed:text-contrast"
+			class="flex-1 cursor-pointer border-0 bg-transparent px-4 py-2.5 font-semibold text-base aria-pressed:text-[var(--color-text-primary)]"
 			type="button"
 			:aria-pressed="selected === 'mods'"
 			@click="select('mods')"
@@ -18,7 +18,7 @@
 			{{ formatMessage(messages.mods) }}
 		</button>
 		<button
-			class="flex-1 cursor-pointer border-0 bg-transparent px-4 py-2.5 font-semibold text-base aria-pressed:text-contrast"
+			class="flex-1 cursor-pointer border-0 bg-transparent px-4 py-2.5 font-semibold text-base aria-pressed:text-[var(--color-text-primary)]"
 			type="button"
 			:aria-pressed="selected === 'packs'"
 			@click="select('packs')"

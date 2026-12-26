@@ -310,13 +310,13 @@ onMounted(async () => {
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
-			<span class="text-xs text-secondary">
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
+			<span class="text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.total, { count: total }) }}
 			</span>
 			<button
 				type="button"
-				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="openCreate"
 			>
 				{{ formatMessage(messages.addItem) }}
@@ -325,7 +325,7 @@ onMounted(async () => {
 
 		<div class="flex min-h-0 gap-4">
 			<aside class="flex w-56 shrink-0 flex-col gap-2">
-				<span class="text-xs font-bold tracking-wide text-secondary uppercase">
+				<span class="text-xs font-bold tracking-wide text-[var(--color-text-tertiary)] uppercase">
 					{{ formatMessage(messages.categories) }}
 				</span>
 				<button
@@ -333,8 +333,8 @@ onMounted(async () => {
 					class="rounded-lg px-2 py-1.5 text-left text-xs font-semibold"
 					:class="
 						activeCategory === ''
-							? 'bg-brand text-contrast'
-							: 'text-secondary hover:bg-button-bg hover:text-contrast'
+							? 'bg-brand text-[var(--color-text-primary)]'
+							: 'text-[var(--color-text-tertiary)] hover:bg-surface-4 hover:text-[var(--color-text-primary)]'
 					"
 					@click="selectCategory('')"
 				>
@@ -346,8 +346,8 @@ onMounted(async () => {
 						class="min-w-0 flex-1 truncate rounded-lg px-2 py-1.5 text-left text-xs font-semibold"
 						:class="
 							activeCategory === category.name
-								? 'bg-brand text-contrast'
-								: 'text-secondary hover:bg-button-bg hover:text-contrast'
+								? 'bg-brand text-[var(--color-text-primary)]'
+								: 'text-[var(--color-text-tertiary)] hover:bg-surface-4 hover:text-[var(--color-text-primary)]'
 						"
 						@click="selectCategory(category.name)"
 					>
@@ -355,7 +355,7 @@ onMounted(async () => {
 					</button>
 					<button
 						type="button"
-						class="shrink-0 rounded px-1 text-[10px] text-secondary hover:text-red"
+						class="shrink-0 rounded px-1 text-[10px] text-[var(--color-text-tertiary)] hover:text-red"
 						:disabled="categoryWorking"
 						@click="removeCategory(category)"
 					>
@@ -367,12 +367,12 @@ onMounted(async () => {
 						v-model="newCategoryName"
 						type="text"
 						:placeholder="formatMessage(messages.categoryName)"
-						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 						@keyup.enter="addCategory"
 					/>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-2 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="categoryWorking || !newCategoryName.trim()"
 						@click="addCategory"
 					>
@@ -382,14 +382,14 @@ onMounted(async () => {
 			</aside>
 
 			<div class="flex min-w-0 flex-1 flex-col gap-2">
-				<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+				<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 					<SpinnerIcon class="size-4 animate-spin" />
 					{{ formatMessage(messages.loading) }}
 				</div>
-				<p v-else-if="failed" class="m-0 text-sm text-secondary">
+				<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.failed) }}
 				</p>
-				<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+				<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.empty) }}
 				</p>
 				<div v-else class="flex flex-col gap-2">
@@ -399,35 +399,35 @@ onMounted(async () => {
 						class="flex flex-col gap-2 rounded-xl bg-bg-raised p-3"
 					>
 						<div class="flex flex-wrap items-center gap-2">
-							<span class="shrink-0 text-xs text-secondary">#{{ item.id }}</span>
-							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+							<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">#{{ item.id }}</span>
+							<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 								{{ item.filename }}
 							</span>
 							<span
 								v-for="s in item.status"
 								:key="s"
-								class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+								class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 							>
 								{{ s }}
 							</span>
-							<span class="shrink-0 text-xs text-secondary">
+							<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">
 								{{ formatMessage(messages.uploader, { name: item.uploader }) }}
 							</span>
 						</div>
-						<div v-if="item.description" class="text-xs text-secondary">
+						<div v-if="item.description" class="text-xs text-[var(--color-text-tertiary)]">
 							{{ item.description }}
 						</div>
 						<div class="flex flex-wrap gap-1">
 							<span
 								v-for="route in item.routes"
 								:key="route.url"
-								class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-secondary"
+								class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-[var(--color-text-tertiary)]"
 							>
 								{{ route.name ? route.name + ': ' : '' }}{{ route.url }}
 							</span>
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
-							<span class="text-xs text-secondary">
+							<span class="text-xs text-[var(--color-text-tertiary)]">
 								{{ formatMessage(messages.bindCategory) }}:
 							</span>
 							<button
@@ -437,8 +437,8 @@ onMounted(async () => {
 								class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
 								:class="
 									item.category.includes(category.name)
-										? 'bg-brand text-contrast'
-										: 'bg-button-bg text-secondary hover:text-contrast'
+										? 'bg-brand text-[var(--color-text-primary)]'
+										: 'bg-surface-4 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]'
 								"
 								@click="toggleItemCategory(item, category)"
 							>
@@ -448,14 +448,14 @@ onMounted(async () => {
 						<div class="flex flex-wrap gap-2">
 							<button
 								type="button"
-								class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+								class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 								@click="openEdit(item)"
 							>
 								{{ formatMessage(messages.edit) }}
 							</button>
 							<button
 								type="button"
-								class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+								class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 								:disabled="deletingId !== null"
 								@click="remove(item)"
 							>
@@ -472,29 +472,29 @@ onMounted(async () => {
 			class="flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4"
 		>
 			<label class="flex flex-col gap-1">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.filename) }}
 				</span>
 				<input
 					v-model="form.filename"
 					type="text"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.description) }}
 				</span>
 				<textarea
 					v-model="form.description"
 					rows="3"
-					class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+					class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 			</label>
 
 			<div class="flex flex-col gap-1">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.statuses) }}
 				</span>
 				<div class="flex flex-wrap gap-2">
@@ -505,8 +505,8 @@ onMounted(async () => {
 						class="rounded-full px-3 py-1 text-xs font-semibold"
 						:class="
 							form.status.includes(status)
-								? 'bg-brand text-contrast'
-								: 'bg-button-bg text-secondary'
+								? 'bg-brand text-[var(--color-text-primary)]'
+								: 'bg-surface-4 text-[var(--color-text-tertiary)]'
 						"
 						@click="toggleStatus(status)"
 					>
@@ -516,7 +516,7 @@ onMounted(async () => {
 			</div>
 
 			<div class="flex flex-col gap-2">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.routes) }}
 				</span>
 				<div
@@ -528,17 +528,17 @@ onMounted(async () => {
 						v-model="route.name"
 						type="text"
 						:placeholder="formatMessage(messages.routeName)"
-						class="w-32 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+						class="w-32 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 					<input
 						v-model="route.url"
 						type="text"
 						:placeholder="formatMessage(messages.routeUrl)"
-						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+						class="min-w-0 flex-1 rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-2 py-1 text-[10px] font-semibold text-secondary hover:text-red disabled:opacity-50"
+						class="shrink-0 rounded-full bg-surface-4 px-2 py-1 text-[10px] font-semibold text-[var(--color-text-tertiary)] hover:text-red disabled:opacity-50"
 						:disabled="form.routes.length <= 1"
 						@click="removeRouteRow(idx)"
 					>
@@ -547,7 +547,7 @@ onMounted(async () => {
 				</div>
 				<button
 					type="button"
-					class="w-fit rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-secondary hover:brightness-110"
+					class="w-fit rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-tertiary)] hover:brightness-110"
 					@click="addRouteRow"
 				>
 					{{ formatMessage(messages.addRoute) }}
@@ -557,14 +557,14 @@ onMounted(async () => {
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="closeEditor"
 				>
 					{{ formatMessage(messages.cancel) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSave"
 					@click="save"
 				>

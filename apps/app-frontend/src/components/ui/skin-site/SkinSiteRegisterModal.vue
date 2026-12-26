@@ -204,23 +204,23 @@ defineExpose({ show })
 
 <template>
 	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="reset">
-		<div v-if="!loadingCondition && !registerAllowed" class="text-secondary">
+		<div v-if="!loadingCondition && !registerAllowed" class="text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.closed) }}
 		</div>
 
 		<div v-else class="flex flex-col gap-4">
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.email) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.email) }}</span>
 				<StyledInput v-model="email" type="email" autocomplete="email" />
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.code) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.code) }}</span>
 				<div class="flex gap-2">
 					<StyledInput v-model="code" type="text" class="flex-1" :maxlength="6" />
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-button-bg px-4 text-sm font-semibold text-contrast disabled:opacity-50"
+						class="shrink-0 rounded-full bg-surface-4 px-4 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 						:disabled="!canSendCode"
 						@click="sendCode"
 					>
@@ -236,13 +236,13 @@ defineExpose({ show })
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.password) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.password) }}</span>
 				<StyledInput v-model="password" type="password" autocomplete="new-password" />
-				<span class="text-xs text-secondary">{{ formatMessage(messages.passwordHint) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.passwordHint) }}</span>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{
+				<span class="font-semibold text-[var(--color-text-primary)]">{{
 					formatMessage(messages.repeatPassword)
 				}}</span>
 				<StyledInput v-model="repeatPassword" type="password" autocomplete="new-password" />
@@ -252,14 +252,14 @@ defineExpose({ show })
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.qq) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.qq) }}</span>
 				<StyledInput v-model="qq" type="text" inputmode="numeric" />
 			</label>
 
 			<label v-if="inviteRequired" class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.inviteCode) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.inviteCode) }}</span>
 				<StyledInput v-model="inviteCode" type="text" />
-				<span class="text-xs text-secondary">{{ formatMessage(messages.inviteRequired) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.inviteRequired) }}</span>
 			</label>
 		</div>
 
@@ -267,14 +267,14 @@ defineExpose({ show })
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full px-4 py-2 text-secondary hover:bg-button-bg"
+					class="rounded-full px-4 py-2 text-[var(--color-text-tertiary)] hover:bg-surface-4"
 					@click="cancel"
 				>
 					{{ formatMessage(commonMessages.cancelButton) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 font-semibold text-contrast disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSubmit"
 					@click="beginRegister"
 				>

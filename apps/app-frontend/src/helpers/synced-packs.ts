@@ -1,83 +1,91 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import type { ContentItem } from '@modrinth/ui'
 import { queryOptions } from '@tanstack/vue-query'
-import { invoke } from '@tauri-apps/api/core'
+
+import { invoke } from '@/helpers/invoke'
 
 import { adaptContentItems, isSyncedOptionAvailable } from './instance'
 
 export type SyncedPackType = 'resourcepack' | 'datapack'
+export type DesyncServerMode = 'KeepInOtherInstances' | 'RemoveFromOtherInstances'
 export type SyncedPackAction = 'enable' | 'disable'
 
-export type DesyncServerMode = 'keep_in_other_instances' | 'remove_from_other_instances'
-
 export function isSyncedPackTypeAvailable(projectType: ContentItem['project_type']): boolean {
-	return (
-		['resourcepack', 'datapack'].includes(projectType) &&
-		isSyncedOptionAvailable(projectType === 'resourcepack' ? 'resource_packs' : 'data_packs')
-	)
+    return (
+        ['resourcepack', 'datapack'].includes(projectType) &&
+        isSyncedOptionAvailable(projectType === 'resourcepack' ? 'resource_packs' : 'data_packs')
+    )
 }
 
 export interface PackSyncPreview {
-	pack: ContentItem
-	instances: {
-		instance_id: string
-		name: string
-		game_version: string
-		compatible: boolean
-		participating: boolean
-	}[]
+    pack: ContentItem
+    instances: {
+        instance_id: string
+        name: string
+        game_version: string
+        compatible: boolean
+        participating: boolean
+    }[]
 }
 
 export const syncedPackKeys = {
-	all: ['synced-packs'] as const,
-	list: (type: SyncedPackType) => ['synced-packs', 'list', type] as const,
+    all: ['synced-packs'] as const,
+    list: (type: SyncedPackType) => ['synced-packs', 'list', type] as const,
 }
 
 export function syncedPackQueryOptions(type: SyncedPackType) {
-	return queryOptions({
-		queryKey: syncedPackKeys.list(type),
-		queryFn: () => list_synced_packs(type),
-		enabled: isSyncedPackTypeAvailable(type),
-	})
+    return queryOptions({
+        queryKey: syncedPackKeys.list(type),
+        queryFn: () => list_synced_packs(type),
+        enabled: isSyncedPackTypeAvailable(type),
+    })
 }
 
 export async function list_synced_packs(projectType: SyncedPackType): Promise<ContentItem[]> {
-	const items = await invoke<ContentItem[]>('plugin:instance|instance_list_synced_packs', {
-		projectType,
-	})
-	return adaptContentItems(items).map((item) => ({ ...item, external: !item.project }))
+    const items = await invoke<ContentItem[]>('plugin:instance|instance_list_synced_packs', {
+        projectType,
+    })
+    return adaptContentItems(items).map((item) => ({ ...item, external: !item.project }))
 }
 
 export function get_pack_sync_preview(
-	instanceId: string,
-	projectPath: string,
+    instanceId: string,
+    projectPath: string,
 ): Promise<PackSyncPreview> {
-	return invoke('plugin:instance|instance_get_pack_sync_preview', { instanceId, projectPath })
+    return invoke('plugin:instance|instance_get_pack_sync_preview', { instanceId, projectPath })
 }
 
 export function sync_pack(instanceId: string, projectPath: string): Promise<void> {
-	return invoke('plugin:instance|instance_sync_pack', { instanceId, projectPath })
+    return invoke('plugin:instance|instance_sync_pack', { instanceId, projectPath })
 }
 
 export function desync_pack(
-	instanceId: string,
-	packId: string,
-	mode: DesyncServerMode,
+    instanceId: string,
+    packId: string,
+    mode: DesyncServerMode,
 ): Promise<void> {
-	return invoke('plugin:instance|instance_desync_pack', { instanceId, packId, mode })
+    return invoke('plugin:instance|instance_desync_pack', { instanceId, packId, mode })
 }
 
 export function upload_synced_pack(
-	path: string,
-	projectType: SyncedPackType,
-	gameVersions: string[],
+    path: string,
+    projectType: SyncedPackType,
+    gameVersions: string[],
 ): Promise<void> {
-	return invoke('plugin:instance|instance_upload_synced_pack', { path, projectType, gameVersions })
+    return invoke('plugin:instance|instance_upload_synced_pack', {
+        path,
+        projectType,
+        gameVersions,
+    })
 }
 
 export function set_synced_pack_enabled(packId: string, enabled: boolean): Promise<void> {
-	return invoke('plugin:instance|instance_set_synced_pack_enabled', { packId, enabled })
+    return invoke('plugin:instance|instance_set_synced_pack_enabled', { packId, enabled })
 }
 
 export function remove_synced_pack(packId: string): Promise<void> {
-	return invoke('plugin:instance|instance_remove_synced_pack', { packId })
+    return invoke('plugin:instance|instance_remove_synced_pack', { packId })
 }

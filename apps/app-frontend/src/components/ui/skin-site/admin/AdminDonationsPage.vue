@@ -202,10 +202,10 @@ onMounted(() => void load(true))
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 			<button
 				type="button"
-				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+				class="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 				@click="openCreate"
 			>
 				{{ formatMessage(messages.create) }}
@@ -214,23 +214,23 @@ onMounted(() => void load(true))
 
 		<div v-if="summary" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.totalAmount) }}</span>
-				<span class="text-xl font-bold text-contrast">{{ summary.totalAmount }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.totalAmount) }}</span>
+				<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ summary.totalAmount }}</span>
 			</div>
 			<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-				<span class="text-xs text-secondary">{{ formatMessage(messages.donorCount) }}</span>
-				<span class="text-xl font-bold text-contrast">{{ summary.donorCount }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.donorCount) }}</span>
+				<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ summary.donorCount }}</span>
 			</div>
 		</div>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
-		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+		<p v-else-if="!items.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.empty) }}
 		</p>
 		<div v-else class="flex flex-col gap-2">
@@ -239,39 +239,39 @@ onMounted(() => void load(true))
 				:key="entry.donor.id"
 				class="flex flex-wrap items-center gap-3 rounded-xl bg-bg-raised p-3"
 			>
-				<span class="shrink-0 text-xs text-secondary">#{{ entry.donor.rank }}</span>
+				<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">#{{ entry.donor.rank }}</span>
 				<div class="flex min-w-0 flex-1 flex-col">
-					<span class="truncate text-sm font-semibold text-contrast">
+					<span class="truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ entry.donor.username }}
 					</span>
-					<span class="truncate text-xs text-secondary">
+					<span class="truncate text-xs text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.updatedAt) }}:
 						{{ formatDateTime(entry.updatedAt) }}
 					</span>
 				</div>
-				<span class="shrink-0 text-sm font-bold text-contrast">{{ entry.donor.amount }}</span>
+				<span class="shrink-0 text-sm font-bold text-[var(--color-text-primary)]">{{ entry.donor.amount }}</span>
 				<span
 					v-if="entry.external"
-					class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+					class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 				>
 					{{ formatMessage(messages.external) }}
 				</span>
 				<span
 					v-else
-					class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-contrast"
+					class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 				>
 					{{ formatMessage(messages.linked) }}
 				</span>
 				<button
 					type="button"
-					class="shrink-0 rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+					class="shrink-0 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="openEdit(entry)"
 				>
 					{{ formatMessage(messages.edit) }}
 				</button>
 				<button
 					type="button"
-					class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="deletingId !== null"
 					@click="remove(entry)"
 				>
@@ -282,7 +282,7 @@ onMounted(() => void load(true))
 			<button
 				v-if="hasMore"
 				type="button"
-				class="w-fit self-center rounded-full bg-button-bg px-4 py-2 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+				class="w-fit self-center rounded-full bg-surface-4 px-4 py-2 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 				:disabled="loadingMore"
 				@click="loadMore"
 			>
@@ -295,66 +295,66 @@ onMounted(() => void load(true))
 			class="flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4"
 		>
 			<label class="flex flex-col gap-1">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.amountField) }}
 				</span>
 				<input
 					v-model="form.amount"
 					type="text"
 					inputmode="decimal"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="text-sm font-semibold text-contrast">
+				<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.displayName) }}
 				</span>
 				<input
 					v-model="form.displayName"
 					type="text"
-					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+					class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 			</label>
 
 			<template v-if="editingId === null">
 				<label class="flex flex-col gap-1">
-					<span class="text-sm font-semibold text-contrast">
+					<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ formatMessage(messages.userUuid) }}
 					</span>
 					<input
 						v-model="form.userUuid"
 						type="text"
-						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 				</label>
 				<label class="flex flex-col gap-1">
-					<span class="text-sm font-semibold text-contrast">
+					<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ formatMessage(messages.qq) }}
 					</span>
 					<input
 						v-model="form.qq"
 						type="text"
-						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 				</label>
 			</template>
 			<label v-else class="flex items-center gap-2">
 				<input v-model="form.appendMode" type="checkbox" />
-				<span class="text-sm text-contrast">{{ formatMessage(messages.appendMode) }}</span>
+				<span class="text-sm text-[var(--color-text-primary)]">{{ formatMessage(messages.appendMode) }}</span>
 			</label>
 
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="closeEditor"
 				>
 					{{ formatMessage(messages.cancel) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSave"
 					@click="save"
 				>

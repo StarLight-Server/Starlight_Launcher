@@ -97,7 +97,7 @@ defineExpose({ show })
 <template>
 	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="resetState">
 		<div class="flex flex-col items-center gap-6">
-			<p class="m-0 text-center text-secondary">{{ formatMessage(messages.subtitle) }}</p>
+			<p class="m-0 text-center text-[var(--color-text-tertiary)]">{{ formatMessage(messages.subtitle) }}</p>
 
 			<div class="captcha-ring rounded-full p-1 shadow-lg">
 				<div
@@ -113,7 +113,7 @@ defineExpose({ show })
 					/>
 					<div
 						v-else
-						class="flex size-full items-center justify-center text-center text-sm text-secondary"
+						class="flex size-full items-center justify-center text-center text-sm text-[var(--color-text-tertiary)]"
 					>
 						{{ formatMessage(messages.loading) }}
 					</div>
@@ -133,7 +133,7 @@ defineExpose({ show })
 					:style="{ '--captcha-progress': `${(degree / 360) * 100}%` }"
 					:disabled="loading || submitting"
 				/>
-				<div aria-hidden="true" class="mx-3 mt-2 flex justify-between text-xs text-secondary">
+				<div aria-hidden="true" class="mx-3 mt-2 flex justify-between text-xs text-[var(--color-text-tertiary)]">
 					<span>0°</span>
 					<span>90°</span>
 					<span>180°</span>
@@ -147,14 +147,14 @@ defineExpose({ show })
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full px-4 py-2 text-secondary hover:bg-button-bg"
+					class="rounded-full px-4 py-2 text-[var(--color-text-tertiary)] hover:bg-surface-4"
 					@click="cancel"
 				>
 					{{ formatMessage(commonMessages.cancelButton) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 font-semibold text-contrast"
+					class="rounded-full bg-brand px-4 py-2 font-semibold text-[var(--color-text-primary)]"
 					:disabled="loading || submitting || !image"
 					@click="submit"
 				>
@@ -171,6 +171,7 @@ defineExpose({ show })
 }
 
 .captcha-slider {
+	--captcha-progress: 0%;
 	-webkit-appearance: none;
 	appearance: none;
 	display: block;

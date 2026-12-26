@@ -1,15 +1,15 @@
 use super::*;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 /// Keep the shared state available for the entire test process. A failed
 /// initialization must fail the fixture instead of waiting in State::get.
 pub(crate) async fn global_state() -> Arc<State> {
-    static ROOT: LazyLock<tempfile::TempDir> =
-        LazyLock::new(|| tempfile::tempdir().unwrap());
+    static ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
     if let Some(state) = LAUNCHER_STATE.get() {
         return Arc::clone(state);
     }
-    State::init_for_test(ROOT.path().to_string_lossy().into_owned())
+    let root = ROOT.get_or_init(|| tempfile::tempdir().unwrap());
+    State::init_for_test(root.path().to_string_lossy().into_owned())
         .await
         .expect("failed to initialize test launcher state")
 }

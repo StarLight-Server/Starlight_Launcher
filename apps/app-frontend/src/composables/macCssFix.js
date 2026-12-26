@@ -1,21 +1,24 @@
-import { invoke } from '@tauri-apps/api/core'
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
 
 import cssContent from '@/assets/stylesheets/macFix.css?inline'
+import { invoke } from '@/helpers/invoke'
 
 export async function useCheckDisableMouseover() {
-	try {
-		// Fetch the CSS content from the Rust backend
-		let should_disable_mouseover = await invoke('plugin:utils|should_disable_mouseover')
+    try {
+        // Fetch the CSS content from the Rust backend
+        let should_disable_mouseover = await invoke('plugin:utils|should_disable_mouseover')
 
-		if (should_disable_mouseover) {
-			// Create a style element and set its content
-			const styleElement = document.createElement('style')
-			styleElement.innerHTML = cssContent
+        if (should_disable_mouseover) {
+            // Create a style element and set its content
+            const styleElement = document.createElement('style')
+            styleElement.innerHTML = cssContent
 
-			// Append the style element to the document's head
-			document.head.appendChild(styleElement)
-		}
-	} catch (error) {
-		console.error('Error checking OS version from Rust backend', error)
-	}
+            // Append the style element to the document's head
+            document.head.appendChild(styleElement)
+        }
+    } catch (error) {
+        console.error('Error checking OS version from Rust backend', error)
+    }
 }

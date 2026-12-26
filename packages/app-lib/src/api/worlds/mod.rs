@@ -1,13 +1,17 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::data::ModLoader;
 use crate::event::InstancePayloadType;
 use crate::event::emit::emit_instance;
-use crate::instance::get_full_path;
 use crate::launcher::get_loader_version_from_profile;
+use crate::launcher::instance_runtime::InstanceRuntimeAdapter;
 use crate::server_address::{parse_server_address, resolve_server_address};
 use crate::state::attached_world_data::AttachedWorldData;
-use crate::state::{
-    InstanceInstallStage, attached_world_data, server_join_log,
-};
+use crate::state::store::Collection as _;
+use crate::state::user_state::joins::{InstanceJoins, JoinLog};
+use crate::state::{InstanceInstallStage, attached_world_data};
 use crate::util::protocol_version::OLD_PROTOCOL_VERSIONS;
 pub use crate::util::protocol_version::ProtocolVersion;
 
@@ -33,6 +37,7 @@ use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -41,6 +46,32 @@ use tokio::io::AsyncWriteExt;
 use tokio::task::JoinSet;
 use tokio_util::compat::FuturesAsyncWriteCompatExt;
 use url::Url;
+
+static SERVER_LIST_WRITE: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
+
+/// The visible fields at a server-list index when the caller read it. Checked
+/// mutations reject stale indexes while holding the launcher's list-write lock.
+pub struct ServerEntryExpectation {
+    pub name: String,
+    pub address: String,
+    pub pack_status: ServerPackStatus,
+}
+
+fn check_server_entry(
+    server: &servers_data::ServerData,
+    expected: Option<&ServerEntryExpectation>,
+) -> Result<()> {
+    if expected.is_some_and(|expected| {
+        server.name != expected.name
+            || server.ip != expected.address
+            || server.accept_textures
+                != Option::<bool>::from(expected.pack_status)
+    }) {
+        return Err(ErrorKind::InputError("Server list changed; refresh the entry before editing or removing it".into()).into());
+    }
+    Ok(())
+}
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
 pub struct WorldWithInstance {
@@ -199,26 +230,27 @@ pub async fn get_recent_worlds(
     limit: usize,
     display_statuses: EnumSet<DisplayStatus>,
 ) -> Result<Vec<WorldWithInstance>> {
+    if limit == 0 || display_statuses.is_empty() {
+        return Ok(Vec::new());
+    }
     let state = State::get().await?;
 
-    let mut instances = crate::state::list_instances(&state.pool).await?;
-    instances.sort_by_key(|x| Reverse(x.instance.last_played));
+    let instances = crate::state::list_instances(&state.pool).await?;
 
     let mut result = Vec::with_capacity(limit.min(256));
 
-    let mut least_recent_time = None;
     for instance in instances {
-        if result.len() >= limit
-            && instance.instance.last_played < least_recent_time
-        {
-            break;
-        }
         let instance_id = &instance.instance.id;
-        let instance_dir =
-            state.directories.instance_game_dir(&instance.instance);
+        // Other launchers can update world timestamps without updating our
+        // instance timestamp, so every instance must be considered.
         let instance_worlds =
-            get_all_worlds_in_instance(instance_id, &instance_dir).await;
+            get_worlds_for_instance(&instance.instance, &state).await;
         if let Err(e) = instance_worlds {
+            if matches!(e.raw.as_ref(), ErrorKind::IOError(error)
+                if error.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
             tracing::error!(
                 "Failed to get worlds for instance {}: {}",
                 instance_id,
@@ -227,16 +259,8 @@ pub async fn get_recent_worlds(
             continue;
         }
         for world in instance_worlds? {
-            let is_older = least_recent_time.is_none()
-                || world.last_played < least_recent_time;
-            if result.len() >= limit && is_older {
-                continue;
-            }
             if !display_statuses.contains(world.display_status) {
                 continue;
-            }
-            if is_older {
-                least_recent_time = world.last_played;
             }
             result.push(WorldWithInstance {
                 instance_id: instance_id.clone(),
@@ -249,9 +273,7 @@ pub async fn get_recent_worlds(
         }
     }
 
-    if result.len() <= limit {
-        result.sort_by_key(|x| Reverse(x.world.last_played));
-    }
+    result.sort_by_key(|x| Reverse(x.world.last_played));
     Ok(result)
 }
 
@@ -261,8 +283,21 @@ pub async fn get_favorite_worlds() -> Result<Vec<WorldWithInstance>> {
 }
 
 pub async fn get_instance_worlds(instance_id: &str) -> Result<Vec<World>> {
-    get_all_worlds_in_instance(instance_id, &get_full_path(instance_id).await?)
-        .await
+    let state = State::get().await?;
+    let instance = crate::state::get_instance(instance_id, &state.pool)
+        .await?
+        .ok_or_else(|| ErrorKind::InputError("Unknown instance".to_string()))?;
+    get_worlds_for_instance(&instance.instance, &state).await
+}
+
+async fn get_worlds_for_instance(
+    instance: &crate::state::Instance,
+    state: &State,
+) -> Result<Vec<World>> {
+    let adapter =
+        InstanceRuntimeAdapter::for_instance(instance, &state.directories)?;
+    let game_dir = io::canonicalize(adapter.game_dir())?;
+    get_all_worlds_in_instance(&instance.id, &game_dir).await
 }
 
 async fn resolve_instance_id(instance: &str, state: &State) -> Result<String> {
@@ -275,19 +310,10 @@ async fn resolve_instance_identity(
     instance: &str,
     state: &State,
 ) -> Result<(String, String, Option<String>)> {
-    let row = sqlx::query!(
-        "
-		SELECT id, path, game_dir_override
-		FROM instances
-		WHERE id = ? OR path = ?
-		ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END
-		LIMIT 1
-		",
+    let row = crate::state::instances::adapters::sqlite::instance_rows::find_identity_by_id_or_path(
         instance,
-        instance,
-        instance,
+        &state.pool,
     )
-    .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| {
         ErrorKind::InputError(format!(
@@ -317,10 +343,10 @@ async fn resolve_instance_data_dir(
     if let Some(metadata) =
         crate::state::get_instance(instance_id, &state.pool).await?
     {
-        return Ok(crate::state::instances::instance_content_root(
+        return crate::state::instances::instance_content_root(
             &state.directories,
             &metadata.instance,
-        )?);
+        );
     }
     Ok(state
         .directories
@@ -339,8 +365,8 @@ async fn get_all_worlds_in_instance(
         .await?;
 
     let attached_data =
-        AttachedWorldData::get_all_for_instance(instance_id, &state.pool)
-            .await?;
+        AttachedWorldData::get_all_for_instance(instance_id, &state.persistence)
+            .await.unwrap_or_else(|error| { tracing::warn!(%error,"World choices unavailable; showing native world data"); HashMap::new() });
     if !attached_data.is_empty() {
         for world in &mut worlds {
             if let Some(data) = attached_data
@@ -401,15 +427,15 @@ pub async fn get_singleplayer_world(
     )
     .await?;
     let mut world =
-        read_singleplayer_world(get_world_dir(&instance_dir, world)).await?;
+        read_singleplayer_world(get_world_dir(&instance_dir, world)?).await?;
 
     if let Some(data) = AttachedWorldData::get_for_world(
         &instance_id,
         world.world_type(),
         world.world_id(),
-        &state.pool,
+        &state.persistence,
     )
-    .await?
+    .await.unwrap_or_else(|error| { tracing::warn!(%error,"World choices unavailable; showing native world data"); None })
     {
         attach_world_data_to_world(&mut world, &data);
     }
@@ -417,7 +443,7 @@ pub async fn get_singleplayer_world(
 }
 
 async fn read_singleplayer_world(world_path: PathBuf) -> Result<World> {
-    if let Some(_lock) = try_get_world_session_lock(&world_path).await? {
+    if let Some(_lock) = try_get_world_read_lock(&world_path).await? {
         read_singleplayer_world_maybe_locked(world_path, false).await
     } else {
         read_singleplayer_world_maybe_locked(world_path, true).await
@@ -548,9 +574,20 @@ async fn get_server_worlds_in_instance(
     }
 
     let state = State::get().await?;
-    let join_log = server_join_log::get_joins(instance_id, &state.pool)
-        .await
-        .ok();
+    let join_log = JoinLog::get_scoped(
+        &state.data,
+        &InstanceJoins {
+            instance_id: instance_id.to_string(),
+        },
+    )
+    .await
+    .ok()
+    .map(|records| {
+        records
+            .into_iter()
+            .map(|(key, entry)| ((key.host, key.port), entry.join_time))
+            .collect::<HashMap<_, _>>()
+    });
 
     for (index, server) in servers.into_iter().enumerate() {
         if server.hidden {
@@ -612,7 +649,7 @@ pub async fn set_world_display_status(
         world_type,
         world_id,
         display_status,
-        &state.pool,
+        &state.persistence,
     )
     .await?;
     emit_instance(&instance_id, InstancePayloadType::Edited).await?;
@@ -624,7 +661,7 @@ pub async fn rename_world(
     world: &str,
     new_name: &str,
 ) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = get_world_dir(instance, world)?;
     let level_dat_path = world.join("level.dat");
     if !level_dat_path.exists() {
         return Ok(());
@@ -655,7 +692,7 @@ pub async fn rename_world(
 }
 
 pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = get_world_dir(instance, world)?;
     let icon = world.join("icon.png");
     if let Some(_lock) = try_get_world_session_lock(&world).await? {
         let _ = io::remove_file(icon).await;
@@ -664,7 +701,7 @@ pub async fn reset_world_icon(instance: &Path, world: &str) -> Result<()> {
 }
 
 pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
-    let world_dir = get_world_dir(instance, world);
+    let world_dir = get_world_dir(instance, world)?;
     let _lock = get_world_session_lock(&world_dir).await?;
     let backups_dir = instance.join("backups");
 
@@ -718,6 +755,17 @@ pub async fn backup_world(instance: &Path, world: &str) -> Result<u64> {
     Ok(io::metadata(output_path).await?.len())
 }
 
+fn truncate_to_char_boundary(value: &mut String, max_bytes: usize) {
+    if value.len() <= max_bytes {
+        return;
+    }
+    let mut cut = max_bytes;
+    while !value.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    value.truncate(cut);
+}
+
 fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
     static RESERVED_WINDOWS_FILENAMES: LazyLock<Regex> = LazyLock::new(|| {
         RegexBuilder::new(r#"^.*\.|(?:COM|CLOCK\$|CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$"#)
@@ -759,7 +807,7 @@ fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
     }
 
     if file_name.len() > 255 - extension.len() {
-        file_name.truncate(255 - extension.len());
+        truncate_to_char_boundary(&mut file_name, 255 - extension.len());
     }
 
     let mut current_attempt = file_name.clone();
@@ -767,7 +815,10 @@ fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
         if count != 0 {
             let with_count = format!(" ({count})");
             if file_name.len() > 255 - with_count.len() {
-                current_attempt.truncate(255 - with_count.len());
+                truncate_to_char_boundary(
+                    &mut current_attempt,
+                    255 - with_count.len(),
+                );
             }
             current_attempt.push_str(&with_count);
         }
@@ -785,7 +836,7 @@ fn find_available_name(dir: &Path, file_name: &str, extension: &str) -> String {
 }
 
 pub async fn delete_world(instance: &Path, world: &str) -> Result<()> {
-    let world = get_world_dir(instance, world);
+    let world = get_world_dir(instance, world)?;
     let lock = get_world_session_lock(&world).await?;
     let lock_path = world.join("session.lock");
 
@@ -808,8 +859,14 @@ pub async fn delete_world(instance: &Path, world: &str) -> Result<()> {
     Ok(())
 }
 
-fn get_world_dir(instance: &Path, world: &str) -> PathBuf {
-    instance.join("saves").join(world)
+fn get_world_dir(instance: &Path, world: &str) -> Result<PathBuf> {
+    if !matches!(
+        Path::new(world).components().collect::<Vec<_>>().as_slice(),
+        [std::path::Component::Normal(_)]
+    ) {
+        return Err(ErrorKind::InputError("Invalid world name".into()).into());
+    }
+    Ok(instance.join("saves").join(world))
 }
 
 async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
@@ -820,19 +877,19 @@ async fn get_world_session_lock(world: &Path) -> Result<tokio::fs::File> {
         .truncate(false)
         .open(&lock_path)
         .await?;
-    file.write_all("☃".as_bytes()).await?;
-    file.sync_all().await?;
-    let locked = file.try_lock_exclusive()?;
-    locked.then_some(file).ok_or_else(|| {
-        io::IOError::IOPathError {
+    if !file.try_lock_exclusive()? {
+        return Err(io::IOError::IOPathError {
             source: std::io::Error::new(
                 std::io::ErrorKind::ResourceBusy,
                 "already locked by Minecraft",
             ),
             path: lock_path.to_string_lossy().into_owned(),
         }
-        .into()
-    })
+        .into());
+    }
+    file.write_all("☃".as_bytes()).await?;
+    file.sync_all().await?;
+    Ok(file)
 }
 
 async fn try_get_world_session_lock(
@@ -849,6 +906,22 @@ async fn try_get_world_session_lock(
     Ok(locked.then_some(file))
 }
 
+async fn try_get_world_read_lock(
+    world: &Path,
+) -> Result<Option<tokio::fs::File>> {
+    let file = tokio::fs::File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(world.join("session.lock"))
+        .await?;
+    // Home reads favorites and recent worlds concurrently. Readers must not
+    // report each other's metadata scans as Minecraft holding the world.
+    let locked = file.try_lock_shared()?;
+    Ok(locked.then_some(file))
+}
+
 pub async fn add_server_to_instance(
     instance_id: &str,
     name: String,
@@ -857,6 +930,7 @@ pub async fn add_server_to_instance(
     project_id: Option<String>,
     content_kind: Option<String>,
 ) -> Result<usize> {
+    let _guard = SERVER_LIST_WRITE.lock().await;
     let state = State::get().await?;
     let (instance_id, instance_path, game_dir_override) =
         resolve_instance_identity(instance_id, &state).await?;
@@ -891,7 +965,7 @@ pub async fn add_server_to_instance(
                 WorldType::Server,
                 &address,
                 project_id,
-                &state.pool,
+                &state.persistence,
             )
             .await?;
         }
@@ -901,7 +975,7 @@ pub async fn add_server_to_instance(
                 WorldType::Server,
                 &address,
                 content_kind,
-                &state.pool,
+                &state.persistence,
             )
             .await?;
         }
@@ -917,6 +991,26 @@ pub async fn edit_server_in_instance(
     address: String,
     pack_status: ServerPackStatus,
 ) -> Result<()> {
+    edit_server_in_instance_checked(
+        instance_id,
+        index,
+        None,
+        name,
+        address,
+        pack_status,
+    )
+    .await
+}
+
+pub async fn edit_server_in_instance_checked(
+    instance_id: &str,
+    index: usize,
+    expected: Option<ServerEntryExpectation>,
+    name: String,
+    address: String,
+    pack_status: ServerPackStatus,
+) -> Result<()> {
+    let _guard = SERVER_LIST_WRITE.lock().await;
     let state = State::get().await?;
     let (instance_id, instance_path, game_dir_override) =
         resolve_instance_identity(instance_id, &state).await?;
@@ -938,6 +1032,7 @@ pub async fn edit_server_in_instance(
                 ))
                 .as_error()
             })?;
+    check_server_entry(server, expected.as_ref())?;
     server.name = name;
     server.ip = address;
     server.accept_textures = pack_status.into();
@@ -949,11 +1044,20 @@ pub async fn remove_server_from_instance(
     instance_id: &str,
     index: usize,
 ) -> Result<()> {
+    remove_server_from_instance_checked(instance_id, index, None).await
+}
+
+pub async fn remove_server_from_instance_checked(
+    instance_id: &str,
+    index: usize,
+    expected: Option<ServerEntryExpectation>,
+) -> Result<()> {
+    let _guard = SERVER_LIST_WRITE.lock().await;
     let state = State::get().await?;
     let (_, instance_path, game_dir_override) =
         resolve_instance_identity(instance_id, &state).await?;
     let instance_dir = resolve_instance_data_dir(
-        &instance_id,
+        instance_id,
         &instance_path,
         game_dir_override.as_deref(),
         &state,
@@ -966,9 +1070,39 @@ pub async fn remove_server_from_instance(
         ))
         .into());
     }
+    check_server_entry(&servers[index], expected.as_ref())?;
     servers.remove(index);
     servers_data::write(&instance_dir, &servers).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod server_entry_tests {
+    use super::*;
+    #[test]
+    fn checked_mutations_reject_shifted_or_edited_entries() {
+        let server = servers_data::ServerData {
+            hidden: false,
+            icon: None,
+            name: "Original".into(),
+            ip: "localhost:25565".into(),
+            accept_textures: None,
+        };
+        let mut expected = ServerEntryExpectation {
+            name: server.name.clone(),
+            address: server.ip.clone(),
+            pack_status: ServerPackStatus::Prompt,
+        };
+        assert!(check_server_entry(&server, Some(&expected)).is_ok());
+        expected.name = "Changed".into();
+        assert!(check_server_entry(&server, Some(&expected)).is_err());
+        expected.name = server.name.clone();
+        expected.address = "other.example".into();
+        assert!(check_server_entry(&server, Some(&expected)).is_err());
+        expected.address = server.ip.clone();
+        expected.pack_status = ServerPackStatus::Enabled;
+        assert!(check_server_entry(&server, Some(&expected)).is_err());
+    }
 }
 
 mod servers_data {
@@ -1222,8 +1356,404 @@ async fn _get_server_status_new(
 
 #[cfg(test)]
 mod tests {
-    use super::read_hardcore;
+    use super::*;
+    use crate::instance::get_full_path;
+    use crate::state::{
+        CreateDirectLinkInstance, CreateInstance, InstanceLink,
+    };
+    use futures::FutureExt;
     use quartz_nbt::{NbtCompound, NbtTag};
+    use tempfile::TempDir;
+
+    fn write_world(game_dir: &Path, last_played: i64) {
+        let world_dir = game_dir.join("saves").join("home-world");
+        std::fs::create_dir_all(&world_dir).unwrap();
+        let mut data = NbtCompound::new();
+        data.insert("LevelName", "Home world");
+        data.insert("LastPlayed", last_played);
+        let mut root = NbtCompound::new();
+        root.insert("Data", data);
+        let mut bytes = Vec::new();
+        quartz_nbt::io::write_nbt(
+            &mut bytes,
+            None,
+            &root,
+            quartz_nbt::io::Flavor::GzCompressed,
+        )
+        .unwrap();
+        std::fs::write(world_dir.join("level.dat"), bytes).unwrap();
+    }
+
+    #[tokio::test]
+    async fn metadata_reads_share_session_lock_but_respect_exclusive_owners() {
+        let fixture = TempDir::new().unwrap();
+        write_world(fixture.path(), 1_900_000_000_000);
+        let world_dir = fixture.path().join("saves").join("home-world");
+        let reader = tokio::fs::File::options()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(world_dir.join("session.lock"))
+            .await
+            .unwrap();
+        assert!(reader.try_lock_shared().unwrap());
+
+        let world = read_singleplayer_world(world_dir.clone()).await.unwrap();
+        assert!(matches!(
+            world.details,
+            WorldDetails::Singleplayer { locked: false, .. }
+        ));
+        assert!(
+            try_get_world_session_lock(&world_dir)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(get_world_session_lock(&world_dir).await.is_err());
+        drop(reader);
+
+        let game = get_world_session_lock(&world_dir).await.unwrap();
+        let world = read_singleplayer_world(world_dir.clone()).await.unwrap();
+        assert!(matches!(
+            world.details,
+            WorldDetails::Singleplayer { locked: true, .. }
+        ));
+        drop(game);
+
+        let world = read_singleplayer_world(world_dir).await.unwrap();
+        assert!(matches!(
+            world.details,
+            WorldDetails::Singleplayer { locked: false, .. }
+        ));
+    }
+
+    async fn check_home_worlds(
+        state: &State,
+        fixture: &TempDir,
+        created_instances: &mut Vec<crate::state::Instance>,
+    ) {
+        let mut expected_ids = Vec::new();
+        for (index, label) in
+            ["pcl-isolated", "pcl-shared", "managed", "override"]
+                .into_iter()
+                .enumerate()
+        {
+            let instance = if label.starts_with("pcl-") {
+                let launcher_root = fixture.path().join(label);
+                let version_dir = launcher_root
+                    .join(".minecraft")
+                    .join("versions")
+                    .join(label);
+                std::fs::create_dir_all(&version_dir).unwrap();
+                std::fs::write(
+                    version_dir.join(format!("{label}.json")),
+                    serde_json::to_vec(&serde_json::json!({
+                        "id": label,
+                        "inheritsFrom": "1.20.1",
+                        "mainClass": "net.minecraft.client.main.Main"
+                    }))
+                    .unwrap(),
+                )
+                .unwrap();
+                crate::state::create_direct_link_instance(
+                    CreateDirectLinkInstance {
+                        name: None,
+                        launcher_type:
+                            crate::api::pack::import::ImportLauncherType::PCL2,
+                        base_path: launcher_root,
+                        instance_folder: label.into(),
+                        instance_path: Some(
+                            version_dir.to_string_lossy().into_owned(),
+                        ),
+                        game_dir_mode: (label == "pcl-shared").then_some(
+                            crate::launcher::ExternalGameDirMode::Shared,
+                        ),
+                    },
+                    state,
+                )
+                .await
+                .unwrap()
+            } else {
+                crate::state::instances::commands::create_instance(
+                    CreateInstance {
+                        name: format!("{label} {}", uuid::Uuid::new_v4()),
+                        path: None,
+                        game_version: "1.20.1".into(),
+                        loader: ModLoader::Vanilla,
+                        loader_version: None,
+                        icon_path: None,
+                        link: InstanceLink::Unmanaged,
+                        symlink_target: None,
+                        game_dir_override: (label == "override").then(|| {
+                            fixture
+                                .path()
+                                .join(label)
+                                .to_string_lossy()
+                                .into_owned()
+                        }),
+                    },
+                    state,
+                )
+                .await
+                .unwrap()
+            };
+            created_instances.push(instance.clone());
+            let expected_dir = if label.starts_with("pcl-") {
+                let minecraft = fixture.path().join(label).join(".minecraft");
+                if label == "pcl-shared" {
+                    minecraft
+                } else {
+                    minecraft.join("versions").join(label)
+                }
+            } else if label == "override" {
+                fixture.path().join(label)
+            } else {
+                state.directories.instances_dir().join(&instance.path)
+            };
+            let game_dir = io::canonicalize(expected_dir).unwrap();
+            assert_eq!(get_full_path(&instance.id).await.unwrap(), game_dir);
+            write_world(&game_dir, 1_900_000_000_000 - index as i64 * 100_000);
+            if label == "managed" {
+                // Axolotl's instance timestamp can be newer even when a
+                // linked world has been played more recently through PCL.
+                sqlx::query(
+                    "UPDATE instances SET last_played = ? WHERE id = ?",
+                )
+                .bind(1_900_001_000_i64)
+                .bind(&instance.id)
+                .execute(&state.pool)
+                .await
+                .unwrap();
+            }
+            add_server_to_instance(
+                &instance.id,
+                "Home server".into(),
+                "localhost:25565".into(),
+                ServerPackStatus::Prompt,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            attached_world_data::set_display_status(
+                &instance.id,
+                WorldType::Singleplayer,
+                "home-world",
+                DisplayStatus::Favorite,
+                &state.persistence,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                get_instance_worlds(&instance.id).await.unwrap().len(),
+                2
+            );
+            expected_ids.push(instance.id);
+        }
+
+        let recent = get_recent_worlds(
+            usize::MAX,
+            enumset::enum_set!(DisplayStatus::Normal | DisplayStatus::Favorite),
+        )
+        .await
+        .unwrap();
+        let favorites = get_favorite_worlds().await.unwrap();
+        for instance_id in &expected_ids {
+            let worlds: Vec<_> = recent
+                .iter()
+                .filter(|world| &world.instance_id == instance_id)
+                .collect();
+            assert_eq!(worlds.len(), 2, "recent worlds for {instance_id}");
+            assert!(
+                worlds
+                    .iter()
+                    .any(|world| world.world.world_type() == WorldType::Server)
+            );
+            let pinned: Vec<_> = favorites
+                .iter()
+                .filter(|world| &world.instance_id == instance_id)
+                .collect();
+            assert_eq!(pinned.len(), 1, "favorite worlds for {instance_id}");
+            assert_eq!(pinned[0].world.world_id(), "home-world");
+            assert_eq!(pinned[0].world.name, "Home world");
+        }
+
+        assert!(recent.windows(2).all(|pair| {
+            pair[0].world.last_played >= pair[1].world.last_played
+        }));
+        assert!(
+            crate::state::get_instance(&expected_ids[0], &state.pool)
+                .await
+                .unwrap()
+                .unwrap()
+                .instance
+                .last_played
+                .is_none()
+        );
+        for limit in [0, 1, 2, 3, 5, 8] {
+            let limited = get_recent_worlds(
+                limit,
+                enumset::enum_set!(
+                    DisplayStatus::Normal | DisplayStatus::Favorite
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(limited.len(), limit.min(recent.len()));
+            assert_eq!(
+                limited
+                    .iter()
+                    .map(|world| world.world.last_played)
+                    .collect::<Vec<_>>(),
+                recent
+                    .iter()
+                    .take(limit)
+                    .map(|world| world.world.last_played)
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert!(
+            get_recent_worlds(8, EnumSet::empty())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // Test both a missing and a stale instance timestamp for the newest
+        // linked world. Neither is an upper bound on its level.dat timestamp.
+        sqlx::query("UPDATE instances SET last_played = ? WHERE id = ?")
+            .bind(1_800_000_000_i64)
+            .bind(&expected_ids[0])
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let newest = get_recent_worlds(1, EnumSet::all()).await.unwrap();
+        assert_eq!(newest[0].instance_id, expected_ids[0]);
+        let stale_instance =
+            crate::state::get_instance(&expected_ids[0], &state.pool)
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(
+            stale_instance.instance.last_played < newest[0].world.last_played
+        );
+
+        let hidden_id = &expected_ids[1];
+        set_world_display_status(
+            hidden_id,
+            WorldType::Server,
+            "localhost:25565",
+            DisplayStatus::Hidden,
+        )
+        .await
+        .unwrap();
+        let visible = get_recent_worlds(
+            usize::MAX,
+            enumset::enum_set!(DisplayStatus::Normal | DisplayStatus::Favorite),
+        )
+        .await
+        .unwrap();
+        assert!(!visible.iter().any(|world| {
+            &world.instance_id == hidden_id
+                && world.world.world_type() == WorldType::Server
+        }));
+        set_world_display_status(
+            hidden_id,
+            WorldType::Server,
+            "localhost:25565",
+            DisplayStatus::Favorite,
+        )
+        .await
+        .unwrap();
+        assert!(get_favorite_worlds().await.unwrap().iter().any(|world| {
+            &world.instance_id == hidden_id
+                && world.world.world_id() == "localhost:25565"
+        }));
+
+        // A disconnected installation must not hide worlds from valid ones.
+        // Point the record at a missing root instead of moving watched folders.
+        let missing_id = expected_ids.remove(0);
+        sqlx::query(
+            "UPDATE instances SET linked_dot_minecraft = ?, linked_version_json_path = NULL WHERE id = ?",
+        )
+        .bind(fixture.path().join("disconnected").to_string_lossy().as_ref())
+        .bind(&missing_id)
+        .execute(&state.pool)
+        .await
+            .unwrap();
+        assert!(get_instance_worlds(&missing_id).await.is_err());
+        let favorites = get_favorite_worlds().await.unwrap();
+        assert!(
+            !favorites
+                .iter()
+                .any(|world| world.instance_id == missing_id)
+        );
+        for instance_id in &expected_ids {
+            assert!(
+                favorites
+                    .iter()
+                    .any(|world| &world.instance_id == instance_id)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn home_worlds_use_instance_game_directories() {
+        // Keep the singleton's data directory alive for other API tests.
+        if !State::initialized() {
+            let root = TempDir::new().unwrap().keep();
+            State::init_for_test(root.to_string_lossy().into_owned())
+                .await
+                .unwrap();
+        }
+        let state = State::get().await.unwrap();
+        let fixture = TempDir::new().unwrap();
+        let mut created_instances = Vec::new();
+        let outcome = std::panic::AssertUnwindSafe(check_home_worlds(
+            &state,
+            &fixture,
+            &mut created_instances,
+        ))
+        .catch_unwind()
+        .await;
+
+        // Restore the deliberately disconnected record, then remove only our
+        // fixtures while their directories still exist, including on failure.
+        for instance in &created_instances {
+            sqlx::query("UPDATE instances SET linked_dot_minecraft = ?, linked_version_json_path = ? WHERE id = ?")
+                .bind(&instance.linked_dot_minecraft)
+                .bind(&instance.linked_version_json_path)
+                .bind(&instance.id)
+                .execute(&state.pool)
+                .await
+                .unwrap();
+            crate::state::remove_instance_preserving_external_files(
+                &instance.id,
+                &state,
+            )
+            .await
+            .unwrap();
+            assert!(
+                crate::state::get_instance(&instance.id, &state.pool)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                AttachedWorldData::get_all_for_instance(
+                    &instance.id,
+                    &state.persistence
+                )
+                .await
+                .unwrap()
+                .is_empty()
+            );
+        }
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
 
     #[test]
     fn reads_hardcore_from_legacy_and_26_1_layouts() {

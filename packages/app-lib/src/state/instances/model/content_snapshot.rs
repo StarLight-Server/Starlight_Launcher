@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -22,6 +25,16 @@ pub struct ContentItemCapabilities {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceContentSnapshotItem {
+    #[serde(default)]
+    pub resource_update: Option<crate::resources::SourceReleaseRef>,
+    #[serde(default)]
+    pub artifact_ref: Option<crate::resources::SourceArtifactRef>,
+    #[serde(default)]
+    pub resource_id: Option<crate::resources::ResourceId>,
+    #[serde(default)]
+    pub pack_resource_id: Option<crate::resources::ResourceId>,
+    #[serde(default)]
+    pub compatibility: Option<crate::resources::CompatibilityAssessment>,
     pub file_id: Option<String>,
     pub entry_id: Option<String>,
     pub member_id: Option<String>,
@@ -42,6 +55,8 @@ pub struct InstanceContentSnapshotItem {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceContentPack {
+    #[serde(default)]
+    pub resource_id: Option<crate::resources::ResourceId>,
     pub name: String,
     pub icon_path: Option<String>,
     pub provider: Option<ContentProvider>,
@@ -55,6 +70,8 @@ pub struct InstanceContentPack {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceContentWarning {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_id: Option<String>,
     pub code: String,
     pub message: String,
     pub provider: Option<ContentProvider>,

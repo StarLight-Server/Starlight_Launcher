@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::state::{
     ContentItemUpdate, ContentProvider, ContentProviderRef, License, Project,
     ProjectType, Version, VersionEnvironment,
@@ -21,8 +25,8 @@ pub struct ContentItem {
     pub date_added: Option<String>,
     pub provider_refs: Vec<ContentProviderRef>,
     pub origin_provider: Option<ContentProvider>,
-    /// Present when an update backup (`{active}_{previous}.old`) exists and
-    /// can be rolled back; `file_name` is the file that would be restored.
+    /// Available durable resource history or a real legacy update backup;
+    /// `file_name` identifies the previous file displayed by the rollback action.
     pub rollback: Option<ContentItemRollback>,
     /// Version-level environment (client/server/singleplayer) from the
     /// Modrinth v3 version API. `None` when the file has no Modrinth
@@ -41,6 +45,15 @@ pub struct ContentItem {
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ContentItemRollback {
     pub file_name: String,
+}
+
+/// Prefix marking an id the launcher synthesised because no online identity
+/// was resolved. It is neither a provider id nor a URL segment.
+pub const LOCAL_ID_PREFIX: &str = "local:";
+
+/// Builds a synthesised id from a stable local discriminator.
+pub fn local_id(discriminator: impl std::fmt::Display) -> String {
+    format!("{LOCAL_ID_PREFIX}{discriminator}")
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -83,4 +96,24 @@ pub struct LinkedModpackInfo {
     pub owner: Option<ContentItemOwner>,
     pub update: Option<ContentItemUpdate>,
     pub update_version: Option<Version>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LOCAL_ID_PREFIX, local_id};
+
+    #[test]
+    fn local_id_prefixes_a_string_discriminator() {
+        assert_eq!(local_id("x"), "local:x");
+    }
+
+    #[test]
+    fn local_id_formats_a_numeric_discriminator() {
+        assert_eq!(local_id(42), "local:42");
+    }
+
+    #[test]
+    fn local_id_starts_with_the_shared_prefix() {
+        assert!(local_id("anything").starts_with(LOCAL_ID_PREFIX));
+    }
 }

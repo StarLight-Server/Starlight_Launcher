@@ -101,6 +101,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "Decorazioni native"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "Seleziona"
   },
@@ -170,32 +179,17 @@
   "app.browse.server-instance-content-warning": {
     "message": "Aggiungere dei contenuti potrebbe causare problemi entrando nel server. Inoltre, qualsiasi contenuto aggiunto sarà perso quando aggiorni i contenuti dell'istanza."
   },
-  "app.browse.server.installing": {
-    "message": "Installazione"
-  },
   "app.content-install.no-compatible-versions": {
     "message": "Nessuna versione disponibile soddisfa {compatibilityLabel}. Puoi selezionare una versione da installare comunque. Le dipendenze non verranno scaricate automaticamente."
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "Inserisci descrizione del pacchetto..."
   },
   "app.export-modal.export-button": {
     "message": "Esporta"
   },
-  "app.export-modal.header": {
-    "message": "Esporta pacchetto"
-  },
   "app.export-modal.modpack-name-label": {
-    "message": "Nome del pacchetto"
-  },
-  "app.export-modal.modpack-name-placeholder": {
     "message": "Nome del pacchetto"
   },
   "app.export-modal.version-number-label": {
     "message": "Numero di versione"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.install.phase.downloading_content": {
     "message": "Download dei contenuti"
@@ -350,42 +344,6 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "Cerca tra {count} mondi..."
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "Contenuto richiesto"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "Installa per continuare"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "Installa"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count} mod"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "Pacchetto di mod richiesto"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "Questo server richiede alcune mod. Clicca Installa per scaricarle direttamente da Modrinth, poi sarai pronto a giocare."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "Istanza condivisa"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "Istanza del server condivisa"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "Mostra contenuti"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "Aggiorna per continuare"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "Aggiornamento richiesto"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "{name} richiede degli aggiornamenti. Installa l'ultima versione per poter giocare."
-  },
   "app.project.install-button.already-installed": {
     "message": "Questo progetto è già stato installato"
   },
@@ -395,11 +353,86 @@
   "app.project.install-context.install-content-to-instance": {
     "message": "Installa il contenuto nell'istanza"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "Modalità sviluppatore attiva."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "Scaricando v{version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.add-button": {
     "message": "Nuova skin"
@@ -527,20 +560,23 @@
   "app.skins.section.tiny-takeover": {
     "message": "Tiny Takeover"
   },
+  "app.skins.sign-in.axolotl-alt": {
+    "message": "Starlight Launcher"
+  },
   "app.skins.sign-in.button": {
     "message": "Accedi"
   },
   "app.skins.sign-in.description": {
     "message": "Accedi col tuo account Minecraft per poter gestire le skin qui."
   },
-  "app.skins.sign-in.axolotl-alt": {
-    "message": "Starlight Launcher"
-  },
   "app.skins.sign-in.title": {
     "message": "Effettua l'accesso"
   },
   "app.skins.title": {
     "message": "Seleziona una skin"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Starlight Launcher v{version} è stata scaricata. Ricarica per aggiornare ora, o avverrà in automatico alla chiusura dell'app."
@@ -586,69 +622,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} online"
-  },
-  "friends.action.add-friend": {
-    "message": "Stringi un'amicizia"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count, plural, one {# richiesta} other {# richieste}} d''amicizia"
-  },
-  "friends.add-friend.submit": {
-    "message": "Invia richiesta d'amicizia"
-  },
-  "friends.add-friend.title": {
-    "message": "Stringere un'amicizia"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Potrebbe essere diverso dal nome utente di Minecraft!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Inserisci il nome utente Modrinth..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "Con quale utente Modrinth vuoi stringere l'amicizia?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Stringi un''amicizia</link> per sapere a cosa stanno giocando!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "Annulla richiesta"
-  },
-  "friends.friend.remove-friend": {
-    "message": "Annulla amicizia"
-  },
-  "friends.friend.request-sent": {
-    "message": "Richiesta d'amicizia inviata"
-  },
-  "friends.friend.view-profile": {
-    "message": "Visita profilo"
-  },
-  "friends.heading": {
-    "message": "Amicizie"
-  },
-  "friends.heading.active": {
-    "message": "Presenti"
-  },
-  "friends.heading.offline": {
-    "message": "Offline"
-  },
-  "friends.heading.online": {
-    "message": "Online"
-  },
-  "friends.heading.pending": {
-    "message": "In attesa"
-  },
-  "friends.no-friends-match": {
-    "message": "Nessuna amicizia corrisponde a ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Cerca tra le amicizie..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Accedi a un account Modrinth</link> per stringere amicizie e sapere a cosa stanno giocando!"
   },
   "instance.add-server.add-and-play": {
     "message": "Aggiungi e avvia"
@@ -916,6 +889,9 @@
   },
   "minecraft-account.select-account": {
     "message": "Seleziona un account"
+  },
+  "minecraft-account.sign-in": {
+    "message": "Accedi a Minecraft"
   },
   "search.filter.locked.instance": {
     "message": "Determinato dall'istanza"

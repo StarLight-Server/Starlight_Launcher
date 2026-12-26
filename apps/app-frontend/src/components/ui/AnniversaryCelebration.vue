@@ -129,6 +129,7 @@ const bannerText = computed(() =>
 }
 
 .anniversary-piece {
+	--drift: 0px;
 	position: absolute;
 	top: -3rem;
 	will-change: transform;

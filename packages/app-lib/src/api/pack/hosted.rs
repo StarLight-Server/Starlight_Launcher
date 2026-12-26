@@ -485,9 +485,8 @@ fn is_supported_game_account(
 }
 
 async fn has_game_account_in(state: &State) -> crate::Result<bool> {
-    let accounts = Credentials::get_all_without_refresh(&state.pool).await?;
+    let accounts = Credentials::get_all_without_refresh(&state.data).await?;
     Ok(accounts.iter().any(|account| {
-        let account = account.value();
         is_supported_game_account(
             account.account_type,
             account
@@ -860,6 +859,10 @@ async fn recover(instance_id: &str) -> crate::Result<()> {
 pub async fn synchronize(instance_id: &str) -> crate::Result<SyncResult> {
     let state = State::get().await?;
     require_game_account(&state).await?;
+    // Match the launch lock order so backup, removal and hosted writes
+    // cannot race. prepare_launch already holds the maintenance guard.
+    let _maintenance =
+        crate::api::instance::lock_instance_maintenance(instance_id).await;
     let _guard = instance_gate(instance_id).lock_owned().await;
     if instance_mode(instance_id).await? != InstanceMode::StarLight {
         return Err(invalid(
@@ -894,6 +897,10 @@ pub async fn set_instance_mode(
     instance_id: &str,
     mode: InstanceMode,
 ) -> crate::Result<()> {
+    // Match the launch lock order so backup, removal and hosted writes
+    // cannot race. prepare_launch already holds the maintenance guard.
+    let _maintenance =
+        crate::api::instance::lock_instance_maintenance(instance_id).await;
     let _guard = instance_gate(instance_id).lock_owned().await;
     ensure_idle(instance_id).await?;
     recover(instance_id).await?;
@@ -1250,7 +1257,6 @@ async fn synchronize_with_progress(
                     .with_integrity(integrity.clone()),
                 &staged,
                 &state.fetch_semaphore,
-                &state.pool,
                 Some(&mut on_progress),
             )
             .await?;
@@ -1495,7 +1501,6 @@ async fn synchronize_with_progress(
                         request,
                         &object,
                         &state.fetch_semaphore,
-                        &state.pool,
                         Some(&mut on_progress),
                     )
                     .await.map_err(|error| error.with_context(format!("下载整合包文件失败：{file_path}")))?;

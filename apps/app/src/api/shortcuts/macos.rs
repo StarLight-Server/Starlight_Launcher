@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::Result;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
@@ -6,11 +10,14 @@ use std::{
 use url::Url;
 
 pub(super) const SHORTCUT_EXTENSION: &str = "app";
+pub(super) const SHORTCUT_ICON_EXTENSION: &str = "icns";
 
 pub(super) async fn create_shortcut(
     profile_name: &str,
     launch_url: &Url,
     output_path: &Path,
+    icon_path: Option<&Path>,
+    _app_identifier: &str,
 ) -> Result<()> {
     let contents_dir = output_path.join("Contents");
     let macos_dir = contents_dir.join("MacOS");
@@ -28,11 +35,17 @@ pub(super) async fn create_shortcut(
     )
     .await?;
 
-    tokio::fs::write(
-        resources_dir.join("icon.icns"),
-        include_bytes!("../../../icons/icon.icns"),
-    )
-    .await?;
+    let bundled_icon_path = resources_dir.join("icon.icns");
+    if let Some(icon_path) = icon_path {
+        let _ = tokio::fs::remove_file(&bundled_icon_path).await;
+        std::os::unix::fs::symlink(icon_path, &bundled_icon_path)?;
+    } else {
+        tokio::fs::write(
+            &bundled_icon_path,
+            include_bytes!("../../../icons/icon.icns"),
+        )
+        .await?;
+    }
 
     tokio::fs::write(
         contents_dir.join("Info.plist"),
@@ -40,16 +53,16 @@ pub(super) async fn create_shortcut(
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleExecutable</key>
-	<string>launch</string>
-	<key>CFBundleIdentifier</key>
-	<string>{}</string>
-	<key>CFBundleIconFile</key>
-	<string>icon.icns</string>
-	<key>CFBundleName</key>
-	<string>{}</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
+    <key>CFBundleExecutable</key>
+    <string>launch</string>
+    <key>CFBundleIdentifier</key>
+    <string>{}</string>
+    <key>CFBundleIconFile</key>
+    <string>icon.icns</string>
+    <key>CFBundleName</key>
+    <string>{}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
 </dict>
 </plist>
 "#,

@@ -80,6 +80,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "OSのウィンドウUIを使用"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "オプションを選択してください"
   },
@@ -131,29 +140,14 @@
   "app.browse.project-type.modpacks": {
     "message": "Modパック"
   },
-  "app.browse.server.installing": {
-    "message": "インストール中"
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "Modパックの説明を入力…"
-  },
   "app.export-modal.export-button": {
     "message": "書き出し"
-  },
-  "app.export-modal.header": {
-    "message": "Modパックを書き出す"
   },
   "app.export-modal.modpack-name-label": {
     "message": "Modパック名"
   },
-  "app.export-modal.modpack-name-placeholder": {
-    "message": "Modパック名"
-  },
   "app.export-modal.version-number-label": {
     "message": "バージョン番号"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "インスタンス内のすべてのデータは、ワールド、設定、インストール済みのコンテンツを含め、完全に削除されます。"
@@ -224,47 +218,86 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "{count} 個のワールドを検索…"
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "必須コンテンツ"
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
   },
-  "app.modal.install-to-play.header": {
-    "message": "インストールしてプレイ"
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
   },
-  "app.modal.install-to-play.install-button": {
-    "message": "インストール"
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
   },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, other {#個のMod}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "必須のModパック"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "このサーバーをプレイするにはModが必要です。インストールをクリックしてModrinthから必要なファイルを設定し、サーバーに接続してください。"
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "共有インスタンス"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "共有サーバーインスタンス"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "コンテンツを見る"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "更新してプレイ"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "更新が必要です"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "{name}をプレイするには更新が必要です。ゲームを起動するには最新版に更新してください。"
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
   },
   "app.settings.developer-mode-enabled": {
     "message": "開発者モードがオンになっています。"
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "v{version}をダウンロード中"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.modal.arm-style-slim": {
     "message": "スリム"
@@ -323,6 +356,9 @@
   "app.skins.sign-in.axolotl-alt": {
     "message": "Starlight Launcher"
   },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
+  },
   "app.update-popup.body.download-complete": {
     "message": "Starlight Launcher v{version} のダウンロードが完了しました。今すぐ更新するには再読み込みするか、Starlight Launcherを閉じる際に自動更新されます。"
   },
@@ -364,69 +400,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} 人がオンライン"
-  },
-  "friends.action.add-friend": {
-    "message": "フレンドを追加"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count}件の友達リクエスト"
-  },
-  "friends.add-friend.submit": {
-    "message": "フレンド申請を送信"
-  },
-  "friends.add-friend.title": {
-    "message": "フレンドを追加中"
-  },
-  "friends.add-friend.username.description": {
-    "message": "これはMinecraftユーザー名とは異なる可能性があります！"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Modrinthユーザー名を入力…"
-  },
-  "friends.add-friend.username.title": {
-    "message": "あなたのフレンドのModrinthユーザー名は何ですか？"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>友達を追加</link>して、彼らが何をしているか見てみよう！"
-  },
-  "friends.friend.cancel-request": {
-    "message": "申請をキャンセル"
-  },
-  "friends.friend.remove-friend": {
-    "message": "フレンドを削除"
-  },
-  "friends.friend.request-sent": {
-    "message": "フレンド申請が送信されました"
-  },
-  "friends.friend.view-profile": {
-    "message": "プロフィールを表示"
-  },
-  "friends.heading": {
-    "message": "フレンド"
-  },
-  "friends.heading.active": {
-    "message": "活動中"
-  },
-  "friends.heading.offline": {
-    "message": "オフライン"
-  },
-  "friends.heading.online": {
-    "message": "オンライン"
-  },
-  "friends.heading.pending": {
-    "message": "保留中"
-  },
-  "friends.no-friends-match": {
-    "message": "フレンド「{query}」は見つかりませんでした"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "フレンドを検索…"
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Modrinthアカウントにサインイン</link>して友達を追加し、彼らがプレイしているゲームをチェックしよう！"
   },
   "instance.add-server.add-and-play": {
     "message": "追加してプレイ"
@@ -652,6 +625,9 @@
   },
   "minecraft-account.select-account": {
     "message": "アカウントを選択"
+  },
+  "minecraft-account.sign-in": {
+    "message": "Minecraftにサインイン"
   },
   "search.filter.locked.instance": {
     "message": "インスタンスによる条件"

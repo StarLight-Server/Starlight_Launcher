@@ -1,227 +1,304 @@
-import assert from 'node:assert/strict'
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { readFileSync } from 'node:fs'
-import test from 'node:test'
+
+import { expect, it } from 'vitest'
 
 import {
-	getVisibleSettingsCategoryDefinitions,
-	settingsCategoryDefinitions,
+    getVisibleSettingsCategoryDefinitions,
+    settingsCategoryDefinitions,
 } from './settings-category-definitions.ts'
 import {
-	filterSettingsSearchDocuments,
-	MAX_SETTINGS_SEARCH_RESULTS,
-	normalizeSettingsSearchText,
+    filterSettingsSearchDocuments,
+    MAX_SETTINGS_SEARCH_RESULTS,
+    normalizeSettingsSearchText,
 } from './settings-search.ts'
 import {
-	getSettingsSearchTargetId,
-	settingsSearchEntries,
-	validateSettingsSearchEntries,
-	validateSettingsSearchMappings,
+    getSettingsSearchTargetId,
+    settingsSearchEntries,
+    validateSettingsSearchEntries,
+    validateSettingsSearchMappings,
 } from './settings-search-index.ts'
 
 const settingsComponentFiles = {
-	interface: ['./AppearanceSettings.vue'],
-	'home-navigation': ['./AppearanceSettings.vue'],
-	'shortcut-settings': ['./KeybindSettings.vue'],
-	'language-translation': ['./LanguageSettings.vue', './TranslationSettings.vue'],
-	ai: ['./AISettings.vue'],
-	'java-performance': ['./JavaSettings.vue'],
-	'launch-defaults': ['./DefaultInstanceSettings.vue', './CrashAnalysisAISettings.vue'],
-	'content-downloads': ['./AppearanceSettings.vue', './ResourceManagementSettings.vue'],
-	'network-multiplayer': ['./ResourceManagementSettings.vue', './MultiplayerSettings.vue'],
-	'storage-backups': ['./ResourceManagementSettings.vue', './StorageSettings.vue'],
-	updates: ['./UpdateSettings.vue'],
-	about: ['./AboutSettings.vue'],
-	logs: ['./LogsSettings.vue'],
-	'feature-flags': ['./FeatureFlagSettings.vue'],
+    interface: ['./AppearanceSettings.vue'],
+    'home-navigation': ['./AppearanceSettings.vue'],
+    'language-translation': ['./LanguageSettings.vue', './TranslationSettings.vue'],
+    ai: ['./AISettings.vue'],
+    mcp: ['./McpSettings.vue'],
+    'shortcut-settings': ['./KeybindSettings.vue'],
+    'java-performance': ['./JavaSettings.vue'],
+    'launch-defaults': [
+        './DefaultInstanceSettings.vue',
+        './LogShareSettings.vue',
+        './SharedLogsSettings.vue',
+    ],
+    'content-downloads': ['./AppearanceSettings.vue', './ResourceManagementSettings.vue'],
+    'network-multiplayer': ['./ResourceManagementSettings.vue', './MultiplayerSettings.vue'],
+    'network-connection': ['./NetworkConnectionSettings.vue'],
+    'storage-backups': [
+        './ResourceManagementSettings.vue',
+        './StorageBackupSettings.vue',
+        './StorageSettings.vue',
+    ],
+    'privacy-data': ['./PrivacySettings.vue'],
+    'third-party-accounts': ['./ThirdPartyAccountsSettings.vue'],
+    'instance-sync': ['./instances/index.vue'],
+    updates: ['./UpdateSettings.vue'],
+    logs: ['./LogsSettings.vue'],
+    about: ['./AboutSettings.vue'],
+    'observability-mcp': ['./ObservabilityMcpSettings.vue'],
+    'feature-flags': ['./FeatureFlagSettings.vue'],
 } as const
 
 const chineseLocale = JSON.parse(
-	readFileSync(new URL('../../../locales/zh-CN/index.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../../locales/zh-CN/index.json', import.meta.url), 'utf8'),
 ) as Record<string, { message?: string }>
 
-test('normalizes settings search text before matching', () => {
-	assert.equal(normalizeSettingsSearchText('  Proxy\nSettings  '), 'proxy settings')
-	assert.deepEqual(
-		filterSettingsSearchDocuments('proxy settings', [
-			{ item: 'proxy', text: 'Resource management Proxy settings Custom proxy' },
-			{ item: 'theme', text: 'Appearance Color theme' },
-		]).map(({ item }) => item),
-		['proxy'],
-	)
+it('normalizes settings search text before matching', () => {
+    expect(normalizeSettingsSearchText('  Proxy\nSettings  ')).toBe('proxy settings')
+    expect(
+        filterSettingsSearchDocuments('proxy settings', [
+            { item: 'proxy', text: 'Resource management Proxy settings Custom proxy' },
+            { item: 'theme', text: 'Appearance Color theme' },
+        ]).map(({ item }) => item),
+    ).toEqual(['proxy'])
 })
 
-test('returns no documents for an empty settings search', () => {
-	assert.deepEqual(filterSettingsSearchDocuments('', [{ item: 'theme', text: 'Color theme' }]), [])
+it('returns no documents for an empty settings search', () => {
+    expect(filterSettingsSearchDocuments('', [{ item: 'theme', text: 'Color theme' }])).toEqual([])
 })
 
-test('matches setting categories, titles, descriptions, and static option keywords', () => {
-	const documents = [
-		{ item: 'category', text: 'Resource management' },
-		{ item: 'title', text: 'Appearance Color theme' },
-		{
-			item: 'description',
-			text: 'Resource management Proxy settings Connect through a network proxy',
-		},
-		{ item: 'keyword', text: 'Resource management Proxy settings SOCKS5' },
-	]
+it('matches setting categories, titles, descriptions, and static option keywords', () => {
+    const documents = [
+        { item: 'category', text: 'Resource management' },
+        { item: 'title', text: 'Appearance Color theme' },
+        {
+            item: 'description',
+            text: 'Resource management Proxy settings Connect through a network proxy',
+        },
+        { item: 'keyword', text: 'Resource management Proxy settings SOCKS5' },
+    ]
 
-	assert.deepEqual(
-		filterSettingsSearchDocuments('resource management', documents).map(({ item }) => item),
-		['category', 'keyword', 'description'],
-	)
-	assert.deepEqual(
-		filterSettingsSearchDocuments('color theme', documents).map(({ item }) => item),
-		['title'],
-	)
-	assert.deepEqual(
-		filterSettingsSearchDocuments('network proxy', documents).map(({ item }) => item),
-		['description'],
-	)
-	assert.deepEqual(
-		filterSettingsSearchDocuments('socks5', documents).map(({ item }) => item),
-		['keyword'],
-	)
+    expect(
+        filterSettingsSearchDocuments('resource management', documents).map(({ item }) => item),
+    ).toEqual(['category', 'keyword', 'description'])
+    expect(filterSettingsSearchDocuments('color theme', documents).map(({ item }) => item)).toEqual(
+        ['title'],
+    )
+    expect(
+        filterSettingsSearchDocuments('network proxy', documents).map(({ item }) => item),
+    ).toEqual(['description'])
+    expect(filterSettingsSearchDocuments('socks5', documents).map(({ item }) => item)).toEqual([
+        'keyword',
+    ])
 })
 
-test('tolerates small spelling errors and limits the result set', () => {
-	assert.deepEqual(
-		filterSettingsSearchDocuments('colur them', [
-			{ item: 'theme', text: 'Appearance Color theme' },
-			{ item: 'proxy', text: 'Network proxy' },
-		]).map(({ item }) => item),
-		['theme'],
-	)
+it('tolerates small spelling errors and limits the result set', () => {
+    expect(
+        filterSettingsSearchDocuments('colur them', [
+            { item: 'theme', text: 'Appearance Color theme' },
+            { item: 'proxy', text: 'Network proxy' },
+        ]).map(({ item }) => item),
+    ).toEqual(['theme'])
 
-	const documents = Array.from({ length: MAX_SETTINGS_SEARCH_RESULTS + 3 }, (_, index) => ({
-		item: index,
-		text: `Setting ${index}`,
-	}))
-	assert.equal(
-		filterSettingsSearchDocuments('setting', documents).length,
-		MAX_SETTINGS_SEARCH_RESULTS,
-	)
+    const documents = Array.from({ length: MAX_SETTINGS_SEARCH_RESULTS + 3 }, (_, index) => ({
+        item: index,
+        text: `Setting ${index}`,
+    }))
+    expect(filterSettingsSearchDocuments('setting', documents).length).toBe(
+        MAX_SETTINGS_SEARCH_RESULTS,
+    )
 })
 
-test('settings search index has unique entries with categories', () => {
-	assert.deepEqual(validateSettingsSearchEntries(), [])
+it('settings search index has unique entries with categories', () => {
+    expect(validateSettingsSearchEntries()).toEqual([])
 })
 
-test('Unicode font is searchable in Chinese and English', () => {
-	const entry = settingsSearchEntries.find((entry) => entry.id === 'defaults-unicode-font')!
-	assert.equal(entry.categoryId, 'launch-defaults')
-	assert.ok(
-		readFileSync(new URL('./DefaultInstanceSettings.vue', import.meta.url), 'utf8').includes(
-			`id="${getSettingsSearchTargetId(entry)}"`,
-		),
-	)
-	for (const translated of [false, true]) {
-		const documents = settingsSearchEntries.map((entry) => ({
-			item: entry,
-			text: translated
-				? (chineseLocale[entry.label.id]?.message ?? entry.label.defaultMessage ?? '')
-				: (entry.label.defaultMessage ?? ''),
-		}))
-		for (const query of translated ? ['字体', 'Unicode'] : ['font', 'Unicode']) {
-			const matches = filterSettingsSearchDocuments(query, documents)
-			assert.ok(matches.some(({ item }) => item.id === 'defaults-unicode-font'))
-		}
-	}
+it('settings search keywords are valid message descriptors', () => {
+    for (const entry of settingsSearchEntries) {
+        for (const keyword of entry.keywords ?? []) {
+            expect(typeof keyword.id, entry.id).toBe('string')
+            expect(typeof keyword.defaultMessage, entry.id).toBe('string')
+        }
+    }
 })
 
-test('settings search keywords are valid message descriptors', () => {
-	for (const entry of settingsSearchEntries) {
-		for (const keyword of entry.keywords ?? []) {
-			assert.equal(typeof keyword.id, 'string', entry.id)
-			assert.equal(typeof keyword.defaultMessage, 'string', entry.id)
-		}
-	}
+it('legacy category names remain searchable after the taxonomy change', () => {
+    const keywordText = settingsSearchEntries
+        .flatMap((entry) => entry.keywords ?? [])
+        .map((keyword) => keyword.defaultMessage)
+        .join(' ')
+
+    expect(keywordText.includes('Resource management')).toBe(true)
+    expect(keywordText.includes('Default instance options')).toBe(true)
 })
 
-test('legacy category names remain searchable after the taxonomy change', () => {
-	const keywordText = settingsSearchEntries
-		.flatMap((entry) => entry.keywords ?? [])
-		.map((keyword) => keyword.defaultMessage)
-		.join(' ')
+it('finds the default game language setting in English and Chinese', () => {
+    const entry = settingsSearchEntries.find((item) => item.id === 'defaults-game-language')!
+    const text = [
+        entry.label.defaultMessage,
+        entry.description?.defaultMessage,
+        ...(entry.keywords?.map((keyword) => keyword.defaultMessage) ?? []),
+    ]
+        .filter(Boolean)
+        .join(' ')
+    const chineseText = [
+        entry.label.id,
+        entry.description?.id,
+        ...(entry.keywords?.map((keyword) => keyword.id) ?? []),
+    ]
+        .map((id) => (id ? chineseLocale[id]?.message : undefined))
+        .filter(Boolean)
+        .join(' ')
 
-	assert.equal(keywordText.includes('Resource management'), true)
-	assert.equal(keywordText.includes('Default instance options'), true)
+    expect(
+        filterSettingsSearchDocuments('game language', [{ item: entry.id, text }]).map(
+            ({ item }) => item,
+        ),
+    ).toEqual([entry.id])
+    expect(
+        filterSettingsSearchDocuments('游戏语言', [{ item: entry.id, text: chineseText }]).map(
+            ({ item }) => item,
+        ),
+    ).toEqual([entry.id])
 })
 
-test('developer-only settings stay out of the normal search categories', () => {
-	const visibleCategoryIds = new Set(
-		getVisibleSettingsCategoryDefinitions(false).map((category) => category.id),
-	)
-	const visibleEntries = settingsSearchEntries.filter((entry) =>
-		visibleCategoryIds.has(entry.categoryId),
-	)
+it('developer-only settings stay out of the normal search categories', () => {
+    const visibleCategoryIds = new Set(
+        getVisibleSettingsCategoryDefinitions(false).map((category) => category.id),
+    )
+    const visibleEntries = settingsSearchEntries.filter((entry) =>
+        visibleCategoryIds.has(entry.categoryId),
+    )
 
-	assert.equal(visibleCategoryIds.has('feature-flags'), false)
-	assert.equal(
-		visibleEntries.some((entry) => entry.categoryId === 'feature-flags'),
-		false,
-	)
-	assert.equal(
-		settingsSearchEntries.some((entry) => entry.categoryId === 'feature-flags'),
-		true,
-	)
-	assert.equal(
-		getVisibleSettingsCategoryDefinitions(true).some((category) => category.id === 'feature-flags'),
-		true,
-	)
+    expect(visibleCategoryIds.has('feature-flags')).toBe(false)
+    expect(visibleEntries.some((entry) => entry.categoryId === 'feature-flags')).toBe(false)
+    expect(settingsSearchEntries.some((entry) => entry.categoryId === 'feature-flags')).toBe(true)
+    expect(
+        getVisibleSettingsCategoryDefinitions(true).some(
+            (category) => category.id === 'feature-flags',
+        ),
+    ).toBe(true)
+
+    expect(visibleCategoryIds.has('observability-mcp')).toBe(false)
+    expect(visibleEntries.some((entry) => entry.categoryId === 'observability-mcp')).toBe(false)
+    expect(settingsSearchEntries.some((entry) => entry.categoryId === 'observability-mcp')).toBe(
+        true,
+    )
+    expect(
+        getVisibleSettingsCategoryDefinitions(true).some(
+            (category) => category.id === 'observability-mcp',
+        ),
+    ).toBe(true)
 })
 
-test('settings navigation groups preserve the intended Starlight information architecture', () => {
-	const categoriesForGroup = (
-		group: 'launcher' | 'game' | 'data-privacy' | 'support' | 'developer',
-		developerMode = false,
-	) =>
-		getVisibleSettingsCategoryDefinitions(developerMode)
-			.filter((category) => category.group === group)
-			.map((category) => category.id)
+it('settings navigation groups preserve the intended Axolotl information architecture', () => {
+    const categoriesForGroup = (
+        group: 'launcher' | 'game' | 'data-privacy' | 'support' | 'developer',
+        developerMode = false,
+    ) =>
+        getVisibleSettingsCategoryDefinitions(developerMode)
+            .filter((category) => category.group === group)
+            .map((category) => category.id)
 
-	assert.deepEqual(categoriesForGroup('launcher'), [
-		'interface',
-		'home-navigation',
-		'shortcut-settings',
-		'language-translation',
-		'ai',
-	])
-	assert.deepEqual(categoriesForGroup('game'), [
-		'java-performance',
-		'launch-defaults',
-		'content-downloads',
-		'network-multiplayer',
-	])
-	assert.deepEqual(categoriesForGroup('data-privacy'), ['storage-backups'])
-	assert.deepEqual(categoriesForGroup('support'), ['updates', 'about', 'logs'])
-	assert.deepEqual(categoriesForGroup('developer'), [])
-	assert.deepEqual(categoriesForGroup('developer', true), ['feature-flags'])
+    expect(categoriesForGroup('launcher')).toEqual([
+        'interface',
+        'home-navigation',
+        'shortcut-settings',
+        'language-translation',
+        'ai',
+        'mcp',
+    ])
+    expect(categoriesForGroup('game')).toEqual([
+        'launch-defaults',
+        'instance-sync',
+        'java-performance',
+        'content-downloads',
+        'network-multiplayer',
+    ])
+    expect(categoriesForGroup('data-privacy')).toEqual([
+        'storage-backups',
+        'third-party-accounts',
+        'privacy-data',
+    ])
+    expect(categoriesForGroup('support')).toEqual([
+        'updates',
+        'about',
+        'network-connection',
+        'logs',
+    ])
+    expect(categoriesForGroup('developer')).toEqual([])
+    expect(categoriesForGroup('developer', true)).toEqual(['observability-mcp', 'feature-flags'])
 })
 
-test('Chinese contains every user-facing settings category label', () => {
-	for (const category of settingsCategoryDefinitions) {
-		if (category.id === 'feature-flags') continue
+it('Chinese contains every user-facing settings category label', () => {
+    for (const category of settingsCategoryDefinitions) {
+        if (category.id === 'feature-flags') continue
 
-		assert.equal(typeof chineseLocale[category.name.id]?.message, 'string', category.name.id)
-	}
+        expect(typeof chineseLocale[category.name.id]?.message, category.name.id).toBe('string')
+    }
+
+    // The search entries are user-facing too, and the fallback to English is
+    // silent, so assert the new labels and descriptions are translated.
+    for (const entry of settingsSearchEntries.filter(
+        (entry) => entry.categoryId === 'observability-mcp',
+    )) {
+        expect(typeof chineseLocale[entry.label.id]?.message, entry.label.id).toBe('string')
+        if (entry.description) {
+            expect(typeof chineseLocale[entry.description.id]?.message, entry.description.id).toBe(
+                'string',
+            )
+        }
+    }
 })
 
-test('every settings search result resolves to a category and a scroll target', () => {
-	assert.deepEqual(validateSettingsSearchMappings(), [])
+it('every settings search result resolves to a category and a scroll target', () => {
+    expect(validateSettingsSearchMappings()).toEqual([])
 
-	const categoryIds = new Set(settingsCategoryDefinitions.map((category) => category.id))
-	for (const entry of settingsSearchEntries) {
-		assert.equal(categoryIds.has(entry.categoryId), true)
+    const categoryIds = new Set(settingsCategoryDefinitions.map((category) => category.id))
+    for (const entry of settingsSearchEntries) {
+        expect(categoryIds.has(entry.categoryId)).toBe(true)
 
-		const targetId = getSettingsSearchTargetId(entry)
-		if (!entry.targetId) {
-			assert.equal(targetId, `settings-category-${entry.categoryId}`)
-			continue
-		}
+        const targetId = getSettingsSearchTargetId(entry)
+        if (!entry.targetId) {
+            expect(targetId).toBe(`settings-category-${entry.categoryId}`)
+            continue
+        }
 
-		const template = settingsComponentFiles[entry.categoryId]
-			.map((file) => readFileSync(new URL(file, import.meta.url), 'utf8'))
-			.join('\n')
-		assert.equal(template.includes(`id="${targetId}"`), true)
-	}
+        const template = settingsComponentFiles[entry.categoryId]
+            .map((file) => readFileSync(new URL(file, import.meta.url), 'utf8'))
+            .join('\n')
+        // Some rows build their anchors from a table rather than naming them
+        // literally, which a text scan cannot resolve. Accept the known
+        // interpolations, each tied to the prefix it produces, so the check
+        // still fails for an anchor that is missing outright.
+        const interpolations = [
+            // Shortcut rows: `:id="`settings-target-${action.id}`"`
+            { prefix: 'settings-target-', pattern: ':id="`settings-target-${action.id}`"' },
+            // Instance-sync rows: `:id="`settings-target-instance-sync-${row.option}`"`
+            {
+                prefix: 'settings-target-instance-sync-',
+                pattern: ':id="`settings-target-instance-sync-${row.option}`"',
+            },
+        ]
+        const literal = template.includes(`id="${targetId}"`)
+        // LogAgent's local setup reuses the section without the settings-page anchor.
+        const conditional = template.includes(`:id="localSetup ? undefined : '${targetId}'"`)
+        const interpolated = interpolations.some(
+            ({ prefix, pattern }) => targetId.startsWith(prefix) && template.includes(pattern),
+        )
+        expect(
+            literal || conditional || interpolated,
+            `${entry.id}: no anchor for ${targetId} in ${entry.categoryId}`,
+        ).toBe(true)
+    }
+})
+
+it('storage analysis search targets its inline section', () => {
+    const entry = settingsSearchEntries.find((entry) => entry.id === 'storage-overview')!
+    expect(entry.categoryId).toBe('storage-backups')
+    expect('page' in entry).toBe(false)
+    expect(getSettingsSearchTargetId(entry)).toBe('settings-target-storage-overview')
 })

@@ -86,6 +86,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "Native decorations"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "Pumili ng opsiyon"
   },
@@ -146,29 +155,14 @@
   "app.browse.server-instance-content-warning": {
     "message": "Maaaring makasisira sa pagkakatugma sa pagsasali ng server ang pagdaragdag ng kontento. Ang anumang kontento ay mawawala sa pag-update ng kontento ng instansiyang pang-server."
   },
-  "app.browse.server.installing": {
-    "message": "Ini-install"
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "Ilagay ang paglalarawan ng modpack..."
-  },
   "app.export-modal.export-button": {
     "message": "Iluwas"
-  },
-  "app.export-modal.header": {
-    "message": "Iluwas ang modpack"
   },
   "app.export-modal.modpack-name-label": {
     "message": "Pangalan ng Modpack"
   },
-  "app.export-modal.modpack-name-placeholder": {
-    "message": "Pangalan ng modpack"
-  },
   "app.export-modal.version-number-label": {
     "message": "Numero ng bersiyon"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "Ang lahat ng data ng iyong instansiya ay tuluyang mawawala, kabilang na ang iyong mga mundo, kumpigurasyon, at lahat ng na-install na kontento."
@@ -239,53 +233,92 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "Hanapin sa {count} mundo..."
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "Nangangailangan ng kontento"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "Mag-install upang malaro"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "I-install"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, one {# mod} other {# na mod}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "Kinailangan na modpack"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "Ang server rna ito ay nangangailangan ng mga mod upang makalaro. Pindutin ang install upang maihanda ang mga kinakailangang file galing sa Modrinth, matapos ay ilunsad nang diretso sa server."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "Binahaging instansiya"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "Binahaging instansiyang pang-server"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "Tingnan ang mga kontento"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "Mag-update upang malaro"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "Kailangang mag-update"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "Kailangang mag-update upang malaro ang {name}. Mangyaring mag-update sa pinakabagong bersiyon upang ma-launch ang laro."
-  },
   "app.project.install-button.already-installed": {
     "message": "Naka-install na ang proyektong ito"
   },
   "app.project.install-context.back-to-browse": {
     "message": "Bumalik sa pagtutuklas"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "Binuksan ang moda ng nagdi-develop."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "Dina-download ang v{version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.apply-button": {
     "message": "Ilapat"
@@ -313,6 +346,9 @@
   },
   "app.skins.section.modrinth": {
     "message": "Modrinth"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Tapos nang ma-download ang Starlight Launcher v{version}. Mag-reload upang ma-update ngayon, o awtomatiko sa pagsara ng Starlight Launcher."
@@ -355,69 +391,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} online"
-  },
-  "friends.action.add-friend": {
-    "message": "Magdagdag ng kaibigan"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count, plural, one {{count}} other {{count} na}} hiling na makipagkaibigan"
-  },
-  "friends.add-friend.submit": {
-    "message": "Magpadala ng hiling na makipagkaibigan"
-  },
-  "friends.add-friend.title": {
-    "message": "Pagdaragdag ng kaibigan"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Maaaraing hindi pareho sa kanilang pangalan sa Minecraft!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Ilagay ang username sa Modrinth..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "Ano ang pangalan ng iyong kaibigan sa Modrinth?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Magdagdag ng mga kaibigan</link> upang makita ang kanilang nilalaro!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "Kanselahin ang hiling"
-  },
-  "friends.friend.remove-friend": {
-    "message": "Tanggalin ang kaibing"
-  },
-  "friends.friend.request-sent": {
-    "message": "Ipinadala na ang hiling na makipagkaibigan"
-  },
-  "friends.friend.view-profile": {
-    "message": "Tingnan ang profile"
-  },
-  "friends.heading": {
-    "message": "Mga kaibigan"
-  },
-  "friends.heading.active": {
-    "message": "Aktibo"
-  },
-  "friends.heading.offline": {
-    "message": "Offline"
-  },
-  "friends.heading.online": {
-    "message": "Online"
-  },
-  "friends.heading.pending": {
-    "message": "Nakabinbin"
-  },
-  "friends.no-friends-match": {
-    "message": "Walang kaibigang tumugma sa \"{query}\""
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Hanapin ang mga kaibigan..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Mag-sign in sa Modrinth account</link> upang maidagdag ang mga kaibigan at malaman ang kanilang nilalaro!"
   },
   "instance.add-server.add-and-play": {
     "message": "Idagdag at laruin"
@@ -646,6 +619,9 @@
   },
   "minecraft-account.select-account": {
     "message": "Pumili ng account"
+  },
+  "minecraft-account.sign-in": {
+    "message": "Mag sign in kay Minecraft"
   },
   "search.filter.locked.instance": {
     "message": "Sagot na ng instansiya"

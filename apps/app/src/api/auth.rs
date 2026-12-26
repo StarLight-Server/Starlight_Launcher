@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::Result;
 use crate::api::oauth_utils;
 use chrono::{Duration, Utc};
@@ -15,7 +19,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             check_reachable,
             check_mojang_services,
+            network_scope,
             set_mojang_auth_use_mirror,
+            mojang_auth_use_mirror,
             login,
             browser_login,
             begin_device_login,
@@ -30,16 +36,19 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             remove_user,
             get_default_user,
             set_default_user,
-            get_users,
             get_instance_player,
             set_instance_player,
             skin_site_player_for_relogin,
             login_skin_site_player,
+            get_users,
+            get_anti_piracy_status,
+            clear_official_login_marker,
         ])
         .build()
 }
 
-/// Checks if the StarLight authentication server is reachable.
+/// Checks if the authentication servers are reachable.
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn check_reachable() -> Result<()> {
     minecraft_auth::check_reachable().await?;
@@ -47,23 +56,43 @@ pub async fn check_reachable() -> Result<()> {
 }
 
 /// Checks all Mojang services that the Fallen proxy mirrors.
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn check_mojang_services()
--> Result<Vec<minecraft_auth::MojangServiceStatus>> {
-    Ok(minecraft_auth::check_mojang_services().await)
+pub async fn check_mojang_services(
+    use_mirror: Option<bool>,
+) -> Result<Vec<minecraft_auth::MojangServiceStatus>> {
+    Ok(
+        minecraft_auth::check_mojang_services_for(use_mirror.unwrap_or(false))
+            .await,
+    )
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn network_scope() -> Result<String> {
+    Ok(State::get().await?.network_scope())
 }
 
 /// Stores whether the launcher should route Mojang service requests through
 /// the Fallen proxy.
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn set_mojang_auth_use_mirror(
     use_mirror: bool,
-    automatic: bool,
-) -> Result<()> {
+    expected_source: theseus::settings::DownloadSourceMode,
+) -> Result<bool> {
     Ok(
-        minecraft_auth::set_mojang_auth_use_mirror(use_mirror, automatic)
+        minecraft_auth::set_mojang_auth_use_mirror(use_mirror, expected_source)
             .await?,
     )
+}
+
+/// Whether the launcher currently routes Mojang service requests through the
+/// Fallen proxy.
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub fn mojang_auth_use_mirror() -> bool {
+    minecraft_auth::mojang_auth_use_mirror()
 }
 
 #[derive(Deserialize, Serialize)]
@@ -79,6 +108,14 @@ enum MinecraftLoginAlternative {
     DeviceCode,
 }
 
+async fn notify_anti_piracy_status<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let status = theseus::anti_piracy::status().await;
+    if let Err(error) = app.emit("anti-piracy-status-changed", status) {
+        tracing::warn!(%error, "Could not notify frontend of official Minecraft login");
+    }
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn login<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -150,7 +187,7 @@ pub async fn login<R: Runtime>(
             },
         )?),
     )
-    .title(format!("Sign into {}", theseus::brand::PRODUCT_NAME))
+    .title("Sign into Starlight Launcher")
     .always_on_top(true)
     .center()
     .initialization_script(help_bar_script)
@@ -217,6 +254,8 @@ pub async fn login<R: Runtime>(
             window.close()?;
             let val = minecraft_auth::finish_login(&code, &state, flow).await?;
 
+            notify_anti_piracy_status(&app).await;
+
             return Ok(Some(val));
         }
     }
@@ -225,6 +264,7 @@ pub async fn login<R: Runtime>(
     Ok(None)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn browser_login<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -279,6 +319,7 @@ pub async fn browser_login<R: Runtime>(
     })?;
     let credentials =
         minecraft_auth::finish_login(&reply.code, &state, flow).await?;
+    notify_anti_piracy_status(&app).await;
     if let Some(main_window) = app.get_webview_window("main") {
         main_window.set_focus().ok();
     }
@@ -286,19 +327,30 @@ pub async fn browser_login<R: Runtime>(
     Ok(Some(credentials))
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn begin_device_login()
 -> Result<minecraft_auth::MinecraftDeviceLoginFlow> {
     Ok(minecraft_auth::begin_device_login().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn poll_device_login(
+pub async fn poll_device_login<R: Runtime>(
+    app: tauri::AppHandle<R>,
     device_code: String,
 ) -> Result<minecraft_auth::MinecraftDeviceLoginPoll> {
-    Ok(minecraft_auth::poll_device_login(&device_code).await?)
+    let result = minecraft_auth::poll_device_login(&device_code).await?;
+    if matches!(
+        result,
+        minecraft_auth::MinecraftDeviceLoginPoll::Complete { .. }
+    ) {
+        notify_anti_piracy_status(&app).await;
+    }
+    Ok(result)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn begin_yggdrasil_login(
     api_root: String,
@@ -312,6 +364,7 @@ pub async fn begin_yggdrasil_login(
     )
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn finish_yggdrasil_login(
     flow_id: uuid::Uuid,
@@ -320,8 +373,7 @@ pub async fn finish_yggdrasil_login(
     Ok(minecraft_auth::finish_yggdrasil_login(flow_id, profile_id).await?)
 }
 
-const YGGDRASIL_SAVED_LOGINS_KEY: &str = "yggdrasil-saved-logins";
-
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn get_instance_player(
     instance_id: String,
@@ -329,6 +381,7 @@ pub async fn get_instance_player(
     Ok(minecraft_auth::get_instance_player(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn set_instance_player(
     instance_id: String,
@@ -337,12 +390,14 @@ pub async fn set_instance_player(
     Ok(minecraft_auth::set_instance_player(&instance_id, player).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn skin_site_player_for_relogin()
 -> Result<Option<minecraft_auth::InstancePlayer>> {
     Ok(minecraft_auth::skin_site_player_for_relogin().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn login_skin_site_player(
     token: String,
@@ -353,12 +408,6 @@ pub async fn login_skin_site_player(
         minecraft_auth::login_skin_site_player(&token, player_id, &user_id)
             .await?,
     )
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SavedYggdrasilLogin {
-    pub api_root: String,
-    pub login: String,
 }
 
 const STARLIGHT_YGGDRASIL_API_ROOT: &str =
@@ -376,17 +425,26 @@ fn normalize_starlight_yggdrasil_api_root(api_root: &str) -> Result<String> {
     Ok(normalized)
 }
 
+const YGGDRASIL_SAVED_LOGINS_KEY: &str = "yggdrasil-saved-logins";
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SavedYggdrasilLogin {
+    pub api_root: String,
+    pub login: String,
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn list_yggdrasil_saved_logins() -> Result<Vec<SavedYggdrasilLogin>> {
     read_yggdrasil_saved_logins()
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn get_yggdrasil_password(
     api_root: String,
     login: String,
 ) -> Result<Option<String>> {
-    let api_root = normalize_starlight_yggdrasil_api_root(&api_root)?;
     let entry = yggdrasil_password_entry(&api_root, &login)?;
     match entry.get_password() {
         Ok(password) => Ok(Some(password)),
@@ -395,6 +453,7 @@ pub fn get_yggdrasil_password(
     }
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn set_yggdrasil_password(
     api_root: String,
@@ -414,6 +473,7 @@ pub fn set_yggdrasil_password(
     write_yggdrasil_saved_logins(&saved_logins)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub fn delete_yggdrasil_password(
     api_root: String,
@@ -444,7 +504,7 @@ fn yggdrasil_password_entry(
         .as_error()
         .into());
     }
-    let api_root = minecraft_auth::normalize_yggdrasil_api_root(api_root)?;
+    let api_root = normalize_starlight_yggdrasil_api_root(api_root)?;
     keyring::Entry::new(
         theseus::brand::BUNDLE_IDENTIFIER,
         &format!("{api_root}\n{login}"),
@@ -480,24 +540,15 @@ fn yggdrasil_saved_logins_entry() -> Result<keyring::Entry> {
 
 fn read_yggdrasil_saved_logins() -> Result<Vec<SavedYggdrasilLogin>> {
     match yggdrasil_saved_logins_entry()?.get_password() {
-        Ok(saved_logins) => {
-            match serde_json::from_str::<Vec<SavedYggdrasilLogin>>(
-                &saved_logins,
-            ) {
-                Ok(saved_logins) => Ok(saved_logins
-                    .into_iter()
-                    .filter(|saved_login| {
-                        saved_login.api_root == STARLIGHT_YGGDRASIL_API_ROOT
-                    })
-                    .collect()),
-                Err(error) => {
-                    tracing::warn!(
-                        "Ignoring an invalid saved Yggdrasil login index: {error}"
-                    );
-                    Ok(Vec::new())
-                }
+        Ok(saved_logins) => match serde_json::from_str(&saved_logins) {
+            Ok(saved_logins) => Ok(saved_logins),
+            Err(error) => {
+                tracing::warn!(
+                    "Ignoring an invalid saved Yggdrasil login index: {error}"
+                );
+                Ok(Vec::new())
             }
-        }
+        },
         Err(keyring::Error::NoEntry) => Ok(Vec::new()),
         Err(error) => Err(keyring_error(error)),
     }
@@ -554,7 +605,6 @@ fn keyring_error(
     .into()
 }
 
-#[cfg(test)]
 fn parse_custom_uuid(uuid: Option<String>) -> Result<Option<uuid::Uuid>> {
     let Some(uuid) = uuid else {
         return Ok(None);
@@ -577,6 +627,7 @@ fn parse_custom_uuid(uuid: Option<String>) -> Result<Option<uuid::Uuid>> {
     })?))
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn add_offline_user(
     _username: String,
@@ -590,29 +641,55 @@ pub async fn add_offline_user(
     .into())
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn remove_user(user: uuid::Uuid) -> Result<()> {
-    Ok(minecraft_auth::remove_user(user).await?)
+pub async fn remove_user(user: String) -> Result<()> {
+    Ok(minecraft_auth::remove_user(&user).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn get_default_user(
-    offline_mode: bool,
-) -> Result<Option<uuid::Uuid>> {
+pub async fn get_default_user(offline_mode: bool) -> Result<Option<String>> {
     Ok(minecraft_auth::get_default_user(offline_mode).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
-pub async fn set_default_user(user: uuid::Uuid) -> Result<()> {
-    Ok(minecraft_auth::set_default_user(user).await?)
+pub async fn set_default_user(user: String) -> Result<()> {
+    Ok(minecraft_auth::set_default_user(&user).await?)
 }
 
 /// Get a copy of the list of all user credentials
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn get_users(
     offline_mode: bool,
+    cached_only: Option<bool>,
 ) -> Result<Vec<minecraft_auth::MinecraftUser>> {
-    Ok(minecraft_auth::users(offline_mode).await?)
+    Ok(minecraft_auth::users_with_cache(
+        offline_mode,
+        cached_only.unwrap_or(false),
+    )
+    .await?)
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn get_anti_piracy_status() -> theseus::anti_piracy::Status {
+    theseus::anti_piracy::status().await
+}
+
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn clear_official_login_marker<R: Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<theseus::anti_piracy::Status> {
+    theseus::anti_piracy::clear_official_login().await?;
+    let status = theseus::anti_piracy::status().await;
+    if let Err(error) = app.emit("anti-piracy-status-changed", status) {
+        tracing::warn!(%error, "Could not notify frontend of cleared official Minecraft login");
+    }
+    Ok(status)
 }
 
 #[cfg(test)]

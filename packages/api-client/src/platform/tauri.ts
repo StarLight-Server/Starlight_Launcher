@@ -1,9 +1,11 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: LGPL-3.0-only
+
 import type { ModrinthApiError } from '../core/errors'
 import type { ClientConfig } from '../types/client'
 import type { RequestOptions } from '../types/request'
 import { appendRequestParams, parseResponseErrorData, toFetchBody } from '../utils/fetch'
-import { GenericSyncClient } from './sync-generic'
-import { GenericWebSocketClient } from './websocket-generic'
 import { XHRUploadClient } from './xhr-upload-client'
 
 /**
@@ -16,8 +18,8 @@ export type TauriClientConfig = ClientConfig
  * Extended error type with HTTP response metadata
  */
 interface HttpError extends Error {
-	statusCode?: number
-	responseData?: unknown
+    statusCode?: number
+    responseData?: unknown
 }
 
 /**
@@ -30,7 +32,7 @@ interface HttpError extends Error {
  * import { getVersion } from '@tauri-apps/api/app'
  *
  * const client = new TauriModrinthClient({
- *   userAgent: async () => `modrinth/theseus/${await getVersion()} (support@modrinth.com)`,
+ *   userAgent: async () => `Axolotl-Launcher/${await getVersion()}`,
  *   features: [
  *     new AuthFeature({ token: async () => getOAuthToken() })
  *   ]
@@ -40,137 +42,119 @@ interface HttpError extends Error {
  * ```
  */
 export class TauriModrinthClient extends XHRUploadClient {
-	declare protected config: TauriClientConfig
+    declare protected config: TauriClientConfig
 
-	constructor(config: TauriClientConfig) {
-		super(config)
+    protected async executeRequest<T>(url: string, options: RequestOptions): Promise<T> {
+        try {
+            // Dynamically import Tauri HTTP plugin
+            // This allows the package to be used in non-Tauri environments
+            const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http')
 
-		Object.defineProperty(this.archon, 'sockets', {
-			value: new GenericWebSocketClient(this),
-			writable: false,
-			enumerable: true,
-			configurable: false,
-		})
-		Object.defineProperty(this.archon, 'sync', {
-			value: new GenericSyncClient(this),
-			writable: false,
-			enumerable: true,
-			configurable: false,
-		})
-	}
+            const body = toFetchBody(options.body)
+            const fullUrl = appendRequestParams(url, options.params)
 
-	protected async executeRequest<T>(url: string, options: RequestOptions): Promise<T> {
-		try {
-			// Dynamically import Tauri HTTP plugin
-			// This allows the package to be used in non-Tauri environments
-			const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http')
+            const response = await tauriFetch(fullUrl, {
+                method: options.method ?? 'GET',
+                headers: options.headers,
+                body,
+            })
 
-			const body = toFetchBody(options.body)
-			const fullUrl = appendRequestParams(url, options.params)
+            if (!response.ok) {
+                let responseData: unknown
+                try {
+                    responseData = await response.json()
+                } catch {
+                    responseData = undefined
+                }
 
-			const response = await tauriFetch(fullUrl, {
-				method: options.method ?? 'GET',
-				headers: options.headers,
-				body,
-			})
+                const error = new Error(
+                    `HTTP ${response.status}: ${response.statusText}`,
+                ) as HttpError
 
-			if (!response.ok) {
-				let responseData: unknown
-				try {
-					responseData = await response.json()
-				} catch {
-					responseData = undefined
-				}
+                error.statusCode = response.status
+                error.responseData = responseData
 
-				const error = new Error(`HTTP ${response.status}: ${response.statusText}`) as HttpError
+                throw error
+            }
 
-				error.statusCode = response.status
-				error.responseData = responseData
+            // Handle binary responses before JSON parsing.
+            const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
+            if (
+                contentType.startsWith('image/') ||
+                contentType.startsWith('audio/') ||
+                contentType.startsWith('video/') ||
+                contentType.includes('application/octet-stream')
+            ) {
+                return (await response.blob()) as T
+            }
 
-				throw error
-			}
+            if (response.status === 204 || response.status === 205) {
+                return undefined as T
+            }
 
-			// Handle binary downloads (e.g. kyros fs files) before JSON parsing.
-			const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
-			if (fullUrl.includes('/fs/download')) {
-				return (await response.blob()) as T
-			}
-			if (
-				contentType.startsWith('image/') ||
-				contentType.startsWith('audio/') ||
-				contentType.startsWith('video/') ||
-				contentType.includes('application/octet-stream')
-			) {
-				return (await response.blob()) as T
-			}
+            if (contentType.includes('application/json') || contentType.includes('+json')) {
+                return (await response.json()) as T
+            }
 
-			if (response.status === 204 || response.status === 205) {
-				return undefined as T
-			}
+            const text = await response.text()
+            if (!text) {
+                return undefined as T
+            }
 
-			if (contentType.includes('application/json') || contentType.includes('+json')) {
-				return (await response.json()) as T
-			}
+            try {
+                return JSON.parse(text) as T
+            } catch {
+                return text as T
+            }
+        } catch (error) {
+            throw this.normalizeError(error)
+        }
+    }
 
-			const text = await response.text()
-			if (!text) {
-				return undefined as T
-			}
+    protected async executeStreamRequest(
+        url: string,
+        options: RequestOptions,
+    ): Promise<ReadableStream<Uint8Array>> {
+        try {
+            const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http')
+            const response = await tauriFetch(appendRequestParams(url, options.params), {
+                method: options.method ?? 'GET',
+                headers: options.headers,
+                body: toFetchBody(options.body),
+                signal: options.signal,
+            })
 
-			try {
-				return JSON.parse(text) as T
-			} catch {
-				return text as T
-			}
-		} catch (error) {
-			throw this.normalizeError(error)
-		}
-	}
+            if (!response.ok) {
+                throw this.createNormalizedError(
+                    new Error(`HTTP ${response.status}: ${response.statusText}`),
+                    response.status,
+                    await parseResponseErrorData(response),
+                )
+            }
 
-	protected async executeStreamRequest(
-		url: string,
-		options: RequestOptions,
-	): Promise<ReadableStream<Uint8Array>> {
-		try {
-			const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http')
-			const response = await tauriFetch(appendRequestParams(url, options.params), {
-				method: options.method ?? 'GET',
-				headers: options.headers,
-				body: toFetchBody(options.body),
-				signal: options.signal,
-			})
+            if (!response.body) {
+                throw this.createNormalizedError(
+                    new Error('Streaming response has no readable body'),
+                    response.status,
+                    undefined,
+                )
+            }
 
-			if (!response.ok) {
-				throw this.createNormalizedError(
-					new Error(`HTTP ${response.status}: ${response.statusText}`),
-					response.status,
-					await parseResponseErrorData(response),
-				)
-			}
+            return response.body
+        } catch (error) {
+            throw this.normalizeError(error)
+        }
+    }
 
-			if (!response.body) {
-				throw this.createNormalizedError(
-					new Error('Streaming response has no readable body'),
-					response.status,
-					undefined,
-				)
-			}
+    protected normalizeError(error: unknown): ModrinthApiError {
+        if (error instanceof Error) {
+            const httpError = error as HttpError
+            const statusCode = httpError.statusCode
+            const responseData = httpError.responseData
 
-			return response.body
-		} catch (error) {
-			throw this.normalizeError(error)
-		}
-	}
+            return this.createNormalizedError(error, statusCode, responseData)
+        }
 
-	protected normalizeError(error: unknown): ModrinthApiError {
-		if (error instanceof Error) {
-			const httpError = error as HttpError
-			const statusCode = httpError.statusCode
-			const responseData = httpError.responseData
-
-			return this.createNormalizedError(error, statusCode, responseData)
-		}
-
-		return super.normalizeError(error)
-	}
+        return super.normalizeError(error)
+    }
 }

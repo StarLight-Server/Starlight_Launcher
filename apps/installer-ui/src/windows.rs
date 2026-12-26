@@ -1,11 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::{
+    cell::Cell,
     env, fs,
-    io::Write,
+    io::{self, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    rc::Rc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -16,7 +21,13 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    platform::run_return::EventLoopExtRunReturn,
     window::{Theme, WindowBuilder},
+};
+use tempfile::TempDir;
+use webview2_com::{
+    BrowserProcessExitedEventHandler,
+    Microsoft::Web::WebView2::Win32::ICoreWebView2Environment5,
 };
 use windows::{
     Win32::{
@@ -27,14 +38,17 @@ use windows::{
         },
         UI::WindowsAndMessaging::SW_HIDE,
     },
-    core::PCWSTR,
+    core::{Interface, PCWSTR},
 };
-use wry::{NewWindowResponse, WebView, WebViewBuilder, http::Request};
+use wry::{
+    NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+    http::Request,
+};
 
 const HTML: &str = include_str!("installer.html");
 const LOGO: &[u8] = include_bytes!("../../app/icons/128x128.png");
-
 const MAIN_BINARY_NAME: &str = "Starlight Launcher.exe";
+const WEBVIEW_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,8 +57,14 @@ struct Bootstrap {
     install_dir: String,
     resource_dir: String,
     fresh_install: bool,
+    /// The association choices the existing installation recorded, so the
+    /// options page starts from what the user picked last time instead of
+    /// re-enabling something they turned off.
+    file_association: bool,
+    schematic_file_association: bool,
     language: Language,
     logo_data_url: String,
+    uninstall: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -66,7 +86,21 @@ struct InstallRequest {
     install_dir: String,
     resource_dir: String,
     desktop_shortcut: bool,
+    #[serde(default = "default_file_association")]
+    file_association: bool,
+    #[serde(default = "default_file_association")]
+    schematic_file_association: bool,
     launch_after: bool,
+}
+
+fn default_file_association() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UninstallRequest {
+    delete_app_data: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -84,16 +118,19 @@ enum UiCommand {
     Close,
     Browse { target: PathTarget, current: String },
     Install(InstallRequest),
+    Uninstall(UninstallRequest),
     Finish { launch: bool },
 }
 
 #[derive(Debug)]
 enum UserEvent {
+    BrowserProcessExited,
     Minimize,
     DragWindow,
     Close,
     Browse { target: PathTarget, current: String },
     Install(InstallRequest),
+    Uninstall(UninstallRequest),
     Progress(u8),
     Finished(Result<(), InstallFailure>),
     Finish { launch: bool },
@@ -120,8 +157,10 @@ impl InstallerProcess {
                 match unsafe { WaitForSingleObject(*process, 0) } {
                     WAIT_OBJECT_0 => {
                         let mut exit_code = 0;
-                        unsafe { GetExitCodeProcess(*process, &mut exit_code) }
-                            .map_err(windows_error)?;
+                        unsafe {
+                            GetExitCodeProcess(*process, &raw mut exit_code)
+                        }
+                        .map_err(windows_error)?;
                         let process = std::mem::take(process);
                         let _ = unsafe { CloseHandle(process) };
                         Ok(Some(exit_code as i32))
@@ -146,7 +185,8 @@ impl Drop for InstallerProcess {
 
 pub fn run() -> Result<(), String> {
     let arguments = parse_arguments()?;
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut event_loop =
+        EventLoopBuilder::<UserEvent>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Starlight Launcher")
         .with_inner_size(LogicalSize::new(940.0, 620.0))
@@ -173,6 +213,9 @@ pub fn run() -> Result<(), String> {
         serde_json::to_string(&arguments.bootstrap).map_err(|error| {
             format!("serializing installer settings failed: {error}")
         })?;
+    let webview_data_directory = webview_data_directory()?;
+    let mut webview_context =
+        WebContext::new(Some(webview_data_directory.0.path().to_path_buf()));
     let proxy = event_loop.create_proxy();
     let ipc_proxy = proxy.clone();
     let handler = move |request: Request<String>| {
@@ -185,6 +228,7 @@ pub fn run() -> Result<(), String> {
                     UserEvent::Browse { target, current }
                 }
                 UiCommand::Install(request) => UserEvent::Install(request),
+                UiCommand::Uninstall(request) => UserEvent::Uninstall(request),
                 UiCommand::Finish { launch } => UserEvent::Finish { launch },
             };
             let _ = ipc_proxy.send_event(event);
@@ -192,7 +236,7 @@ pub fn run() -> Result<(), String> {
     };
 
     let mut webview = Some(
-        WebViewBuilder::new()
+        WebViewBuilder::new_with_web_context(&mut webview_context)
             .with_html(HTML)
             .with_initialization_script(format!(
                 "window.__AXOLOTL_INSTALLER__ = {bootstrap};"
@@ -206,16 +250,43 @@ pub fn run() -> Result<(), String> {
             .map_err(|error| format!("starting WebView2 failed: {error}"))?,
     );
 
+    let environment = webview
+        .as_ref()
+        .expect("WebView2 was just created")
+        .environment()
+        .cast::<ICoreWebView2Environment5>()
+        .map_err(|error| {
+            format!("getting WebView2 environment failed: {error}")
+        })?;
+    let browser_exited = Rc::new(Cell::new(false));
+    let browser_exited_callback = browser_exited.clone();
+    let browser_exit_proxy = proxy.clone();
+    let mut browser_exit_token = 0;
+    unsafe {
+        environment.add_BrowserProcessExited(
+            &BrowserProcessExitedEventHandler::create(Box::new(move |_, _| {
+                browser_exited_callback.set(true);
+                let _ = browser_exit_proxy
+                    .send_event(UserEvent::BrowserProcessExited);
+                Ok(())
+            })),
+            &raw mut browser_exit_token,
+        )
+    }
+    .map_err(|error| format!("watching WebView2 shutdown failed: {error}"))?;
+
     window.set_visible(true);
     window.set_focus();
 
     let installer = arguments.installer;
     let fresh_install = arguments.bootstrap.fresh_install;
+    let uninstall = arguments.bootstrap.uninstall;
     let mut installing = false;
     let mut install_dir = PathBuf::from(&arguments.bootstrap.install_dir);
     let mut launch_after_install = false;
 
-    event_loop.run(move |event, _, control_flow| {
+    // Tao's run() exits the process without running the profile guard's drop.
+    event_loop.run_return(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
 
         match event {
@@ -259,7 +330,7 @@ pub fn run() -> Result<(), String> {
                 }
             }
             Event::UserEvent(UserEvent::Install(request)) => {
-                if installing {
+                if installing || uninstall {
                     return;
                 }
                 match validate_request(&request, fresh_install) {
@@ -286,6 +357,22 @@ pub fn run() -> Result<(), String> {
                         }),
                     ),
                 }
+            }
+            Event::UserEvent(UserEvent::Uninstall(request)) => {
+                if installing || !uninstall {
+                    return;
+                }
+                installing = true;
+                send_to_webview(
+                    webview.as_ref(),
+                    json!({ "type": "installStarted" }),
+                );
+                start_uninstall(
+                    installer.clone(),
+                    install_dir.clone(),
+                    request,
+                    proxy.clone(),
+                );
             }
             Event::UserEvent(UserEvent::Progress(progress)) => {
                 send_to_webview(
@@ -329,7 +416,12 @@ pub fn run() -> Result<(), String> {
                 }
             }
             Event::UserEvent(UserEvent::Finish { launch }) => {
-                if launch && let Err(error) = launch_main_process(&install_dir)
+                if installing {
+                    return;
+                }
+                if launch
+                    && !uninstall
+                    && let Err(error) = launch_main_process(&install_dir)
                 {
                     send_to_webview(
                         webview.as_ref(),
@@ -346,15 +438,45 @@ pub fn run() -> Result<(), String> {
             _ => {}
         }
     });
+
+    drop(webview_context);
+    // The first loop has dropped the window and WebView. Keep dispatching COM
+    // callbacks until the browser and its children release the profile files.
+    let deadline = Instant::now() + WEBVIEW_SHUTDOWN_TIMEOUT;
+    if !browser_exited.get() {
+        event_loop.run_return(|_, _, control_flow| {
+            *control_flow =
+                if browser_exited.get() || Instant::now() >= deadline {
+                    ControlFlow::Exit
+                } else {
+                    ControlFlow::WaitUntil(deadline)
+                };
+        });
+    }
+    let _ =
+        unsafe { environment.remove_BrowserProcessExited(browser_exit_token) };
+    drop(environment);
+
+    Ok(())
 }
 
 fn parse_arguments() -> Result<Arguments, String> {
-    let mut args = env::args_os().skip(1);
+    parse_arguments_from(env::args_os().skip(1))
+}
+
+fn parse_arguments_from<I>(arguments: I) -> Result<Arguments, String>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    let mut args = arguments.into_iter();
     let mut installer = None;
     let mut version = None;
     let mut install_dir = None;
     let mut resource_dir = None;
     let mut fresh_install = true;
+    let mut file_association = true;
+    let mut schematic_file_association = true;
+    let mut uninstall = false;
     let mut language = Language::En;
 
     while let Some(argument) = args.next() {
@@ -363,6 +485,10 @@ fn parse_arguments() -> Result<Arguments, String> {
         })?;
         match argument.to_string_lossy().as_ref() {
             "--installer" => installer = Some(PathBuf::from(value)),
+            "--uninstaller" => {
+                installer = Some(PathBuf::from(value));
+                uninstall = true;
+            }
             "--version" => version = Some(value.to_string_lossy().into_owned()),
             "--install-dir" => {
                 install_dir = Some(value.to_string_lossy().into_owned())
@@ -371,6 +497,10 @@ fn parse_arguments() -> Result<Arguments, String> {
                 resource_dir = Some(value.to_string_lossy().into_owned())
             }
             "--fresh-install" => fresh_install = value != "0",
+            "--file-association" => file_association = value != "0",
+            "--schematic-file-association" => {
+                schematic_file_association = value != "0";
+            }
             "--language" => {
                 language = if value == "2052" {
                     Language::ZhCn
@@ -387,23 +517,79 @@ fn parse_arguments() -> Result<Arguments, String> {
     if !installer.is_file() {
         return Err("installer executable does not exist".to_string());
     }
+    if uninstall {
+        validate_uninstall_directory(Path::new(
+            install_dir.as_deref().unwrap_or_default(),
+        ))
+        .map_err(|error| error.message)?;
+    }
 
     Ok(Arguments {
         installer,
         bootstrap: Bootstrap {
-            version: version.ok_or_else(|| "missing --version".to_string())?,
-            install_dir: install_dir
-                .ok_or_else(|| "missing --install-dir".to_string())?,
-            resource_dir: resource_dir
-                .ok_or_else(|| "missing --resource-dir".to_string())?,
+            version: version.unwrap_or_default(),
+            install_dir: install_dir.unwrap_or_default(),
+            resource_dir: resource_dir.unwrap_or_default(),
             fresh_install,
+            file_association,
+            schematic_file_association,
             language,
             logo_data_url: format!(
                 "data:image/png;base64,{}",
                 BASE64.encode(LOGO)
             ),
+            uninstall,
         },
     })
+}
+
+struct WebViewDataDirectory(TempDir);
+
+impl Drop for WebViewDataDirectory {
+    fn drop(&mut self) {
+        if let Err(error) = remove_webview_data_directory(
+            self.0.path(),
+            WEBVIEW_SHUTDOWN_TIMEOUT,
+        ) {
+            eprintln!(
+                "removing temporary WebView2 data directory '{}' failed: {error}",
+                self.0.path().display()
+            );
+        }
+    }
+}
+
+fn webview_data_directory() -> Result<WebViewDataDirectory, String> {
+    tempfile::Builder::new()
+        .prefix("axolotl-installer-webview-")
+        .tempdir()
+        .map(WebViewDataDirectory)
+        .map_err(|error| {
+            format!(
+                "creating temporary WebView2 data directory failed: {error}"
+            )
+        })
+}
+
+fn remove_webview_data_directory(
+    directory: &Path,
+    timeout: Duration,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match fs::remove_dir_all(directory) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(());
+            }
+            Err(error) if Instant::now() >= deadline => return Err(error),
+            Err(_) => {
+                // Startup failures can leave a browser releasing files without
+                // an exit subscription. Retry briefly without killing it.
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 fn validate_request(
@@ -440,7 +626,7 @@ fn validate_request(
     }
     let write_test = resource_dir
         .join(format!(".axolotl-write-test-{}", std::process::id()));
-    if fs::write(&write_test, b"Axolotl Launcher").is_err() {
+    if fs::write(&write_test, b"Starlight Launcher").is_err() {
         return Err(("resource", "notWritable"));
     }
     let _ = fs::remove_file(write_test);
@@ -481,18 +667,169 @@ fn start_install(
         ));
         let _ = fs::remove_file(&status_path);
 
-        let result = match spawn_installer(&installer, &request, &status_path) {
-            Ok(mut child) => {
-                wait_for_installer(&mut child, &status_path, &proxy)
+        let result =
+            match spawn_installer(&installer, &request, &status_path) {
+                Ok(mut child) => {
+                    wait_for_installer(&mut child, &status_path, &proxy)
+                }
+                Err(error) => Err(InstallFailure {
+                    exit_code: None,
+                    message: error.to_string(),
+                }),
             }
-            Err(error) => Err(InstallFailure {
-                exit_code: None,
-                message: error.to_string(),
-            }),
-        };
+            .and_then(|()| {
+                crate::executable_install::check(
+                    &Path::new(&request.install_dir).join(MAIN_BINARY_NAME),
+                )
+                .map_err(|message| InstallFailure {
+                    exit_code: Some(0),
+                    message,
+                })
+            });
         let _ = fs::remove_file(status_path);
         let _ = proxy.send_event(UserEvent::Finished(result));
     });
+}
+
+fn start_uninstall(
+    uninstaller: PathBuf,
+    install_dir: PathBuf,
+    request: UninstallRequest,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    thread::spawn(move || {
+        let status_path = env::temp_dir().join(format!(
+            "axolotl-uninstaller-{}-{}.status",
+            std::process::id(),
+            thread_id_suffix()
+        ));
+        let _ = fs::remove_file(&status_path);
+        let result = spawn_uninstaller(
+            &uninstaller,
+            &install_dir,
+            &request,
+            &status_path,
+        )
+        .and_then(|mut process| {
+            match wait_for_installer(&mut process, &status_path, &proxy) {
+                Ok(()) => uninstall_result(0, &status_path, &install_dir),
+                Err(error) => match error.exit_code {
+                    Some(code) => {
+                        uninstall_result(code, &status_path, &install_dir)
+                    }
+                    None => Err(error),
+                },
+            }
+        });
+        let _ = fs::remove_file(status_path);
+        let _ = proxy.send_event(UserEvent::Finished(result));
+    });
+}
+
+fn spawn_uninstaller(
+    uninstaller: &Path,
+    install_dir: &Path,
+    request: &UninstallRequest,
+    status_path: &Path,
+) -> Result<InstallerProcess, InstallFailure> {
+    let args = uninstaller_arguments(install_dir, request, status_path)?;
+    let result = if install_dir_requires_elevation(install_dir) {
+        elevated_installer_process(uninstaller, &args)
+            .map(InstallerProcess::Elevated)
+    } else {
+        let mut command = Command::new(uninstaller);
+        for argument in args {
+            command.raw_arg(argument);
+        }
+        command.spawn().map(InstallerProcess::Direct)
+    };
+    result.map_err(|error| InstallFailure {
+        exit_code: None,
+        message: error.to_string(),
+    })
+}
+
+fn validate_uninstall_directory(
+    install_dir: &Path,
+) -> Result<(), InstallFailure> {
+    if !install_dir.is_absolute()
+        || install_dir.parent().is_none()
+        || install_dir
+            .to_string_lossy()
+            .contains(['"', '\r', '\n', '\0'])
+    {
+        return Err(InstallFailure {
+            exit_code: None,
+            message:
+                "The uninstaller did not receive a valid installation directory"
+                    .to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn uninstaller_arguments(
+    install_dir: &Path,
+    request: &UninstallRequest,
+    status_path: &Path,
+) -> Result<Vec<String>, InstallFailure> {
+    validate_uninstall_directory(install_dir)?;
+    let mut args = vec![
+        "/S".to_string(),
+        "/UI_CHILD".to_string(),
+        nsis_value_option("STATUS_FILE", &status_path.to_string_lossy()),
+    ];
+    if request.delete_app_data {
+        args.push("/DELETE_APP_DATA".to_string());
+    }
+    // NSIS consumes the entire remaining command line as this unquoted path.
+    // It also disables the copy-and-relaunch step, so we wait for the actual core.
+    args.push(format!("_?={}", install_dir.display()));
+    Ok(args)
+}
+
+fn uninstall_result(
+    exit_code: i32,
+    status_path: &Path,
+    install_dir: &Path,
+) -> Result<(), InstallFailure> {
+    let status = read_installer_status(status_path).unwrap_or_default();
+    if exit_code != 0 || status.trim() != "100" {
+        return Err(InstallFailure {
+            exit_code: Some(exit_code),
+            message: if let Some(message) = status.trim().strip_prefix("error:")
+            {
+                message.to_string()
+            } else {
+                "The uninstallation core did not confirm completion".to_string()
+            },
+        });
+    }
+    for filename in [MAIN_BINARY_NAME, "uninstall.exe"] {
+        let path = install_dir.join(filename);
+        match path.try_exists() {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(InstallFailure {
+                    exit_code: Some(exit_code),
+                    message: format!(
+                        "Uninstallation left '{}' on disk",
+                        path.display()
+                    ),
+                });
+            }
+            Err(error) => {
+                return Err(InstallFailure {
+                    exit_code: Some(exit_code),
+                    message: format!(
+                        "Could not verify '{}': {error}",
+                        path.display()
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn spawn_installer(
@@ -527,6 +864,22 @@ fn installer_arguments(
     if !request.desktop_shortcut {
         arguments.push("/NO_DESKTOP_SHORTCUT".to_string());
     }
+    arguments.push(
+        if request.file_association {
+            "/FILE_ASSOCIATION"
+        } else {
+            "/NO_FILE_ASSOCIATION"
+        }
+        .to_string(),
+    );
+    arguments.push(
+        if request.schematic_file_association {
+            "/SCHEMATIC_FILE_ASSOCIATION"
+        } else {
+            "/NO_SCHEMATIC_FILE_ASSOCIATION"
+        }
+        .to_string(),
+    );
     arguments
 }
 
@@ -546,7 +899,7 @@ fn install_dir_requires_elevation(install_dir: &Path) -> bool {
         .write(true)
         .create_new(true)
         .open(&write_test)
-        .and_then(|mut file| file.write_all(b"Axolotl Launcher"))
+        .and_then(|mut file| file.write_all(b"Starlight Launcher"))
         .is_ok();
     let removed = fs::remove_file(&write_test).is_ok();
 
@@ -570,7 +923,7 @@ fn elevated_installer_process(
         ..Default::default()
     };
 
-    unsafe { ShellExecuteExW(&mut execute_info) }.map_err(windows_error)?;
+    unsafe { ShellExecuteExW(&raw mut execute_info) }.map_err(windows_error)?;
     if execute_info.hProcess.is_invalid() {
         return Err(std::io::Error::other(
             "elevated installer did not return a process handle",
@@ -587,17 +940,15 @@ fn wide_null(value: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
 }
 
 fn windows_error(error: windows::core::Error) -> std::io::Error {
-    use windows::core::HRESULT;
-
     const FACILITY_WIN32: i32 = 7;
 
-    let hr: HRESULT = error.code();
+    let hr = error.code();
     let raw = hr.0;
 
     // If this is a Win32 error (FACILITY_WIN32), extract the underlying Win32 error code
     let facility = (raw >> 16) & 0x1fff;
     if facility == FACILITY_WIN32 {
-        let win32_code = (raw & 0xFFFF) as i32;
+        let win32_code = raw & 0xFFFF;
         std::io::Error::from_raw_os_error(win32_code)
     } else {
         // Fall back to using the HRESULT value as a raw OS error code when representable
@@ -609,6 +960,29 @@ fn nsis_value_option(name: &str, value: &str) -> String {
     format!(r#"/{name}="{value}""#)
 }
 
+fn read_installer_status(status_path: &Path) -> std::io::Result<String> {
+    let bytes = fs::read(status_path)?;
+    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        if bytes.len() % 2 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Incomplete uninstaller status",
+            ));
+        }
+        let words: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        String::from_utf16(&words).map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+        })
+    } else {
+        String::from_utf8(bytes).map_err(|error| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+        })
+    }
+}
+
 fn wait_for_installer(
     process: &mut InstallerProcess,
     status_path: &Path,
@@ -616,7 +990,7 @@ fn wait_for_installer(
 ) -> Result<(), InstallFailure> {
     let mut last_progress = 0;
     loop {
-        if let Ok(value) = fs::read_to_string(status_path)
+        if let Ok(value) = read_installer_status(status_path)
             && let Ok(progress) = value.trim().parse::<u8>()
             && progress != last_progress
         {
@@ -668,13 +1042,19 @@ fn send_to_webview(webview: Option<&WebView>, payload: serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        UiCommand, dialog_initial_location, install_dir_requires_elevation,
-        launch_main_process, nsis_value_option, wide_null,
+        InstallRequest, MAIN_BINARY_NAME, UiCommand, UninstallRequest,
+        dialog_initial_location, install_dir_requires_elevation,
+        installer_arguments, launch_main_process, nsis_value_option,
+        parse_arguments_from, remove_webview_data_directory, uninstall_result,
+        uninstaller_arguments, webview_data_directory, wide_null,
     };
     use std::{
+        ffi::OsString,
         fs,
+        os::windows::fs::OpenOptionsExt,
         path::PathBuf,
-        time::{SystemTime, UNIX_EPOCH},
+        thread,
+        time::{Duration, SystemTime, UNIX_EPOCH},
     };
 
     #[test]
@@ -715,6 +1095,60 @@ mod tests {
         };
 
         assert!(request.launch_after);
+        assert!(request.file_association);
+        assert!(request.schematic_file_association);
+    }
+
+    #[test]
+    fn arguments_carry_the_recorded_association_choices() {
+        let installer =
+            std::env::current_exe().expect("the test binary has a path");
+        let arguments = parse_arguments_from([
+            OsString::from("--installer"),
+            installer.into_os_string(),
+            OsString::from("--fresh-install"),
+            OsString::from("0"),
+            OsString::from("--file-association"),
+            OsString::from("1"),
+            OsString::from("--schematic-file-association"),
+            OsString::from("0"),
+        ])
+        .expect("arguments should parse");
+
+        assert!(!arguments.bootstrap.fresh_install);
+        assert!(arguments.bootstrap.file_association);
+        assert!(!arguments.bootstrap.schematic_file_association);
+    }
+
+    #[test]
+    fn installer_arguments_follow_the_file_association_choice() {
+        let request =
+            |file_association, schematic_file_association| InstallRequest {
+                install_dir: r"C:\Axolotl".to_string(),
+                resource_dir: r"C:\AxolotlData".to_string(),
+                desktop_shortcut: true,
+                file_association,
+                schematic_file_association,
+                launch_after: false,
+            };
+        let status = PathBuf::from(r"C:\Temp\install.status");
+
+        assert!(
+            installer_arguments(&request(true, true), &status)
+                .contains(&"/FILE_ASSOCIATION".to_string())
+        );
+        assert!(
+            installer_arguments(&request(false, false), &status)
+                .contains(&"/NO_FILE_ASSOCIATION".to_string())
+        );
+        assert!(
+            installer_arguments(&request(true, true), &status)
+                .contains(&"/SCHEMATIC_FILE_ASSOCIATION".to_string())
+        );
+        assert!(
+            installer_arguments(&request(false, false), &status)
+                .contains(&"/NO_SCHEMATIC_FILE_ASSOCIATION".to_string())
+        );
     }
 
     #[test]
@@ -722,10 +1156,112 @@ mod tests {
         assert_eq!(
             nsis_value_option(
                 "INSTALL_DIR",
-                r"C:\Program Files\Axolotl Launcher",
+                r"C:\Program Files\Starlight Launcher",
             ),
-            r#"/INSTALL_DIR="C:\Program Files\Axolotl Launcher""#,
+            r#"/INSTALL_DIR="C:\Program Files\Starlight Launcher""#,
         );
+    }
+
+    #[test]
+    fn uninstall_directory_is_the_last_unquoted_argument() {
+        for directory in [
+            r"C:\Program Files\Starlight Launcher",
+            "D:\\游戏\\Starlight Launcher\\",
+        ] {
+            for delete_app_data in [false, true] {
+                let args = uninstaller_arguments(
+                    &PathBuf::from(directory),
+                    &UninstallRequest { delete_app_data },
+                    &PathBuf::from(r"C:\Temp Folder\uninstall.status"),
+                )
+                .unwrap();
+                assert_eq!(args.last().unwrap(), &format!("_?={directory}"));
+                assert!(args.contains(&"/UI_CHILD".to_string()));
+                assert_eq!(
+                    args.contains(&"/DELETE_APP_DATA".to_string()),
+                    delete_app_data
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn uninstall_rejects_missing_relative_root_and_quoted_directories() {
+        for directory in ["", "relative", r"C:\", "C:\\bad\"path"] {
+            assert!(
+                uninstaller_arguments(
+                    &PathBuf::from(directory),
+                    &UninstallRequest {
+                        delete_app_data: false
+                    },
+                    &PathBuf::from(r"C:\Temp\uninstall.status"),
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn uninstall_success_requires_completion_and_removed_executables() {
+        let directory = std::env::temp_dir()
+            .join(format!("axolotl-uninstall-result-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let status = directory.join("uninstall.status");
+        assert!(uninstall_result(0, &status, &directory).is_err());
+        fs::write(&status, "82").unwrap();
+        assert!(uninstall_result(0, &status, &directory).is_err());
+        fs::write(&status, "error:Could not remove a locked file").unwrap();
+        assert!(
+            uninstall_result(2, &status, &directory)
+                .unwrap_err()
+                .message
+                .contains("locked file")
+        );
+        fs::write(&status, "100").unwrap();
+        assert!(uninstall_result(2, &status, &directory).is_err());
+        for filename in [MAIN_BINARY_NAME, "uninstall.exe"] {
+            let file = directory.join(filename);
+            fs::write(&file, "still installed").unwrap();
+            assert!(uninstall_result(0, &status, &directory).is_err());
+            fs::remove_file(file).unwrap();
+        }
+        assert!(uninstall_result(0, &status, &directory).is_ok());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn uninstall_preserves_unicode_failure_paths() {
+        let directory = std::env::temp_dir()
+            .join(format!("axolotl-uninstall-unicode-{}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        let status = directory.join("uninstall.status");
+        let message = r"error:Could not remove: D:\游戏\启动器.exe";
+        let bytes: Vec<u8> = [0xfeff_u16]
+            .into_iter()
+            .chain(message.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        fs::write(&status, bytes).unwrap();
+        assert_eq!(
+            uninstall_result(2, &status, &directory)
+                .unwrap_err()
+                .message,
+            &message[6..]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn uac_cancellation_and_access_denied_keep_the_windows_error_codes() {
+        for code in [1223, 5] {
+            let error = windows::core::Error::from_hresult(
+                windows::core::HRESULT::from_win32(code),
+            );
+            assert_eq!(
+                super::windows_error(error).raw_os_error(),
+                Some(code as i32)
+            );
+        }
     }
 
     #[test]
@@ -738,7 +1274,7 @@ mod tests {
             .expect("test directory should be created");
 
         assert!(!install_dir_requires_elevation(
-            &directory.join("Axolotl Launcher")
+            &directory.join("Starlight Launcher")
         ));
 
         fs::remove_dir_all(directory)
@@ -747,13 +1283,13 @@ mod tests {
 
     #[test]
     fn wide_strings_preserve_windows_paths_and_end_with_null() {
-        let value = wide_null(r"C:\Downloads\Axolotl Launcher Setup.exe");
+        let value = wide_null(r"C:\Downloads\Starlight Launcher Setup.exe");
 
         assert_eq!(value.last(), Some(&0));
         assert_eq!(
             String::from_utf16(&value[..value.len() - 1])
                 .expect("test path should be valid UTF-16"),
-            r"C:\Downloads\Axolotl Launcher Setup.exe"
+            r"C:\Downloads\Starlight Launcher Setup.exe"
         );
     }
 
@@ -766,5 +1302,60 @@ mod tests {
         assert!(!missing.exists());
 
         assert!(launch_main_process(&missing).is_err());
+    }
+
+    #[test]
+    fn webview_data_directory_is_unique_and_removed_with_its_contents() {
+        let first = webview_data_directory()
+            .expect("WebView2 data directory should be created");
+        let second = webview_data_directory().unwrap();
+        let first_path = first.0.path().to_path_buf();
+        let second_path = second.0.path().to_path_buf();
+        assert_ne!(first_path, second_path);
+        assert_eq!(first_path.parent(), Some(std::env::temp_dir().as_path()));
+        let nested = first_path.join("EBWebView/Default");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("Preferences"), b"temporary profile").unwrap();
+
+        drop(first);
+        assert!(!first_path.exists());
+        assert!(second_path.is_dir());
+        drop(second);
+        assert!(!second_path.exists());
+    }
+
+    #[test]
+    fn webview_data_directory_cleanup_retries_until_files_are_released() {
+        let directory = webview_data_directory().unwrap();
+        let path = directory.0.path().to_path_buf();
+        let locked_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(path.join("locked-profile"))
+            .unwrap();
+        assert!(remove_webview_data_directory(&path, Duration::ZERO).is_err());
+
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(locked_file);
+        });
+        drop(directory);
+        release.join().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn webview_data_directory_is_removed_after_startup_failure() {
+        let mut path = PathBuf::new();
+        let result: Result<(), &str> = (|| {
+            let directory = webview_data_directory().unwrap();
+            path = directory.0.path().to_path_buf();
+            fs::write(path.join("partial-profile"), b"startup data").unwrap();
+            Err("WebView2 startup failed")
+        })();
+
+        assert!(result.is_err());
+        assert!(!path.exists());
     }
 }

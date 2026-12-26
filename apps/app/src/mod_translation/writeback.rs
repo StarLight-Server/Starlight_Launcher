@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::collections::BTreeMap;
 
 use crate::mod_translation::error::{
@@ -125,7 +128,7 @@ impl JsonValue {
                     {
                         if last {
                             entries[position].1 =
-                                JsonValue::String(translation.clone());
+                                JsonValue::String(translation);
                             return Ok(());
                         }
                         &mut entries[position].1
@@ -154,8 +157,7 @@ impl JsonValue {
                         ));
                     }
                     if last {
-                        items[position] =
-                            JsonValue::String(translation.clone());
+                        items[position] = JsonValue::String(translation);
                         return Ok(());
                     }
                     &mut items[position]

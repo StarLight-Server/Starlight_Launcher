@@ -1,17 +1,23 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::ErrorKind;
-use crate::util::fetch::INSECURE_REQWEST_CLIENT;
+use crate::state::accounts::AccountWrite;
+use crate::state::store::Handle;
+use crate::state::store::minecraft_device_tokens::MinecraftDeviceTokenRecord;
+use crate::state::store::minecraft_users::{
+    AccountType as StoredAccountType, MinecraftUserRecord,
+};
+use crate::util::fetch::authentication_client;
 use crate::util::mojang::{mojang_service_url, should_use_mojang_mirror};
 use base64::Engine;
-use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use dashmap::DashMap;
-use futures::TryStreamExt;
 use heck::ToTitleCase;
-use p256::ecdsa::signature::Signer;
-use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
+use p256::ecdsa::SigningKey;
+use p256::pkcs8::{EncodePrivateKey, LineEnding};
 use rand::Rng;
-use rand::rngs::OsRng;
 use reqwest::header::HeaderMap;
 use reqwest::{Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -27,7 +33,7 @@ use std::io;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::runtime::{Handle, RuntimeFlavor};
+use tokio::runtime::{Handle as RuntimeHandle, RuntimeFlavor};
 use tokio::sync::Mutex;
 use tokio::task;
 use url::Url;
@@ -109,17 +115,14 @@ pub enum MinecraftDeviceLoginPoll {
     Complete { credentials: Credentials },
 }
 
-#[tracing::instrument]
-pub async fn login_begin(
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-) -> crate::Result<MinecraftLoginFlow> {
-    login_begin_with_redirect(AUTH_REPLY_URL, exec).await
+#[tracing::instrument(skip_all, level = "info")]
+pub async fn login_begin() -> crate::Result<MinecraftLoginFlow> {
+    login_begin_with_redirect(AUTH_REPLY_URL).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn login_begin_with_redirect(
     redirect_uri: &str,
-    _exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
 ) -> crate::Result<MinecraftLoginFlow> {
     let verifier = generate_oauth_challenge();
     let state = generate_oauth_challenge();
@@ -146,21 +149,19 @@ pub async fn login_begin_with_redirect(
     })
 }
 
-#[tracing::instrument]
-pub async fn browser_login_begin(
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-) -> crate::Result<MinecraftLoginFlow> {
-    login_begin_with_redirect(BROWSER_AUTH_REPLY_URL, exec).await
+#[tracing::instrument(skip_all, level = "info")]
+pub async fn browser_login_begin() -> crate::Result<MinecraftLoginFlow> {
+    login_begin_with_redirect(BROWSER_AUTH_REPLY_URL).await
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn device_login_begin() -> crate::Result<MinecraftDeviceLoginFlow> {
     let mut query = HashMap::new();
     query.insert("client_id", MICROSOFT_CLIENT_ID);
     query.insert("scope", REQUESTED_SCOPE);
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
             .header("Accept", "application/json")
             .form(&query)
@@ -190,10 +191,10 @@ pub async fn device_login_begin() -> crate::Result<MinecraftDeviceLoginFlow> {
     })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn device_login_poll(
     device_code: &str,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<MinecraftDeviceLoginPoll> {
     let mut query = HashMap::new();
     query.insert("client_id", MICROSOFT_CLIENT_ID);
@@ -201,7 +202,7 @@ pub async fn device_login_poll(
     query.insert("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post(MICROSOFT_TOKEN_URL)
             .header("Accept", "application/json")
             .form(&query)
@@ -221,13 +222,13 @@ pub async fn device_login_poll(
         }
     })?;
 
-    if let Ok(error) = serde_json::from_str::<MicrosoftOAuthError>(&text) {
-        if error.error == "authorization_pending" || error.error == "slow_down"
-        {
-            return Ok(MinecraftDeviceLoginPoll::Pending {
-                slow_down: error.error == "slow_down",
-            });
-        }
+    if let Ok(error) = serde_json::from_str::<MicrosoftOAuthError>(&text)
+        && (error.error == "authorization_pending"
+            || error.error == "slow_down")
+    {
+        return Ok(MinecraftDeviceLoginPoll::Pending {
+            slow_down: error.error == "slow_down",
+        });
     }
 
     let token = serde_json::from_str(&text).map_err(|source| {
@@ -243,19 +244,19 @@ pub async fn device_login_poll(
             date: current_date,
             value: token,
         },
-        exec,
+        handle,
     )
     .await?;
 
     Ok(MinecraftDeviceLoginPoll::Complete { credentials })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 pub async fn login_finish(
     code: &str,
     state: &str,
     flow: MinecraftLoginFlow,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Credentials> {
     if state != flow.state {
         return Err(crate::ErrorKind::InputError(
@@ -266,12 +267,12 @@ pub async fn login_finish(
     }
     let oauth_token =
         oauth_token(code, &flow.verifier, &flow.redirect_uri).await?;
-    finish_microsoft_login(oauth_token, exec).await
+    finish_microsoft_login(oauth_token, handle).await
 }
 
 async fn finish_microsoft_login(
     oauth_token: RequestWithDate<OAuthToken>,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+    handle: &Handle,
 ) -> crate::Result<Credentials> {
     let xbl_token =
         xbox_live_authorize(&oauth_token.value.access_token).await?;
@@ -281,6 +282,8 @@ async fn finish_microsoft_login(
     minecraft_entitlements(&minecraft_token.access_token).await?;
 
     let mut credentials = Credentials {
+        credential_persistence: None,
+        account_id: None,
         offline_profile: MinecraftProfile::default(),
         account_type: MinecraftAccountType::Microsoft,
         access_token: minecraft_token.access_token,
@@ -300,8 +303,20 @@ async fn finish_microsoft_login(
         name: online_profile.name.clone(),
         ..credentials.offline_profile
     };
+    credentials.account_id = Some(format!(
+        "microsoft:{}",
+        credentials.offline_profile.id.as_hyphenated()
+    ));
 
-    credentials.upsert(exec).await?;
+    credentials.credential_persistence =
+        Some(credentials.upsert(handle).await?);
+
+    crate::anti_piracy::mark_official_login().await.map_err(|error| {
+        tracing::warn!(%error, "Could not persist official Minecraft login proof");
+        crate::ErrorKind::InputError(
+            "Your Minecraft account was saved, but its official login record could not be saved. Offline account access was not unlocked. Please sign in again to retry.".to_string(),
+        ).as_error()
+    })?;
 
     Ok(credentials)
 }
@@ -318,15 +333,7 @@ pub enum MinecraftAccountType {
 }
 
 impl MinecraftAccountType {
-    fn from_database(value: &str) -> Self {
-        match value {
-            "offline" => Self::Offline,
-            "yggdrasil" => Self::Yggdrasil,
-            _ => Self::Microsoft,
-        }
-    }
-
-    fn as_database(self) -> &'static str {
+    fn as_str(self) -> &'static str {
         match self {
             Self::Microsoft => "microsoft",
             Self::Offline => "offline",
@@ -335,23 +342,41 @@ impl MinecraftAccountType {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct StoredCredentials {
-    uuid: String,
-    active: i64,
-    username: String,
-    account_type: String,
-    access_token: String,
-    refresh_token: String,
-    expires: i64,
-    yggdrasil_api_root: String,
-    yggdrasil_server_name: String,
-    yggdrasil_login: String,
-    yggdrasil_client_token: String,
+fn to_stored_account_type(
+    account_type: MinecraftAccountType,
+) -> StoredAccountType {
+    match account_type {
+        MinecraftAccountType::Microsoft => StoredAccountType::Microsoft,
+        MinecraftAccountType::Offline => StoredAccountType::Offline,
+        MinecraftAccountType::Yggdrasil => StoredAccountType::Yggdrasil,
+    }
+}
+
+fn from_stored_account_type(
+    account_type: StoredAccountType,
+) -> MinecraftAccountType {
+    match account_type {
+        StoredAccountType::Microsoft => MinecraftAccountType::Microsoft,
+        StoredAccountType::Offline => MinecraftAccountType::Offline,
+        StoredAccountType::Yggdrasil => MinecraftAccountType::Yggdrasil,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialPersistence {
+    Keyring,
+    SessionOnly,
+    RequiresLogin,
+    NotRequired,
 }
 
 #[derive(Deserialize, Debug)]
 pub struct Credentials {
+    #[serde(default)]
+    pub credential_persistence: Option<CredentialPersistence>,
+    #[serde(default)]
+    pub account_id: Option<String>,
     /// The offline profile of the user these credentials are for.
     ///
     /// Such a profile can only be relied upon to have a proper player UUID, which is
@@ -437,7 +462,42 @@ fn validate_offline_username(username: &str) -> crate::Result<String> {
     Ok(username.to_string())
 }
 
+struct RefreshedTokens {
+    access_token: String,
+    refresh_token: String,
+    expires: DateTime<Utc>,
+    yggdrasil: Option<YggdrasilAccount>,
+}
+#[derive(Default)]
+struct CredentialRefreshState {
+    refreshed: Option<RefreshedTokens>,
+    source_token: Option<String>,
+    failure: Option<(Instant, Arc<ErrorKind>)>,
+}
+
+static CREDENTIAL_REFRESHES: std::sync::LazyLock<
+    dashmap::DashMap<String, Arc<Mutex<CredentialRefreshState>>>,
+> = std::sync::LazyLock::new(dashmap::DashMap::new);
+
 impl Credentials {
+    pub fn account_id(&self) -> String {
+        self.account_id
+            .clone()
+            .unwrap_or_else(|| match &self.yggdrasil {
+                Some(account) => format!(
+                    "{}:{}:{}",
+                    self.account_type.as_str(),
+                    account.api_root,
+                    self.offline_profile.id.as_hyphenated()
+                ),
+                None => format!(
+                    "{}:{}",
+                    self.account_type.as_str(),
+                    self.offline_profile.id.as_hyphenated()
+                ),
+            })
+    }
+
     pub fn offline(username: &str) -> crate::Result<Self> {
         let username = validate_offline_username(username)?;
         let mut uuid_bytes =
@@ -455,6 +515,8 @@ impl Credentials {
         let username = validate_offline_username(username)?;
 
         Ok(Self {
+            credential_persistence: None,
+            account_id: Some(format!("offline:{}", uuid.as_hyphenated())),
             offline_profile: MinecraftProfile {
                 id: uuid,
                 name: username,
@@ -481,54 +543,140 @@ impl Credentials {
         self.account_type == MinecraftAccountType::Yggdrasil
     }
 
-    fn from_stored(stored: StoredCredentials) -> Self {
-        let account_type =
-            MinecraftAccountType::from_database(&stored.account_type);
+    fn from_stored(
+        account_id: String,
+        record: MinecraftUserRecord,
+        persistence: CredentialPersistence,
+    ) -> Self {
+        let account_type = from_stored_account_type(record.account_type);
         let yggdrasil = (account_type == MinecraftAccountType::Yggdrasil)
-            .then_some({
-                YggdrasilAccount {
-                    api_root: stored.yggdrasil_api_root,
-                    server_name: stored.yggdrasil_server_name,
-                    login: stored.yggdrasil_login,
-                    client_token: stored.yggdrasil_client_token,
-                }
+            .then_some(YggdrasilAccount {
+                api_root: record.yggdrasil_api_root,
+                server_name: record.yggdrasil_server_name,
+                login: record.yggdrasil_login,
+                client_token: record.yggdrasil_client_token,
             });
 
         Self {
+            credential_persistence: Some(
+                if yggdrasil.as_ref().is_some_and(|account| {
+                    account.client_token.trim().is_empty()
+                }) {
+                    CredentialPersistence::RequiresLogin
+                } else {
+                    persistence
+                },
+            ),
+            account_id: Some(account_id),
             offline_profile: MinecraftProfile {
-                id: Uuid::parse_str(&stored.uuid).unwrap_or_default(),
-                name: stored.username,
+                id: Uuid::parse_str(&record.uuid).unwrap_or_default(),
+                name: record.username,
                 ..MinecraftProfile::default()
             },
             account_type,
-            access_token: stored.access_token,
-            refresh_token: stored.refresh_token,
+            access_token: record.access_token,
+            refresh_token: record.refresh_token,
             expires: Utc
-                .timestamp_opt(stored.expires, 0)
+                .timestamp_opt(record.expires, 0)
                 .single()
                 .unwrap_or_else(Utc::now),
-            active: stored.active == 1,
+            active: record.active,
             yggdrasil,
         }
     }
 
     /// Refreshes the authentication tokens for this user if they are expired, or
     /// very close to expiration.
-    async fn refresh(
-        &mut self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<()> {
+    async fn refresh(&mut self, handle: &Handle) -> crate::Result<()> {
         if self.is_offline() {
             return Ok(());
         }
+        if self.access_token.is_empty()
+            || (self.is_microsoft() && self.refresh_token.is_empty())
+            || (self.is_yggdrasil()
+                && self.yggdrasil.as_ref().is_none_or(|account| {
+                    account.client_token.trim().is_empty()
+                }))
+        {
+            self.credential_persistence =
+                Some(CredentialPersistence::RequiresLogin);
+            return Err(crate::ErrorKind::OtherError(
+                "This account needs to sign in again".into(),
+            )
+            .into());
+        }
+        let refresh_margin = if self.is_yggdrasil() {
+            Duration::zero()
+        } else {
+            Duration::minutes(5)
+        };
+        if self.expires > Utc::now() + refresh_margin {
+            return Ok(());
+        }
+        if CREDENTIAL_REFRESHES.len() > 64 {
+            CREDENTIAL_REFRESHES
+                .retain(|_, state| Arc::strong_count(state) > 1);
+        }
+        let key = self.account_id();
+        let state = CREDENTIAL_REFRESHES.entry(key).or_default().clone();
+        let mut state = state.lock().await;
+        if state
+            .source_token
+            .as_ref()
+            .is_some_and(|token| token != &self.refresh_token)
+            && state
+                .refreshed
+                .as_ref()
+                .is_none_or(|cached| cached.refresh_token != self.refresh_token)
+        {
+            *state = CredentialRefreshState::default();
+        }
+        if let Some(refreshed) = &state.refreshed
+            && state.source_token.as_ref() == Some(&self.refresh_token)
+            && refreshed.expires > self.expires
+        {
+            self.access_token = refreshed.access_token.clone();
+            self.refresh_token = refreshed.refresh_token.clone();
+            self.expires = refreshed.expires;
+            self.yggdrasil = refreshed.yggdrasil.clone();
+        }
+        if self.expires > Utc::now() + refresh_margin {
+            return Ok(());
+        }
+        if let Some((failed_at, error)) = &state.failure
+            && failed_at.elapsed() < std::time::Duration::from_secs(30)
+        {
+            return Err(crate::Error::from_shared_kind(Arc::clone(error)));
+        }
+        state.source_token = Some(self.refresh_token.clone());
+        let result = self.refresh_tokens(handle).await;
+        if result.is_ok() {
+            // Keep only a short-lived refresh result for concurrent readers.
+            state.refreshed = Some(RefreshedTokens {
+                access_token: self.access_token.clone(),
+                refresh_token: self.refresh_token.clone(),
+                expires: self.expires,
+                yggdrasil: self.yggdrasil.clone(),
+            });
+            state.failure = None;
+        } else {
+            state.failure = Some((
+                Instant::now(),
+                Arc::clone(&result.as_ref().unwrap_err().raw),
+            ));
+        }
+        result
+    }
+
+    async fn refresh_tokens(&mut self, handle: &Handle) -> crate::Result<()> {
         if self.is_yggdrasil() {
-            return refresh_yggdrasil_credentials(self, exec).await;
+            return refresh_yggdrasil_credentials(self, handle).await;
         }
 
-        // Use a margin of 15 minutes (was 5) to give Minecraft and any
-        // mod/resource-pack loading enough headroom, and to absorb clock skew
-        // between the local machine and Mojang's auth servers.
-        if self.expires > Utc::now() + Duration::minutes(15) {
+        // Use a margin of 5 minutes to give e.g. Minecraft and potentially
+        // other operations that depend on a fresh token 5 minutes to complete
+        // from now, and deal with some classes of clock skew
+        if self.expires > Utc::now() + Duration::minutes(5) {
             return Ok(());
         }
 
@@ -543,13 +691,13 @@ impl Credentials {
         self.expires = oauth_token.date
             + Duration::seconds(oauth_token.value.expires_in as i64);
 
-        self.upsert(exec).await?;
+        self.credential_persistence = Some(self.upsert_existing(handle).await?);
 
         Ok(())
     }
 
     /// Returns online profile data when the cached copy is still recent enough.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn online_profile(&self) -> Option<Arc<MinecraftProfile>> {
         self.online_profile_with_cache_intent(
             OnlineProfileCacheIntent::NormalRead,
@@ -561,7 +709,7 @@ impl Credentials {
     ///
     /// Reuses a profile read from the last few seconds so opening the skins page
     /// does not send several identical Mojang requests.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn online_profile_fresh(&self) -> Option<Arc<MinecraftProfile>> {
         self.online_profile_with_cache_intent(
             OnlineProfileCacheIntent::LiveStateRead,
@@ -570,7 +718,7 @@ impl Credentials {
     }
 
     /// Fetches the online profile from Mojang after a skin or cape change.
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn refresh_online_profile(
         &self,
     ) -> Option<Arc<MinecraftProfile>> {
@@ -584,7 +732,7 @@ impl Credentials {
         &self,
         cache_intent: OnlineProfileCacheIntent,
     ) -> Option<Arc<MinecraftProfile>> {
-        if self.is_offline() {
+        if self.is_offline() || self.access_token.is_empty() {
             return None;
         }
         if self.is_yggdrasil() {
@@ -754,14 +902,14 @@ impl Credentials {
 
     /// Like [`get_active`](Self::get_active), but enforces credentials to be
     /// successfully refreshed unless the network is unreachable or times out.
-    #[tracing::instrument]
+    #[tracing::instrument(skip_all, level = "info")]
     pub async fn get_default_credential(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        handle: &Handle,
     ) -> crate::Result<Option<Credentials>> {
-        let credentials = Self::get_active_without_refresh(exec).await?;
+        let credentials = Self::get_active_without_refresh(handle).await?;
 
         if let Some(mut creds) = credentials {
-            let res = creds.refresh(exec).await;
+            let res = creds.refresh(handle).await;
 
             match res {
                 Ok(_) => Ok(Some(creds)),
@@ -790,78 +938,35 @@ impl Credentials {
         }
     }
 
-    /// Fetches the currently selected credentials from the database, attempting
-    /// to refresh them if they are expired.
-    pub async fn get_active(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<Option<Self>> {
-        Self::get_active_with_refresh(exec, true).await
-    }
-
-    pub async fn for_instance_player(
-        player: &crate::state::InstancePlayer,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<Self> {
-        let accounts = Self::get_all_without_refresh(exec).await?;
-        let mut account = accounts
-            .remove(&player.id)
-            .map(|(_, account)| account)
-            .ok_or_else(|| {
-                ErrorKind::InputError(format!(
-                "实例玩家 {} 已退出登录，请重新登录该玩家或在实例设置中切换",
-                player.name
-            ))
-            .as_error()
-            })?;
-        if account.account_type != player.account_type
-            || player.skin_site_user.as_ref().is_some_and(|user| {
-                account.yggdrasil.as_ref().is_none_or(|ygg| {
-                    ygg.login != *user
-                        || ygg.api_root
-                            != "https://skin.starlight.cool/yggdrasil"
-                })
-            })
-        {
-            return Err(ErrorKind::InputError(
-                "实例玩家身份不匹配，请在实例设置中重新选择".into(),
-            )
-            .as_error());
-        }
-        account.refresh(exec).await?;
-        Ok(account)
+    /// Fetches the currently selected credentials, attempting to refresh them if
+    /// they are expired.
+    pub async fn get_active(handle: &Handle) -> crate::Result<Option<Self>> {
+        Self::get_active_with_refresh(handle, true).await
     }
 
     pub async fn get_active_without_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        handle: &Handle,
     ) -> crate::Result<Option<Self>> {
-        Self::get_active_with_refresh(exec, false).await
+        Self::get_active_with_refresh(handle, false).await
     }
 
     async fn get_active_with_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        handle: &Handle,
         refresh: bool,
     ) -> crate::Result<Option<Self>> {
-        let res = sqlx::query_as::<_, StoredCredentials>(
-            "
-            SELECT
-                uuid, active, username, account_type, access_token,
-                refresh_token, expires, yggdrasil_api_root,
-                yggdrasil_server_name, yggdrasil_login,
-                yggdrasil_client_token
-            FROM minecraft_users
-            WHERE active = TRUE
-            ",
-        )
-        .fetch_optional(exec)
-        .await?;
+        let active = handle
+            .accounts()
+            .get_all()
+            .await?
+            .into_iter()
+            .find(|(_, record, _)| record.active);
 
-        Ok(match res {
-            Some(x) => {
-                let mut credentials = Self::from_stored(x);
+        Ok(match active {
+            Some((account_id, record, persistence)) => {
+                let mut credentials =
+                    Self::from_stored(account_id, record, persistence);
                 if refresh {
-                    if let Err(err) = credentials.refresh(exec).await {
-                        tracing::warn!(%err, "failed to refresh minecraft credentials during bulk load");
-                    }
+                    credentials.refresh(handle).await.ok();
                 }
                 Some(credentials)
             }
@@ -869,65 +974,45 @@ impl Credentials {
         })
     }
 
-    pub async fn get_all(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<DashMap<Uuid, Self>> {
-        Self::get_all_with_refresh(exec, true).await
+    pub async fn get_all(handle: &Handle) -> crate::Result<Vec<Self>> {
+        Self::get_all_with_refresh(handle, true).await
     }
 
     pub async fn get_all_without_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<DashMap<Uuid, Self>> {
-        Self::get_all_with_refresh(exec, false).await
+        handle: &Handle,
+    ) -> crate::Result<Vec<Self>> {
+        Self::get_all_with_refresh(handle, false).await
     }
 
     async fn get_all_with_refresh(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        handle: &Handle,
         refresh: bool,
-    ) -> crate::Result<DashMap<Uuid, Self>> {
-        let res = sqlx::query_as::<_, StoredCredentials>(
-            "
-            SELECT
-                uuid, active, username, account_type, access_token,
-                refresh_token, expires, yggdrasil_api_root,
-                yggdrasil_server_name, yggdrasil_login,
-                yggdrasil_client_token
-            FROM minecraft_users
-            ",
-        )
-        .fetch(exec)
-        .try_fold(DashMap::new(), |acc, x| {
-            let mut credentials = Self::from_stored(x);
-            let uuid = credentials.offline_profile.id;
+    ) -> crate::Result<Vec<Self>> {
+        let stored = handle.accounts().get_all().await?;
+        let mut credentials = Vec::with_capacity(stored.len());
 
-            async move {
-                if refresh {
-                    if let Err(err) = credentials.refresh(exec).await {
-                        tracing::warn!(%err, "failed to refresh minecraft credentials during bulk load");
-                    }
-                }
-                acc.insert(uuid, credentials);
-
-                Ok(acc)
+        for (account_id, record, persistence) in stored {
+            let mut user = Self::from_stored(account_id, record, persistence);
+            if refresh {
+                user.refresh(handle).await.ok();
             }
-        })
-        .await?;
+            credentials.push(user);
+        }
 
-        Ok(res)
+        Ok(credentials)
     }
 
     pub async fn get_offline_credential(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        handle: &Handle,
     ) -> crate::Result<Option<Self>> {
-        let active = Self::get_active_without_refresh(exec).await?;
+        let active = Self::get_active_without_refresh(handle).await?;
         if active.as_ref().is_some_and(Self::is_offline) {
             return Ok(active);
         }
 
-        let users = Self::get_all_without_refresh(exec).await?;
+        let users = Self::get_all_without_refresh(handle).await?;
         Ok(users
             .into_iter()
-            .map(|(_, credentials)| credentials)
             .filter(Self::is_offline)
             .min_by(|left, right| {
                 left.offline_profile.name.cmp(&right.offline_profile.name)
@@ -936,110 +1021,72 @@ impl Credentials {
 
     pub async fn upsert(
         &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<()> {
-        self.upsert_inner(exec, false).await
+        handle: &Handle,
+    ) -> crate::Result<CredentialPersistence> {
+        self.persist(handle, AccountWrite::Select).await
     }
 
-    pub(crate) async fn upsert_preserving_selection(
+    pub(super) async fn upsert_existing(
         &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<()> {
-        self.upsert_inner(exec, true).await
+        handle: &Handle,
+    ) -> crate::Result<CredentialPersistence> {
+        self.persist(handle, AccountWrite::Refresh).await
     }
 
-    async fn upsert_inner(
+    async fn persist(
         &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-        preserve_selection: bool,
-    ) -> crate::Result<()> {
-        let profile = self.maybe_online_profile().await;
-        let expires = self.expires.timestamp();
-        let uuid = profile.id.as_hyphenated().to_string();
-        let account_type = self.account_type.as_database();
-        let yggdrasil_api_root = self
-            .yggdrasil
-            .as_ref()
-            .map_or("", |account| account.api_root.as_str());
-        let yggdrasil_server_name = self
-            .yggdrasil
-            .as_ref()
-            .map_or("", |account| account.server_name.as_str());
-        let yggdrasil_login = self
-            .yggdrasil
-            .as_ref()
-            .map_or("", |account| account.login.as_str());
-        let yggdrasil_client_token = self
-            .yggdrasil
-            .as_ref()
-            .map_or("", |account| account.client_token.as_str());
+        handle: &Handle,
+        mode: AccountWrite,
+    ) -> crate::Result<CredentialPersistence> {
+        let profile = if mode == AccountWrite::KeepSelection {
+            MaybeOnlineMinecraftProfile::Offline(&self.offline_profile)
+        } else {
+            self.maybe_online_profile().await
+        };
+        let account_id = self.account_id();
 
-        if self.active && !preserve_selection {
-            sqlx::query!(
-                "
-                UPDATE minecraft_users
-                SET active = FALSE
-                ",
-            )
-            .execute(exec)
-            .await?;
-        }
+        let record = MinecraftUserRecord {
+            uuid: profile.id.as_hyphenated().to_string(),
+            active: self.active,
+            username: profile.name.clone(),
+            account_type: to_stored_account_type(self.account_type),
+            access_token: self.access_token.clone(),
+            refresh_token: self.refresh_token.clone(),
+            expires: self.expires.timestamp(),
+            yggdrasil_api_root: self
+                .yggdrasil
+                .as_ref()
+                .map_or_else(String::new, |account| account.api_root.clone()),
+            yggdrasil_server_name: self
+                .yggdrasil
+                .as_ref()
+                .map_or_else(String::new, |account| {
+                    account.server_name.clone()
+                }),
+            yggdrasil_login: self
+                .yggdrasil
+                .as_ref()
+                .map_or_else(String::new, |account| account.login.clone()),
+            yggdrasil_client_token: self
+                .yggdrasil
+                .as_ref()
+                .map_or_else(String::new, |account| {
+                    account.client_token.clone()
+                }),
+        };
 
-        sqlx::query(
-            "
-            INSERT INTO minecraft_users (
-                uuid, active, username, account_type, access_token,
-                refresh_token, expires, yggdrasil_api_root,
-                yggdrasil_server_name, yggdrasil_login,
-                yggdrasil_client_token
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-            ON CONFLICT (uuid) DO UPDATE SET
-                active = CASE WHEN $12 THEN minecraft_users.active ELSE $2 END,
-                username = $3,
-                account_type = $4,
-                access_token = $5,
-                refresh_token = $6,
-                expires = $7,
-                yggdrasil_api_root = $8,
-                yggdrasil_server_name = $9,
-                yggdrasil_login = $10,
-                yggdrasil_client_token = $11
-            ",
-        )
-        .bind(uuid)
-        .bind(self.active && !preserve_selection)
-        .bind(&profile.name)
-        .bind(account_type)
-        .bind(&self.access_token)
-        .bind(&self.refresh_token)
-        .bind(expires)
-        .bind(yggdrasil_api_root)
-        .bind(yggdrasil_server_name)
-        .bind(yggdrasil_login)
-        .bind(yggdrasil_client_token)
-        .bind(preserve_selection)
-        .execute(exec)
-        .await?;
-
-        Ok(())
+        handle
+            .accounts()
+            .set_inner(&account_id, &record, mode)
+            .await
     }
 
     pub async fn remove(
-        uuid: Uuid,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        account_id: &str,
+        handle: &Handle,
     ) -> crate::Result<()> {
-        let uuid = uuid.as_hyphenated().to_string();
-
-        sqlx::query!(
-            "
-            DELETE FROM minecraft_users WHERE uuid = $1
-            ",
-            uuid,
-        )
-        .execute(exec)
-        .await?;
-
+        handle.accounts().remove(account_id).await?;
+        CREDENTIAL_REFRESHES.remove(account_id);
         Ok(())
     }
 }
@@ -1055,7 +1102,7 @@ impl Serialize for Credentials {
         let profile = if self.is_offline() {
             MaybeOnlineMinecraftProfile::Offline(&self.offline_profile)
         } else {
-            match Handle::try_current().ok() {
+            match RuntimeHandle::try_current().ok() {
                 Some(runtime)
                     if runtime.runtime_flavor()
                         == RuntimeFlavor::CurrentThread =>
@@ -1079,7 +1126,12 @@ impl Serialize for Credentials {
             }
         };
 
-        let mut ser = serializer.serialize_struct("Credentials", 7)?;
+        let mut ser = serializer.serialize_struct("Credentials", 9)?;
+        ser.serialize_field(
+            "credential_persistence",
+            &self.credential_persistence,
+        )?;
+        ser.serialize_field("account_id", &self.account_id())?;
         ser.serialize_field("profile", &*profile)?;
         ser.serialize_field("account_type", &self.account_type)?;
         ser.serialize_field("access_token", &self.access_token)?;
@@ -1094,75 +1146,6 @@ impl Serialize for Credentials {
 #[cfg(test)]
 mod offline_account_tests {
     use super::*;
-
-    #[tokio::test]
-    async fn instance_player_never_falls_back_to_global_account() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!().run(&pool).await.unwrap();
-        let first = Credentials::offline("First").unwrap();
-        let second = Credentials::offline("Second").unwrap();
-        first.upsert(&pool).await.unwrap();
-        let mut refreshed = Credentials::offline("First").unwrap();
-        refreshed.active = false;
-        refreshed.upsert_preserving_selection(&pool).await.unwrap();
-        assert_eq!(
-            Credentials::get_active_without_refresh(&pool)
-                .await
-                .unwrap()
-                .unwrap()
-                .offline_profile
-                .id,
-            first.offline_profile.id
-        );
-        second.upsert(&pool).await.unwrap();
-        first.upsert_preserving_selection(&pool).await.unwrap();
-        let binding = crate::state::InstancePlayer {
-            id: first.offline_profile.id,
-            name: "First".into(),
-            account_type: MinecraftAccountType::Offline,
-            skin_site_user: None,
-        };
-        assert_eq!(
-            Credentials::get_active_without_refresh(&pool)
-                .await
-                .unwrap()
-                .unwrap()
-                .offline_profile
-                .id,
-            second.offline_profile.id
-        );
-        assert_eq!(
-            Credentials::for_instance_player(&binding, &pool)
-                .await
-                .unwrap()
-                .offline_profile
-                .id,
-            first.offline_profile.id
-        );
-        let mismatched = crate::state::InstancePlayer {
-            account_type: MinecraftAccountType::Microsoft,
-            ..binding.clone()
-        };
-        assert!(
-            Credentials::for_instance_player(&mismatched, &pool)
-                .await
-                .is_err()
-        );
-        sqlx::query("DELETE FROM minecraft_users WHERE uuid = ?")
-            .bind(binding.id.to_string())
-            .execute(&pool)
-            .await
-            .unwrap();
-        assert!(
-            Credentials::for_instance_player(&binding, &pool)
-                .await
-                .is_err()
-        );
-    }
 
     #[test]
     fn creates_java_compatible_offline_uuid() {
@@ -1205,83 +1188,12 @@ mod offline_account_tests {
         );
     }
 
-    #[tokio::test]
-    async fn persists_offline_account_as_active() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!().run(&pool).await.unwrap();
-
+    #[test]
+    fn serializes_new_offline_account_id_for_frontend_selection() {
         let credentials = Credentials::offline("OfflineUser").unwrap();
-        credentials.upsert(&pool).await.unwrap();
+        let serialized = serde_json::to_value(&credentials).unwrap();
 
-        let stored = Credentials::get_active(&pool).await.unwrap().unwrap();
-        assert_eq!(stored.offline_profile.name, "OfflineUser");
-        assert_eq!(stored.offline_profile.id, credentials.offline_profile.id);
-        assert!(stored.is_offline());
-        assert!(stored.active);
-    }
-
-    #[tokio::test]
-    async fn persists_offline_account_with_custom_uuid() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!().run(&pool).await.unwrap();
-
-        let uuid = Uuid::new_v4();
-        let credentials =
-            Credentials::offline_with_uuid("CustomUuid", uuid).unwrap();
-        credentials.upsert(&pool).await.unwrap();
-
-        let stored = Credentials::get_active(&pool).await.unwrap().unwrap();
-        assert_eq!(stored.offline_profile.id, uuid);
-        assert_eq!(stored.offline_profile.name, "CustomUuid");
-        assert!(stored.is_offline());
-    }
-
-    #[tokio::test]
-    async fn selects_offline_account_when_online_account_is_active() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::migrate!().run(&pool).await.unwrap();
-
-        let mut offline = Credentials::offline("OfflineUser").unwrap();
-        offline.active = false;
-        offline.upsert(&pool).await.unwrap();
-
-        sqlx::query(
-            "
-            INSERT INTO minecraft_users (
-                uuid, active, username, account_type, access_token,
-                refresh_token, expires
-            )
-            VALUES ($1, TRUE, $2, 'microsoft', $3, $4, $5)
-            ",
-        )
-        .bind(Uuid::new_v4().as_hyphenated().to_string())
-        .bind("OnlineUser")
-        .bind("expired-access-token")
-        .bind("expired-refresh-token")
-        .bind(0_i64)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let selected = Credentials::get_offline_credential(&pool)
-            .await
-            .unwrap()
-            .unwrap();
-
-        assert!(selected.is_offline());
-        assert_eq!(selected.offline_profile.id, offline.offline_profile.id);
+        assert_eq!(serialized["account_id"], credentials.account_id());
     }
 }
 
@@ -1291,90 +1203,11 @@ pub struct DeviceTokenPair {
 }
 
 impl DeviceTokenPair {
-    #[tracing::instrument(skip(exec))]
-    async fn refresh_and_get_device_token(
-        current_date: DateTime<Utc>,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
-    ) -> crate::Result<(Self, DateTime<Utc>)> {
-        let pair = Self::get(exec).await?;
-
-        if let Some(mut pair) = pair {
-            if pair.token.not_after > current_date {
-                Ok((pair, current_date))
-            } else {
-                let res = device_token(&pair.key, current_date).await?;
-
-                pair.token = res.value;
-                pair.upsert(exec).await?;
-
-                Ok((pair, res.date))
-            }
-        } else {
-            let key = generate_key()?;
-            let res = device_token(&key, current_date).await?;
-
-            let pair = Self {
-                key,
-                token: res.value,
-            };
-
-            pair.upsert(exec).await?;
-
-            Ok((pair, res.date))
-        }
-    }
-
-    async fn get(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<Option<Self>> {
-        let res = sqlx::query!(
-            r#"
-            SELECT
-                uuid, private_key, x, y, issue_instant, not_after, token, json(display_claims) as "display_claims!: serde_json::Value"
-            FROM minecraft_device_tokens
-            "#
-        )
-            .fetch_optional(exec)
-            .await?;
-
-        if let Some(x) = res
-            && let Ok(uuid) = Uuid::parse_str(&x.uuid)
-            && let Ok(private_key) = SigningKey::from_pkcs8_pem(&x.private_key)
-        {
-            return Ok(Some(Self {
-                token: DeviceToken {
-                    issue_instant: Utc
-                        .timestamp_opt(x.issue_instant, 0)
-                        .single()
-                        .unwrap_or_else(Utc::now),
-                    not_after: Utc
-                        .timestamp_opt(x.not_after, 0)
-                        .single()
-                        .unwrap_or_else(Utc::now),
-                    token: x.token,
-                    display_claims: serde_json::from_value(x.display_claims)
-                        .unwrap_or_default(),
-                },
-                key: DeviceTokenKey {
-                    id: uuid,
-                    key: private_key,
-                    x: x.x,
-                    y: x.y,
-                },
-            }));
-        }
-
-        Ok(None)
-    }
-
-    pub async fn upsert(
-        &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> crate::Result<()> {
+    pub async fn upsert(&self, handle: &Handle) -> crate::Result<()> {
         let uuid = self.key.id.as_hyphenated().to_string();
         let issue_instant = self.token.issue_instant.timestamp();
         let not_after = self.token.not_after.timestamp();
-        let key = self
+        let private_key = self
             .key
             .key
             .to_pkcs8_pem(LineEnding::default())
@@ -1382,33 +1215,18 @@ impl DeviceTokenPair {
             .to_string();
         let display_claims = serde_json::to_string(&self.token.display_claims)?;
 
-        sqlx::query!(
-            "
-            INSERT INTO minecraft_device_tokens (id, uuid, private_key, x, y, issue_instant, not_after, token, display_claims)
-            VALUES (0, $1, $2, $3, $4, $5, $6, $7, $8)
-            ON CONFLICT (id) DO UPDATE SET
-                uuid = $1,
-                private_key = $2,
-                x = $3,
-                y = $4,
-                issue_instant = $5,
-                not_after = $6,
-                token = $7,
-                display_claims = jsonb($8)
-            ",
+        let record = MinecraftDeviceTokenRecord {
             uuid,
-            key,
-            self.key.x,
-            self.key.y,
+            private_key,
+            x: self.key.x.clone(),
+            y: self.key.y.clone(),
             issue_instant,
             not_after,
-            self.token.token,
+            token: self.token.token.clone(),
             display_claims,
-        )
-            .execute(exec)
-            .await?;
+        };
 
-        Ok(())
+        handle.accounts().set_device_token(&record).await
     }
 }
 
@@ -1421,7 +1239,7 @@ const MICROSOFT_AUTHORIZE_URL: &str =
 const MICROSOFT_TOKEN_URL: &str =
     "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const REQUESTED_SCOPE: &str = "XboxLive.signin offline_access";
-pub const MINECRAFT_SERVICES_USER_AGENT: &str = "Axolotl Launcher";
+pub const MINECRAFT_SERVICES_USER_AGENT: &str = "Starlight Launcher";
 
 pub struct RequestWithDate<T> {
     pub date: DateTime<Utc>,
@@ -1436,103 +1254,6 @@ pub struct DeviceToken {
     pub not_after: DateTime<Utc>,
     pub token: String,
     pub display_claims: HashMap<String, serde_json::Value>,
-}
-
-#[tracing::instrument(skip(key))]
-pub async fn device_token(
-    key: &DeviceTokenKey,
-    current_date: DateTime<Utc>,
-) -> Result<RequestWithDate<DeviceToken>, MinecraftAuthenticationError> {
-    let res = send_signed_request(
-        None,
-        "https://device.auth.xboxlive.com/device/authenticate",
-        "/device/authenticate",
-        json!({
-            "Properties": {
-                "AuthMethod": "ProofOfPossession",
-                "Id": format!("{{{}}}", key.id.to_string().to_uppercase()),
-                "DeviceType": "Win32",
-                "Version": "10.16.0",
-                "ProofKey": {
-                    "kty": "EC",
-                    "x": key.x,
-                    "y": key.y,
-                    "crv": "P-256",
-                    "alg": "ES256",
-                    "use": "sig"
-                }
-            },
-            "RelyingParty": "http://auth.xboxlive.com",
-            "TokenType": "JWT"
-
-        }),
-        key,
-        MinecraftAuthStep::GetDeviceToken,
-        current_date,
-    )
-    .await?;
-
-    Ok(RequestWithDate {
-        date: res.current_date,
-        value: res.body,
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct RedirectUri {
-    pub msa_oauth_redirect: String,
-}
-
-#[tracing::instrument(skip(key))]
-async fn sisu_authenticate(
-    token: &str,
-    challenge: &str,
-    key: &DeviceTokenKey,
-    current_date: DateTime<Utc>,
-) -> Result<(String, RequestWithDate<RedirectUri>), MinecraftAuthenticationError>
-{
-    let res = send_signed_request::<RedirectUri>(
-        None,
-        "https://sisu.xboxlive.com/authenticate",
-        "/authenticate",
-        json!({
-          "AppId": MICROSOFT_CLIENT_ID,
-          "DeviceToken": token,
-          "Offers": [
-            REQUESTED_SCOPE
-          ],
-          "Query": {
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "state": generate_oauth_challenge(),
-            "prompt": "select_account"
-          },
-          "RedirectUri": AUTH_REPLY_URL,
-          "Sandbox": "RETAIL",
-          "TokenType": "code",
-          "TitleId": "1794566092",
-        }),
-        key,
-        MinecraftAuthStep::SisuAuthenticate,
-        current_date,
-    )
-    .await?;
-
-    let session_id = res
-        .headers
-        .get("X-SessionId")
-        .and_then(|x| x.to_str().ok())
-        .ok_or_else(|| MinecraftAuthenticationError::NoSessionId)?
-        .to_string();
-
-    Ok((
-        session_id,
-        RequestWithDate {
-            date: res.current_date,
-            value: res.body,
-        },
-    ))
 }
 
 #[derive(Deserialize)]
@@ -1551,7 +1272,7 @@ struct MicrosoftOAuthError {
     error: String,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 async fn oauth_token(
     code: &str,
     verifier: &str,
@@ -1566,7 +1287,7 @@ async fn oauth_token(
     query.insert("scope", REQUESTED_SCOPE);
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post(MICROSOFT_TOKEN_URL)
             .header("Accept", "application/json")
             .form(&query)
@@ -1602,7 +1323,7 @@ async fn oauth_token(
     })
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 async fn oauth_refresh(
     refresh_token: &str,
 ) -> Result<RequestWithDate<OAuthToken>, MinecraftAuthenticationError> {
@@ -1613,7 +1334,7 @@ async fn oauth_refresh(
     query.insert("scope", REQUESTED_SCOPE);
 
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post(MICROSOFT_TOKEN_URL)
             .header("Accept", "application/json")
             .form(&query)
@@ -1655,7 +1376,7 @@ struct XboxLiveToken {
     token: String,
 }
 
-#[tracing::instrument(skip(access_token))]
+#[tracing::instrument(skip_all, level = "info")]
 async fn xbox_live_authorize(
     access_token: &str,
 ) -> Result<RequestWithDate<XboxLiveToken>, MinecraftAuthenticationError> {
@@ -1675,7 +1396,7 @@ async fn xbox_live_authorize(
     .await
 }
 
-#[tracing::instrument(skip(xbl_token))]
+#[tracing::instrument(skip_all, level = "info")]
 async fn xsts_authorize_xbl(
     xbl_token: &str,
 ) -> Result<RequestWithDate<DeviceToken>, MinecraftAuthenticationError> {
@@ -1700,7 +1421,7 @@ async fn send_xbox_json_request<T: DeserializeOwned>(
     step: MinecraftAuthStep,
 ) -> Result<RequestWithDate<T>, MinecraftAuthenticationError> {
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post(url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
@@ -1734,7 +1455,7 @@ struct MinecraftToken {
     // pub expires_in: u64,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 async fn minecraft_token(
     token: DeviceToken,
 ) -> Result<MinecraftToken, MinecraftAuthenticationError> {
@@ -1753,7 +1474,7 @@ async fn minecraft_token(
         should_use_mojang_mirror(),
     );
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .post(url.as_ref())
             .header("Accept", "application/json")
             .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -1787,11 +1508,8 @@ async fn minecraft_token(
     })
 }
 
-#[derive(
-    sqlx::Type, Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq,
-)]
+#[derive(Deserialize, Serialize, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "UPPERCASE")]
-#[sqlx(rename_all = "UPPERCASE")]
 pub enum MinecraftSkinVariant {
     /// The classic player model, with arms that are 4 pixels wide.
     Classic,
@@ -1977,7 +1695,7 @@ impl Deref for MaybeOnlineMinecraftProfile<'_> {
     }
 }
 
-#[tracing::instrument(skip(token))]
+#[tracing::instrument(skip_all, level = "info")]
 async fn minecraft_profile(
     token: &str,
 ) -> Result<MinecraftProfile, MinecraftAuthenticationError> {
@@ -1986,7 +1704,7 @@ async fn minecraft_profile(
         should_use_mojang_mirror(),
     );
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .get(url.as_ref())
             .header("Accept", "application/json")
             .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -2040,7 +1758,7 @@ struct MinecraftEntitlement {
     name: String,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 async fn minecraft_entitlements(
     token: &str,
 ) -> Result<MinecraftEntitlements, MinecraftAuthenticationError> {
@@ -2050,7 +1768,7 @@ async fn minecraft_entitlements(
     );
     let url = mojang_service_url(&request_url, should_use_mojang_mirror());
     let res = auth_retry(|| {
-        INSECURE_REQWEST_CLIENT
+        authentication_client()
             .get(url.as_ref())
             .header("Accept", "application/json")
             .header("User-Agent", MINECRAFT_SERVICES_USER_AGENT)
@@ -2092,8 +1810,82 @@ async fn minecraft_entitlements(
     }
 }
 
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use crate::util::download::proxy_context::with_snapshot;
+    use crate::util::fetch::DownloadClients;
+    use crate::util::proxy::{ProxyConfig, ProxyMode};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn xbox_auth_uses_the_configured_proxy_and_direct_modes() {
+        for mode in [ProxyMode::Custom, ProxyMode::None] {
+            let listener =
+                tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                loop {
+                    let mut buffer = [0; 1024];
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    assert!(read > 0);
+                    bytes.extend_from_slice(&buffer[..read]);
+                    if bytes.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").await.unwrap();
+                String::from_utf8(bytes).unwrap()
+            });
+            let clients = DownloadClients::build(
+                &ProxyConfig {
+                    mode,
+                    // In direct mode this deliberately unusable proxy must be ignored.
+                    url: if mode == ProxyMode::Custom {
+                        format!("http://{address}")
+                    } else {
+                        "http://127.0.0.1:1".into()
+                    },
+                    ..Default::default()
+                },
+                false,
+                false,
+            )
+            .unwrap();
+            let url = if mode == ProxyMode::Custom {
+                "http://auth.invalid/xbox".into()
+            } else {
+                format!("http://{address}/xbox")
+            };
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                with_snapshot(
+                    clients,
+                    send_xbox_json_request::<serde_json::Value>(
+                        &url,
+                        json!({"token":"test"}),
+                        MinecraftAuthStep::XstsAuthorize,
+                    ),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(response.value, json!({"ok":true}));
+            let request = server.await.unwrap();
+            assert!(request.starts_with(if mode == ProxyMode::Custom {
+                "POST http://auth.invalid/xbox "
+            } else {
+                "POST /xbox "
+            }));
+        }
+    }
+}
+
 // auth utils
-#[tracing::instrument(skip(reqwest_request))]
+#[tracing::instrument(skip_all, level = "info")]
 async fn auth_retry<F>(
     reqwest_request: impl Fn() -> F,
 ) -> Result<reqwest::Response, reqwest::Error>
@@ -2136,124 +1928,59 @@ pub struct DeviceTokenKey {
     pub y: String,
 }
 
-#[tracing::instrument]
-fn generate_key() -> Result<DeviceTokenKey, MinecraftAuthenticationError> {
-    let uuid = Uuid::new_v4();
+#[cfg(test)]
+mod token_tracing_tests {
+    use super::*;
+    use tracing_subscriber::layer::{Context, SubscriberExt};
+    use tracing_subscriber::{Layer, Registry};
 
-    let signing_key = SigningKey::random(&mut OsRng);
-    let public_key = VerifyingKey::from(&signing_key);
+    #[derive(Clone, Default)]
+    struct TokenSpanFields(Arc<std::sync::Mutex<Option<Vec<String>>>>);
 
-    let encoded_point = public_key.to_encoded_point(false);
+    impl Layer<Registry> for TokenSpanFields {
+        fn on_new_span(
+            &self,
+            attributes: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _context: Context<'_, Registry>,
+        ) {
+            if attributes.metadata().name() == "minecraft_token" {
+                *self.0.lock().unwrap() = Some(
+                    attributes
+                        .metadata()
+                        .fields()
+                        .iter()
+                        .map(|field| field.name().to_string())
+                        .collect(),
+                );
+            }
+        }
+    }
 
-    Ok(DeviceTokenKey {
-        id: uuid,
-        key: signing_key,
-        x: BASE64_URL_SAFE_NO_PAD.encode(
-            encoded_point.x().ok_or_else(|| {
-                MinecraftAuthenticationError::ReadingPublicKey
-            })?,
-        ),
-        y: BASE64_URL_SAFE_NO_PAD.encode(
-            encoded_point.y().ok_or_else(|| {
-                MinecraftAuthenticationError::ReadingPublicKey
-            })?,
-        ),
-    })
+    #[test]
+    fn minecraft_token_span_does_not_record_credentials() {
+        let captured = TokenSpanFields::default();
+        let subscriber = Registry::default().with(captured.clone());
+        let result = tracing::subscriber::with_default(subscriber, || {
+            futures::executor::block_on(minecraft_token(DeviceToken {
+                issue_instant: Utc::now(),
+                not_after: Utc::now() + Duration::hours(1),
+                token: "xbox-token-must-not-be-logged".to_string(),
+                display_claims: HashMap::new(),
+            }))
+        });
+
+        assert!(matches!(
+            result,
+            Err(MinecraftAuthenticationError::NoUserHash)
+        ));
+        let fields = captured.0.lock().unwrap();
+        let fields = fields.as_ref().expect("minecraft_token span was created");
+        assert!(fields.is_empty(), "credential span fields: {fields:?}");
+    }
 }
 
-struct SignedRequestResponse<T> {
-    pub headers: HeaderMap,
-    pub current_date: DateTime<Utc>,
-    pub body: T,
-}
-
-#[tracing::instrument(skip(key))]
-async fn send_signed_request<T: DeserializeOwned>(
-    authorization: Option<&str>,
-    url: &str,
-    url_path: &str,
-    raw_body: serde_json::Value,
-    key: &DeviceTokenKey,
-    step: MinecraftAuthStep,
-    current_date: DateTime<Utc>,
-) -> Result<SignedRequestResponse<T>, MinecraftAuthenticationError> {
-    let auth = authorization.map_or(Vec::new(), |v| v.as_bytes().to_vec());
-
-    let body = serde_json::to_vec(&raw_body).map_err(|source| {
-        MinecraftAuthenticationError::SerializeBody { source, step }
-    })?;
-    let time: u128 =
-        { ((current_date.timestamp() as u128) + 11644473600) * 10000000 };
-
-    let mut buffer = Vec::new();
-    buffer.extend_from_slice(&1_u32.to_be_bytes()[..]);
-    buffer.push(0_u8);
-    buffer.extend_from_slice(&(time as u64).to_be_bytes()[..]);
-    buffer.push(0_u8);
-    buffer.extend_from_slice("POST".as_bytes());
-    buffer.push(0_u8);
-    buffer.extend_from_slice(url_path.as_bytes());
-    buffer.push(0_u8);
-    buffer.extend_from_slice(&auth);
-    buffer.push(0_u8);
-    buffer.extend_from_slice(&body);
-    buffer.push(0_u8);
-
-    let ecdsa_sig: Signature = key.key.sign(&buffer);
-
-    let mut sig_buffer = Vec::new();
-    sig_buffer.extend_from_slice(&1_i32.to_be_bytes()[..]);
-    sig_buffer.extend_from_slice(&(time as u64).to_be_bytes()[..]);
-    sig_buffer.extend_from_slice(&ecdsa_sig.r().to_bytes());
-    sig_buffer.extend_from_slice(&ecdsa_sig.s().to_bytes());
-
-    let signature = BASE64_STANDARD.encode(&sig_buffer);
-
-    let res = auth_retry(|| {
-        let mut request = INSECURE_REQWEST_CLIENT
-            .post(url)
-            .header("Content-Type", "application/json; charset=utf-8")
-            .header("Accept", "application/json")
-            .header("Signature", &signature);
-
-        if url != "https://sisu.xboxlive.com/authorize" {
-            request = request.header("x-xbl-contract-version", "1");
-        }
-
-        if let Some(auth) = authorization {
-            request = request.header("Authorization", auth);
-        }
-
-        request.body(body.clone()).send()
-    })
-    .await
-    .map_err(|source| MinecraftAuthenticationError::Request { source, step })?;
-
-    let status = res.status();
-    let headers = res.headers().clone();
-
-    let current_date = get_date_header(&headers);
-
-    let body = res.text().await.map_err(|source| {
-        MinecraftAuthenticationError::Request { source, step }
-    })?;
-
-    let body = serde_json::from_str(&body).map_err(|source| {
-        MinecraftAuthenticationError::DeserializeResponse {
-            source,
-            raw: body,
-            step,
-            status_code: status,
-        }
-    })?;
-    Ok(SignedRequestResponse {
-        headers,
-        current_date,
-        body,
-    })
-}
-
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 fn get_date_header(headers: &HeaderMap) -> DateTime<Utc> {
     headers
         .get(reqwest::header::DATE)
@@ -2262,10 +1989,128 @@ fn get_date_header(headers: &HeaderMap) -> DateTime<Utc> {
         .map_or(Utc::now(), |x| x.with_timezone(&Utc))
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 fn generate_oauth_challenge() -> String {
     let mut rng = rand::thread_rng();
 
     let bytes: Vec<u8> = (0..64).map(|_| rng.r#gen::<u8>()).collect();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod refresh_coalescing_tests {
+    use super::*;
+
+    /// A handle nothing is written through: both tests answer from the refresh
+    /// state and stop before the tokens are written back.
+    fn handle() -> Handle {
+        Handle::new(
+            sqlx::SqlitePool::connect_lazy("sqlite::memory:")
+                .expect("an in-memory database"),
+        )
+    }
+
+    fn credential() -> Credentials {
+        let mut credential =
+            Credentials::offline_with_uuid("RefreshTest", Uuid::new_v4())
+                .unwrap();
+        credential.account_type = MinecraftAccountType::Microsoft;
+        credential.refresh_token = "old-refresh".into();
+        credential.expires = Utc::now() - Duration::minutes(1);
+        credential
+    }
+
+    #[tokio::test]
+    async fn stored_yggdrasil_account_with_no_client_token_requires_login() {
+        let profile = Uuid::new_v4();
+        let id = profile.to_string();
+        let mut credential = Credentials::from_stored(
+            id.clone(),
+            MinecraftUserRecord {
+                uuid: id,
+                active: true,
+                username: "ExternalPlayer".into(),
+                account_type: to_stored_account_type(
+                    MinecraftAccountType::Yggdrasil,
+                ),
+                access_token: "stored-access".into(),
+                refresh_token: String::new(),
+                expires: (Utc::now() + Duration::hours(1)).timestamp(),
+                yggdrasil_api_root: "https://example.test/api".into(),
+                yggdrasil_server_name: "External".into(),
+                yggdrasil_login: "ExternalPlayer".into(),
+                yggdrasil_client_token: String::new(),
+            },
+            CredentialPersistence::Keyring,
+        );
+
+        assert!(matches!(
+            credential.credential_persistence,
+            Some(CredentialPersistence::RequiresLogin)
+        ));
+        let error = credential.refresh(&handle()).await.unwrap_err();
+        assert!(error.to_string().contains("sign in again"));
+        assert_eq!(credential.offline_profile.id, profile);
+    }
+    #[tokio::test]
+    async fn concurrent_readers_reuse_completed_refresh_without_network() {
+        let mut first = credential();
+        let mut second = Credentials::offline_with_uuid(
+            "RefreshTest",
+            first.offline_profile.id,
+        )
+        .unwrap();
+        second.account_type = first.account_type;
+        second.account_id = first.account_id.clone();
+        second.refresh_token = first.refresh_token.clone();
+        second.expires = first.expires;
+        let key = first.account_id();
+        CREDENTIAL_REFRESHES.insert(
+            key.clone(),
+            Arc::new(Mutex::new(CredentialRefreshState {
+                source_token: Some("old-refresh".into()),
+                failure: None,
+                refreshed: Some(RefreshedTokens {
+                    access_token: "fresh-access".into(),
+                    refresh_token: "fresh-refresh".into(),
+                    expires: Utc::now() + Duration::hours(1),
+                    yggdrasil: None,
+                }),
+            })),
+        );
+        let handle = handle();
+        let (a, b) =
+            tokio::join!(first.refresh(&handle), second.refresh(&handle));
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(first.access_token, "fresh-access");
+        assert_eq!(second.refresh_token, "fresh-refresh");
+        CREDENTIAL_REFRESHES.remove(&key);
+    }
+    #[tokio::test]
+    async fn refresh_backoff_preserves_error_kind_and_new_login_bypasses_old_failure()
+     {
+        let mut credential = credential();
+        let key = credential.account_id();
+        let kind = Arc::new(ErrorKind::InputError("test rejection".into()));
+        CREDENTIAL_REFRESHES.insert(
+            key.clone(),
+            Arc::new(Mutex::new(CredentialRefreshState {
+                source_token: Some(credential.refresh_token.clone()),
+                refreshed: None,
+                failure: Some((Instant::now(), kind.clone())),
+            })),
+        );
+        let handle = handle();
+        let error = credential.refresh(&handle).await.unwrap_err();
+        assert!(Arc::ptr_eq(&error.raw, &kind));
+        credential.refresh_token = "new-login".into();
+        credential.expires = Utc::now() - Duration::hours(1);
+        // The cached failure belongs to the token that was rejected, so a login
+        // that replaced it cannot be answered with that failure.
+        if let Err(error) = credential.refresh(&handle).await {
+            assert!(!Arc::ptr_eq(&error.raw, &kind));
+        }
+        CREDENTIAL_REFRESHES.remove(&key);
+    }
 }

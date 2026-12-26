@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::sources::{self, ArchiveSource, Snapshot};
 use super::{Observation, Origin, is_plain_label, mod_translation_key};
 use crate::state::State;
@@ -42,7 +46,7 @@ impl OriginResolver {
                     }
                     Err(error) => {
                         tracing::warn!(hash = source.hash, %error,
-							"Game setting locales: origin archive unavailable");
+                            "Game setting locales: origin archive unavailable");
                         continue;
                     }
                 }
@@ -138,7 +142,7 @@ async fn load_archive_keys(
     .map_err(|error| super::input_error(error.to_string()))?;
     if let Err(error) = sources::write_json(&path, &keys).await {
         tracing::warn!(hash = source.hash, %error,
-			"Game setting locales: could not cache origin keys");
+            "Game setting locales: could not cache origin keys");
     }
     Ok(keys)
 }

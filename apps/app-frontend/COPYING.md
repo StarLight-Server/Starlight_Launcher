@@ -22,10 +22,6 @@ Item identifiers, readable names, and textures are sourced from the `minecraft-t
 
 The recipe data and item artwork ultimately derive from Minecraft data generator output and Minecraft game resources. Minecraft and its original resources are Copyright Mojang Studios / Microsoft and are used only to identify compatible game content. Axolotl Launcher is not affiliated with or endorsed by Mojang Studios or Microsoft.
 
-## About-page scene attribution
-
-The about-page victory illustration is the user-approved generated artwork. Its bundled scene layers preserve the approved preview without regenerating the illustration at runtime. The supplied netherite sword artwork and the unmodified `clouds.png` and `moon_phases.png` textures from Minecraft: Java Edition 1.20.6 are Minecraft resources, Copyright Mojang Studios / Microsoft. These assets are stored in `src/assets/about-scene` and do not require a network connection.
-
 ## AI integration attribution
 
 The AI provider settings information architecture, provider catalog, and provider descriptions are adapted from [LobeChat](https://github.com/lobehub/lobe-chat) at commit `a27dfaeda1ab499ac024a6eb0448917b216ba8a1`. The localized provider descriptions under `src/data/lobehub-provider-descriptions` are reproduced from that release. Bundled text-model metadata is synchronized separately from [LobeHub's model bank](https://github.com/lobehub/lobehub/tree/main/packages/model-bank/src/aiModels), with its exact source revision recorded in the backend catalog. LobeChat is distributed under the LobeHub Community License; a verbatim copy of that license is provided in [third-party/licenses/LobeHub-Community-License.txt](../../third-party/licenses/LobeHub-Community-License.txt).
@@ -33,3 +29,15 @@ The AI provider settings information architecture, provider catalog, and provide
 Provider and model marks are loaded from [Lobe Icons](https://github.com/lobehub/lobe-icons) through `@lobehub/icons-static-svg`. Lobe Icons is distributed under the MIT License; its license is included with the installed package.
 
 The translation provider and model selection workflow is adapted from [Read Frog](https://github.com/mengxi-ream/read-frog) at commit `951e20fa82cd96d606a44156362f402c79d11473`. Read Frog is distributed under the GNU General Public License, Version 3; a copy is provided in [third-party/licenses/Read-Frog-GPL-3.0.txt](../../third-party/licenses/Read-Frog-GPL-3.0.txt).
+
+## Local LogAgent attribution
+
+Local crash analysis uses [Deep Agents JS](https://github.com/langchain-ai/deepagentsjs) 1.14.2 with LangChain. These packages are distributed under the MIT License; their licenses are included with the installed dependencies. The browser entry is loaded only when a local analysis starts. Model requests and credentials are handled by the launcher Rust gateway.
+
+Axolotl Launcher's LogAgent is adapted with authorization from [LogShare](https://github.com/anylyralabs/LogShare). Its diagnostic workflow, focused log windows, bounded file tools and result contract are adapted from LogShare's PHP LogAgent. The local implementation omits RAG and external search tools. LogShare's source license credits Aternos GmbH & ZeinkLab (2018–2024). No LogShare server credentials are bundled.
+
+## Stronghold locator attribution
+
+The stronghold generation-range model and reference triangulation implementation in `src/lab/stronghold/core.ts` are adapted from [Ninjabrain Bot](https://github.com/Ninjabrain1/Ninjabrain-Bot), commit `44cc82c89ece79fcfad2b9ffb1c8ede5ec8dae16`, Copyright Ninjabrain Bot contributors. It is distributed under GPL-3.0; the license is included at [third-party/licenses/Ninjabrain-Bot-GPL-3.0.txt](../../third-party/licenses/Ninjabrain-Bot-GPL-3.0.txt).
+
+The launcher UI uses an additive, linearly weighted angular-sector score implemented in `src/lab/stronghold/sectors.ts`; it does not use the reference triangulation posterior for its displayed scores.

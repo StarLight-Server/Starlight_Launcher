@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: LGPL-3.0-only
+
 import { AbstractFeature, type FeatureConfig } from '../core/abstract-feature'
 import type { RequestContext } from '../types/request'
 
@@ -5,24 +9,24 @@ import type { RequestContext } from '../types/request'
  * Authentication feature configuration
  */
 export interface AuthConfig extends FeatureConfig {
-	/**
-	 * Authentication token
-	 * - string: static token
-	 * - function: async function that returns token (useful for dynamic tokens)
-	 */
-	token: string | (() => Promise<string | undefined>)
+    /**
+     * Authentication token
+     * - string: static token
+     * - function: async function that returns token (useful for dynamic tokens)
+     */
+    token: string | (() => Promise<string | undefined>)
 
-	/**
-	 * Token prefix (e.g., 'Bearer', 'Token')
-	 * @default 'Bearer'
-	 */
-	tokenPrefix?: string
+    /**
+     * Token prefix (e.g., 'Bearer', 'Token')
+     * @default 'Bearer'
+     */
+    tokenPrefix?: string
 
-	/**
-	 * Custom header name for the token
-	 * @default 'Authorization'
-	 */
-	headerName?: string
+    /**
+     * Custom header name for the token
+     * @default 'Authorization'
+     */
+    headerName?: string
 }
 
 /**
@@ -39,51 +43,51 @@ export interface AuthConfig extends FeatureConfig {
  * ```
  */
 export class AuthFeature extends AbstractFeature {
-	declare protected config: AuthConfig
+    declare protected config: AuthConfig
 
-	async execute<T>(next: () => Promise<T>, context: RequestContext): Promise<T> {
-		const token = await this.getToken()
+    async execute<T>(next: () => Promise<T>, context: RequestContext): Promise<T> {
+        const token = await this.getToken()
 
-		if (token) {
-			const headerName = this.config.headerName ?? 'Authorization'
-			const tokenPrefix = this.config.tokenPrefix ?? 'Bearer'
-			const headerValue = tokenPrefix ? `${tokenPrefix} ${token}` : token
+        if (token) {
+            const headerName = this.config.headerName ?? 'Authorization'
+            const tokenPrefix = this.config.tokenPrefix ?? 'Bearer'
+            const headerValue = tokenPrefix ? `${tokenPrefix} ${token}` : token
 
-			context.options.headers = {
-				...context.options.headers,
-				[headerName]: headerValue,
-			}
-		}
+            context.options.headers = {
+                ...context.options.headers,
+                [headerName]: headerValue,
+            }
+        }
 
-		return next()
-	}
+        return next()
+    }
 
-	shouldApply(context: RequestContext): boolean {
-		if (context.options.skipAuth) {
-			return false
-		}
+    shouldApply(context: RequestContext): boolean {
+        if (context.options.skipAuth) {
+            return false
+        }
 
-		// Skip if Authorization header is already explicitly set
-		const headerName = this.config.headerName ?? 'Authorization'
-		if (context.options.headers?.[headerName]) {
-			return false
-		}
+        // Skip if Authorization header is already explicitly set
+        const headerName = this.config.headerName ?? 'Authorization'
+        if (context.options.headers?.[headerName]) {
+            return false
+        }
 
-		return super.shouldApply(context)
-	}
+        return super.shouldApply(context)
+    }
 
-	/**
-	 * Get the authentication token
-	 *
-	 * Handles both static tokens and async token providers
-	 */
-	private async getToken(): Promise<string | undefined> {
-		const { token } = this.config
+    /**
+     * Get the authentication token
+     *
+     * Handles both static tokens and async token providers
+     */
+    private async getToken(): Promise<string | undefined> {
+        const { token } = this.config
 
-		if (typeof token === 'function') {
-			return await token()
-		}
+        if (typeof token === 'function') {
+            return await token()
+        }
 
-		return token
-	}
+        return token
+    }
 }

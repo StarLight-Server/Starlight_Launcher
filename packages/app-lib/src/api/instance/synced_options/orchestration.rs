@@ -1,10 +1,15 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::state::store::Collection as _;
+use crate::state::store::sync_feature_settings::SyncFeatureSettings;
 use crate::state::{InstanceLink, InstanceMetadata, SyncedOption};
 use crate::util::io;
 use crate::{ErrorKind, State};
 use quartz_nbt::NbtCompound;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use std::future::Future;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +23,7 @@ use super::command_history::{
 use super::files::{
     begin_checkpoint, detach_link, instance_game_dir, instance_is_running,
     instance_option_enabled, option_can_apply_while_running, read_nbt_file,
-    safe_instance_id, sync_files_are_protected, synced_options_path,
+    safe_instance_id, sync_files_are_protected,
 };
 use super::hotbars::{
     HOTBAR_SCHEMA_VERSION, HotbarState, backup_shared_hotbars,
@@ -28,10 +33,12 @@ use super::hotbars::{
     read_hotbar_state, reconcile_hotbar, regenerate_hotbars,
     write_hotbar_state,
 };
-use super::pending::{
-    self, PendingAction, PendingChange, SyncedOptionJoinResolution,
-};
+use super::pending::{self, PendingAction, PendingChange};
 use super::{COMMAND_HISTORY_FILE, HOTBAR_FILE};
+
+#[cfg(test)]
+#[path = "startup_concurrency_tests.rs"]
+mod startup_concurrency_tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +52,13 @@ pub enum SyncedOptionJoinAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct SyncedOptionJoinPreview {
     pub action: SyncedOptionJoinAction,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncedOptionJoinResolution {
+    UseSynced,
+    UseInstance,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -138,19 +152,11 @@ async fn get_global_options_with_state(
     state: &State,
 ) -> crate::Result<GlobalSyncedOptions> {
     let mut options = GlobalSyncedOptions::default();
-    let rows = sqlx::query(
-        "SELECT feature, globally_enabled
-        FROM sync_feature_settings",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-
-    use sqlx::Row;
-    for row in rows {
-        let feature: String = row.get("feature");
-        let globally_enabled: bool = row.get("globally_enabled");
-        if let Some(option) = option_from_str(&feature) {
-            options.set(option, globally_enabled);
+    for (key, record) in
+        SyncFeatureSettings::get_all(&state.data).await?.into_iter()
+    {
+        if let Some(option) = option_from_str(&key.feature) {
+            options.set(option, record.globally_enabled);
         }
     }
 
@@ -228,9 +234,9 @@ async fn capability_status(
         && is_linked_server_project(&metadata.link)
     {
         return CapabilityStatus::Unsupported(
-			"Multiplayer server syncing is unavailable for linked server-project instances."
-				.to_string(),
-		);
+            "Multiplayer server syncing is unavailable for linked server-project instances."
+                .to_string(),
+        );
     }
     match version_capability(metadata, option, state).await {
         CapabilityStatus::Supported => CapabilityStatus::Supported,
@@ -276,9 +282,9 @@ async fn version_capability(
         crate::launcher::resolve_minecraft_manifest(game_version, state).await
     else {
         return CapabilityStatus::Indeterminate(
-			"This instance’s Minecraft version could not be verified, so syncing is unavailable."
-				.to_string(),
-		);
+            "This instance’s Minecraft version could not be verified, so syncing is unavailable."
+                .to_string(),
+        );
     };
     let cutoff_id = match option {
         SyncedOption::GameOptions
@@ -296,9 +302,9 @@ async fn version_capability(
         manifest.versions.iter().find(|item| item.id == cutoff_id)
     else {
         return CapabilityStatus::Indeterminate(
-			"This instance’s Minecraft version could not be verified, so syncing is unavailable."
-				.to_string(),
-		);
+            "This instance’s Minecraft version could not be verified, so syncing is unavailable."
+                .to_string(),
+        );
     };
 
     let version = &manifest.versions[version_index];
@@ -316,21 +322,21 @@ async fn version_capability(
     }
 
     CapabilityStatus::Unsupported(
-		match option {
-			SyncedOption::GameOptions | SyncedOption::ResourcePacks | SyncedOption::DataPacks => unreachable!(),
-			SyncedOption::MultiplayerServers => {
-				"Multiplayer server syncing requires Minecraft Beta 1.8 Pre-release or newer."
-			}
-			SyncedOption::CreativeHotbars => {
-				"Saved creative hotbars require Minecraft 1.12 or newer."
-			}
-			SyncedOption::CommandHistory => {
-				"Command history syncing requires Minecraft 1.20.2 or newer."
-			}
-			SyncedOption::Screenshots => unreachable!(),
-		}
-		.to_string(),
-	)
+        match option {
+            SyncedOption::GameOptions | SyncedOption::ResourcePacks | SyncedOption::DataPacks => unreachable!(),
+            SyncedOption::MultiplayerServers => {
+                "Multiplayer server syncing requires Minecraft Beta 1.8 Pre-release or newer."
+            }
+            SyncedOption::CreativeHotbars => {
+                "Saved creative hotbars require Minecraft 1.12 or newer."
+            }
+            SyncedOption::CommandHistory => {
+                "Command history syncing requires Minecraft 1.20.2 or newer."
+            }
+            SyncedOption::Screenshots => unreachable!(),
+        }
+        .to_string(),
+    )
 }
 
 pub async fn set_global_option(
@@ -347,14 +353,21 @@ pub async fn set_global_option(
     let state = State::get().await?;
     let _guard = state.lock_synced_options().await;
     pending::cancel(option, None, &state).await?;
-    set_global_option_with_state(option, enabled, base_instance_id, &state)
-        .await
+    set_global_option_with_state(
+        option,
+        enabled,
+        base_instance_id,
+        None,
+        &state,
+    )
+    .await
 }
 
 async fn set_global_option_with_state(
     option: SyncedOption,
     enabled: bool,
     base_instance_id: Option<&str>,
+    pending_source: Option<&PendingChange>,
     state: &State,
 ) -> crate::Result<GlobalSyncedOptions> {
     if enabled
@@ -381,11 +394,12 @@ async fn set_global_option_with_state(
                 return queue_source(&source, option, state).await;
             }
             seed_from_instance(&source, option, state).await?;
-            complete_pending_source(base_instance_id, option, state).await?;
+            complete_pending_source(pending_source, state).await?;
         } else {
             return enable_global_option_from_base(
                 option,
                 base_instance_id,
+                pending_source,
                 state,
             )
             .await;
@@ -444,6 +458,11 @@ async fn set_global_option_with_state(
             }
         };
         if let Err(error) = result {
+            if option == SyncedOption::MultiplayerServers {
+                tracing::warn!(instance_id = %metadata.instance.id, %error,
+                    "Multiplayer sync preference saved; continuing after an instance projection failure");
+                continue;
+            }
             if option == SyncedOption::GameOptions {
                 tracing::warn!(
                     "Game-settings sync changed, but {} could not be reconciled yet: {error}",
@@ -463,50 +482,17 @@ async fn set_global_option_enabled(
     enabled: bool,
     state: &State,
 ) -> crate::Result<()> {
-    set_global_option_enabled_in_pool(option, enabled, &state.pool).await
-}
-
-async fn set_global_option_enabled_in_pool(
-    option: SyncedOption,
-    enabled: bool,
-    pool: &SqlitePool,
-) -> crate::Result<()> {
-    let option_name = option.as_str();
-    let mut transaction = pool.begin().await?;
-    sqlx::query(
-        "
-		INSERT INTO sync_feature_settings
-			(feature, globally_enabled, new_instance_default)
-		VALUES (?, ?, ?)
-		ON CONFLICT(feature) DO UPDATE SET
-			globally_enabled = excluded.globally_enabled,
-			new_instance_default = excluded.new_instance_default
-		",
+    SyncFeatureSettings::set_globally_enabled(
+        &state.data,
+        option.as_str(),
+        enabled,
     )
-    .bind(option_name)
-    .bind(enabled)
-    .bind(enabled)
-    .execute(&mut *transaction)
-    .await?;
-    // Upsert every current instance instead of assuming an older migration or
-    // import populated the complete instance/feature matrix. An UPDATE alone
-    // silently leaves instances without a preference row disabled.
-    sqlx::query(
-        "INSERT INTO instance_sync_preferences (instance_id, feature, enabled)
-         SELECT id, ?, ? FROM instances
-         WHERE 1
-         ON CONFLICT(instance_id, feature) DO UPDATE SET enabled = excluded.enabled",
-    )
-    .bind(option_name)
-    .bind(enabled)
-    .execute(&mut *transaction)
-    .await?;
-    transaction.commit().await?;
-    Ok(())
+    .await
 }
 async fn enable_global_option_from_base(
     option: SyncedOption,
     base_instance_id: &str,
+    pending_source: Option<&PendingChange>,
     state: &State,
 ) -> crate::Result<GlobalSyncedOptions> {
     let source = crate::state::get_instance(base_instance_id, &state.pool)
@@ -533,7 +519,7 @@ async fn enable_global_option_from_base(
         SyncedOption::ResourcePacks | SyncedOption::DataPacks
     ) {
         seed_from_instance(&source, option, state).await?;
-        complete_pending_source(base_instance_id, option, state).await?;
+        complete_pending_source(pending_source, state).await?;
         instance_rows::set_instance_sync_preference(
             base_instance_id,
             option,
@@ -581,7 +567,7 @@ async fn enable_global_option_from_base(
     }
 
     seed_from_instance(&source, option, state).await?;
-    complete_pending_source(base_instance_id, option, state).await?;
+    complete_pending_source(pending_source, state).await?;
     instance_rows::set_instance_sync_preference(
         base_instance_id,
         option,
@@ -620,19 +606,13 @@ async fn enable_global_option_from_base(
 }
 
 async fn complete_pending_source(
-    instance_id: &str,
-    option: SyncedOption,
+    observed: Option<&PendingChange>,
     state: &State,
 ) -> crate::Result<()> {
-    pending::remove(
-        &PendingChange {
-            instance_id: instance_id.to_string(),
-            option,
-            action: PendingAction::SelectSource,
-        },
-        state,
-    )
-    .await
+    if let Some(observed) = observed {
+        pending::remove(observed, state).await?;
+    }
+    Ok(())
 }
 
 async fn queue_source(
@@ -642,6 +622,7 @@ async fn queue_source(
 ) -> crate::Result<GlobalSyncedOptions> {
     pending::save(
         PendingChange {
+            observation_id: None,
             instance_id: metadata.instance.id.clone(),
             option,
             action: PendingAction::SelectSource,
@@ -746,6 +727,7 @@ pub async fn set_instance_option(
         } else {
             pending::save(
                 PendingChange {
+                    observation_id: None,
                     instance_id: instance_id.to_string(),
                     option,
                     action: PendingAction::Join { resolution },
@@ -923,6 +905,7 @@ async fn apply_pending_changes(state: &State) -> crate::Result<()> {
                 change.option,
                 true,
                 Some(&change.instance_id),
+                Some(&change),
                 state,
             )
             .await
@@ -977,53 +960,6 @@ pub async fn reconcile_all() -> crate::Result<()> {
                 metadata.instance.id
             );
         }
-    }
-    Ok(())
-}
-
-pub(crate) async fn monitor_persisted_processes() -> crate::Result<()> {
-    let state = State::get().await?;
-    let instance_ids = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT instance_id FROM processes",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    for instance_id in instance_ids {
-        tokio::spawn(async move {
-            loop {
-                let Ok(state) = State::get().await else {
-                    break;
-                };
-                let Ok(Some(metadata)) =
-                    crate::state::get_instance(&instance_id, &state.pool).await
-                else {
-                    break;
-                };
-                match instance_is_running(&metadata, &state).await {
-                    Ok(true) => {
-                        tokio::time::sleep(std::time::Duration::from_secs(5))
-                            .await;
-                    }
-                    Ok(false) => {
-                        if let Err(error) =
-                            reconcile_instance(&instance_id).await
-                        {
-                            tracing::warn!(
-                                "Failed to reconcile synced options after closing {instance_id}: {error}"
-                            );
-                        }
-                        break;
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            "Failed to inspect the persisted process for {instance_id}: {error}"
-                        );
-                        tokio::time::sleep(std::time::Duration::from_secs(5))
-                            .await;
-                    }
-                }
-            }
-        });
     }
     Ok(())
 }
@@ -1254,6 +1190,10 @@ pub async fn reconcile_changed_file(
     }
 }
 
+pub fn synced_options_path(state: &State) -> PathBuf {
+    state.directories.synced_options_dir()
+}
+
 pub(crate) async fn remove_generated_instance_files(
     instance_id: &str,
     state: &State,
@@ -1365,9 +1305,9 @@ pub(super) async fn seed_from_instance(
             } else {
                 String::new()
             };
-            io::write(
-                command_history_path(state),
-                normalize_command_history(&contents),
+            super::command_history::write_shared_command_history(
+                normalize_command_history(&contents).into_bytes(),
+                state,
             )
             .await?;
         }
@@ -1477,7 +1417,11 @@ async fn canonical_exists(
         SyncedOption::GameOptions => {
             super::game_options::canonical_exists(state).await?
         }
-        SyncedOption::CommandHistory => command_history_path(state).exists(),
+        SyncedOption::CommandHistory => {
+            crate::state::sync_state::native_text_read(state, "command_history")
+                .await?
+                .is_some()
+        }
         SyncedOption::CreativeHotbars => hotbar_state_exists(state).await?,
         SyncedOption::MultiplayerServers => {
             synced_servers::canonical_exists(state).await?
@@ -1534,91 +1478,5 @@ fn option_from_str(value: &str) -> Option<SyncedOption> {
         "resource_packs" => Some(SyncedOption::ResourcePacks),
         "data_packs" => Some(SyncedOption::DataPacks),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    #[tokio::test]
-    async fn global_toggle_upserts_every_instance_preference() {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql(
-            r#"
-            CREATE TABLE instances (id TEXT PRIMARY KEY NOT NULL);
-            CREATE TABLE sync_feature_settings (
-                feature TEXT PRIMARY KEY NOT NULL,
-                globally_enabled INTEGER NOT NULL,
-                new_instance_default INTEGER NOT NULL
-            );
-            CREATE TABLE instance_sync_preferences (
-                instance_id TEXT NOT NULL,
-                feature TEXT NOT NULL,
-                enabled INTEGER NOT NULL,
-                PRIMARY KEY (instance_id, feature)
-            );
-            INSERT INTO instances (id) VALUES ('one'), ('two');
-            INSERT INTO sync_feature_settings
-                (feature, globally_enabled, new_instance_default)
-            VALUES ('multiplayer_servers', 0, 0);
-            INSERT INTO instance_sync_preferences
-                (instance_id, feature, enabled)
-            VALUES ('one', 'multiplayer_servers', 0);
-            "#,
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        set_global_option_enabled_in_pool(
-            SyncedOption::MultiplayerServers,
-            true,
-            &pool,
-        )
-        .await
-        .unwrap();
-
-        let global: (bool, bool) = sqlx::query_as(
-            "SELECT globally_enabled, new_instance_default
-             FROM sync_feature_settings WHERE feature = 'multiplayer_servers'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(global, (true, true));
-
-        let preferences: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT instance_id, enabled FROM instance_sync_preferences
-             WHERE feature = 'multiplayer_servers' ORDER BY instance_id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            preferences,
-            vec![("one".to_string(), true), ("two".to_string(), true)]
-        );
-
-        set_global_option_enabled_in_pool(
-            SyncedOption::MultiplayerServers,
-            false,
-            &pool,
-        )
-        .await
-        .unwrap();
-        let enabled_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM instance_sync_preferences
-             WHERE feature = 'multiplayer_servers' AND enabled = 1",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(enabled_count, 0);
     }
 }

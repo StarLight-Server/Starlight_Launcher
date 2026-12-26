@@ -11,7 +11,6 @@ function open() {
 
 <template>
 	<section
-		data-onboarding-id="home-announcement"
 		class="flex min-w-0 flex-col gap-3 border-0 border-b-[1px] border-solid border-[--brand-gradient-border] p-4"
 	>
 		<button
@@ -20,14 +19,14 @@ function open() {
 			@click="open"
 		>
 			<div class="flex items-center gap-2">
-				<NewspaperIcon class="size-4 shrink-0 text-secondary" aria-hidden="true" />
+				<NewspaperIcon class="size-4 shrink-0 text-[var(--color-text-tertiary)]" aria-hidden="true" />
 				<h2 class="m-0 truncate text-lg">公告</h2>
 				<RightArrowIcon
-					class="ml-auto size-4 shrink-0 text-secondary transition-transform group-hover:translate-x-0.5"
+					class="ml-auto size-4 shrink-0 text-[var(--color-text-tertiary)] transition-transform group-hover:translate-x-0.5"
 					aria-hidden="true"
 				/>
 			</div>
-			<p class="m-0 text-sm leading-relaxed text-secondary">点击查看最新公告</p>
+			<p class="m-0 text-sm leading-relaxed text-[var(--color-text-tertiary)]">点击查看最新公告</p>
 		</button>
 	</section>
 </template>

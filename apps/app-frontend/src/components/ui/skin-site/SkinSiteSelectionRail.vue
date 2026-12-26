@@ -116,7 +116,7 @@ useResizeObserver(rail, () => updateIndicator())
 	padding: 0.375rem;
 	border: 1px solid var(--color-divider);
 	border-radius: var(--radius-xl);
-	background: var(--color-raised-bg);
+	background: var(--surface-3);
 }
 .selection-track {
 	position: relative;
@@ -151,7 +151,7 @@ useResizeObserver(rail, () => updateIndicator())
 }
 .selection-button:hover {
 	color: var(--color-contrast);
-	background: var(--color-button-bg);
+	background: var(--surface-4);
 }
 .selection-button[aria-pressed='true'] {
 	color: var(--color-contrast);
@@ -171,7 +171,7 @@ useResizeObserver(rail, () => updateIndicator())
 	top: 0;
 	left: 0;
 	border-radius: var(--radius-lg);
-	background: color-mix(in srgb, var(--color-contrast) 13%, var(--color-raised-bg));
+	background: color-mix(in srgb, var(--color-contrast) 13%, var(--surface-3));
 	pointer-events: none;
 }
 .selection-indicator.ready {

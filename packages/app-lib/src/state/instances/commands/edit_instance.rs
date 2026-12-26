@@ -1,9 +1,11 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::state::instances::{
-    ContentSourceKind, Instance, InstanceLaunchOverrides, InstanceLink,
-    LoaderComponent,
-    adapters::sqlite::{
-        config_sync_rows, content_rows, instance_rows, loader_component_rows,
-    },
+    ContentSet, ContentSourceKind, Instance, InstanceLaunchOverrides,
+    InstanceLink, LoaderComponent, LoaderComponentRole,
+    adapters::sqlite::{instance_rows, loader_component_rows, pack_members},
     config_sync,
 };
 use crate::state::{
@@ -13,6 +15,8 @@ use crate::state::{
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+
+use crate::state::instances::adapters::sqlite::{content_sets, links};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct EditInstance {
@@ -138,6 +142,8 @@ pub(crate) async fn edit_instance(
     patch: EditInstance,
     pool: &SqlitePool,
 ) -> crate::Result<Instance> {
+    crate::state::store::recovery_mode::ensure_writable(pool)?;
+    let _metadata_usage = crate::storage::usage::lease().await?;
     let mut instance = instance_rows::get_instance_by_id(instance_id, pool)
         .await?
         .ok_or_else(|| {
@@ -154,7 +160,7 @@ pub(crate) async fn edit_instance(
     let mut content_set = match patch.content_set_patch {
         Some(content_set_patch) => {
             let applied_content_set =
-                content_rows::get_applied_content_set(&instance.id, pool)
+                content_sets::get_applied_content_set(&instance.id, pool)
                     .await?
                     .ok_or_else(|| {
                         crate::ErrorKind::InputError(format!(
@@ -185,11 +191,13 @@ pub(crate) async fn edit_instance(
         None => None,
     };
 
-    let mut tx = pool.begin().await?;
+    let (mut tx, tx_diagnostics) =
+        crate::state::store::lock_diagnostics::begin(pool, "BEGIN IMMEDIATE")
+            .await?;
     instance_rows::update_instance(&instance, &mut tx).await?;
 
     if let Some(content_set) = content_set.as_mut() {
-        content_rows::update_content_set(content_set, &mut tx).await?;
+        content_sets::update_content_set(content_set, &mut tx).await?;
         if loader_projection_changed {
             let components = LoaderComponent::from_legacy_projection(
                 instance.id.clone(),
@@ -206,39 +214,25 @@ pub(crate) async fn edit_instance(
     }
 
     if let Some(link) = &patch.link {
-        instance_rows::upsert_instance_link(&instance.id, link, &mut tx)
-            .await?;
+        links::upsert_instance_link(&instance.id, link, &mut tx).await?;
         if matches!(link, InstanceLink::Unmanaged) {
             let content_set_id = content_set
                 .as_ref()
                 .map(|content_set| content_set.id.as_str())
                 .or(instance.applied_content_set_id.as_deref());
             if let Some(content_set_id) = content_set_id {
-                sqlx::query(
-                    "UPDATE instance_content_sets SET source_kind = 'local', modified = ? WHERE id = ?",
+                pack_members::unlink_pack_in_transaction(
+                    &instance.id,
+                    content_set_id,
+                    now,
+                    &mut tx,
                 )
-                .bind(now.timestamp())
-                .bind(content_set_id)
-                .execute(&mut *tx)
                 .await?;
-                sqlx::query(
-                    "UPDATE instance_content_entries SET source_kind = 'local', ownership_kind = 'user_added', modified_at = ? WHERE content_set_id = ? AND ownership_kind = 'pack_managed'",
-                )
-                .bind(now.timestamp())
-                .bind(content_set_id)
-                .execute(&mut *tx)
-                .await?;
-                sqlx::query("DELETE FROM instance_pack_members WHERE content_set_id = ?")
-                    .bind(content_set_id)
-                    .execute(&mut *tx)
-                    .await?;
             }
+        } else {
+            pack_members::relink_pack_in_transaction(&instance.id, &mut tx)
+                .await?;
         }
-    }
-
-    if let Some(groups) = &patch.groups {
-        instance_rows::replace_instance_groups(&instance.id, groups, &mut tx)
-            .await?;
     }
 
     if let Some(overrides) = launch_overrides.as_mut() {
@@ -246,8 +240,14 @@ pub(crate) async fn edit_instance(
             .await?;
     }
 
-    config_sync_rows::upsert_config_updated_at(&instance.id, &mut *tx).await?;
-    tx.commit().await?;
+    tx_diagnostics.observe("commit_wait", tx.commit()).await?;
+    tx_diagnostics.complete("committed");
+    if let Some(groups) = &patch.groups {
+        crate::state::instance_groups::set_instance_groups(
+            &instance.id,
+            groups,
+        )?;
+    }
 
     config_sync::mark_dirty(&instance.id);
 
@@ -258,33 +258,141 @@ pub(crate) async fn restore_instance_metadata(
     metadata: &crate::state::InstanceMetadata,
     pool: &SqlitePool,
 ) -> crate::Result<()> {
-    let mut tx = pool.begin().await?;
+    let (mut tx, tx_diagnostics) =
+        crate::state::store::lock_diagnostics::begin(pool, "BEGIN IMMEDIATE")
+            .await?;
     let instance = metadata.instance.clone();
-    let mut content_set = metadata.applied_content_set.clone();
-    let mut launch_overrides = metadata.launch_overrides.clone();
+    let content_set = metadata.applied_content_set.clone();
+    let launch_overrides = metadata.launch_overrides.clone();
 
     instance_rows::update_instance(&instance, &mut tx).await?;
-    content_rows::update_content_set(&mut content_set, &mut tx).await?;
+    content_sets::update_content_set(&content_set, &mut tx).await?;
     loader_component_rows::replace_loader_components(
         &instance.id,
         &metadata.loader_components,
         &mut tx,
     )
     .await?;
-    instance_rows::upsert_instance_link(&instance.id, &metadata.link, &mut tx)
+    links::upsert_instance_link(&instance.id, &metadata.link, &mut tx).await?;
+    instance_rows::upsert_instance_launch_overrides(&launch_overrides, &mut tx)
         .await?;
-    instance_rows::replace_instance_groups(
+    tx_diagnostics.observe("commit_wait", tx.commit()).await?;
+    tx_diagnostics.complete("committed");
+    crate::state::instance_groups::set_instance_groups(
         &instance.id,
         &metadata.groups,
+    )?;
+    Ok(())
+}
+
+pub(crate) async fn publish_curseforge_target(
+    previous: &ContentSet,
+    previous_link: &InstanceLink,
+    target: &ContentSet,
+    link: &InstanceLink,
+    pool: &SqlitePool,
+) -> crate::Result<()> {
+    crate::state::store::recovery_mode::ensure_writable(pool)?;
+    let _metadata_usage = crate::storage::usage::lease().await?;
+    let (mut tx, diagnostics) =
+        crate::state::store::lock_diagnostics::begin(pool, "BEGIN IMMEDIATE")
+            .await?;
+    let instance_id = &previous.instance_id;
+    let mut current =
+        content_sets::get_applied_content_set(instance_id, &mut *tx)
+            .await?
+            .ok_or_else(|| {
+                crate::ErrorKind::InputError(
+                    "Instance has no applied content set".into(),
+                )
+            })?;
+    if current.id != previous.id
+        || current.game_version != previous.game_version
+        || current.loader != previous.loader
+        || current.loader_version != previous.loader_version
+        || links::get_instance_link(instance_id, &mut *tx).await?
+            != *previous_link
+    {
+        return Err(crate::ErrorKind::InputError(
+            "The instance target changed while updating the CurseForge modpack"
+                .into(),
+        )
+        .into());
+    }
+
+    let same_game = current.game_version == target.game_version;
+    let same_loader = current.loader == target.loader;
+    if !same_game
+        || !same_loader
+        || current.loader_version != target.loader_version
+    {
+        // Keep independent adjuncts when only the primary build changes.
+        let mut components = LoaderComponent::from_legacy_projection(
+            instance_id,
+            target.loader,
+            target.loader_version.clone(),
+        );
+        if same_game && same_loader {
+            let adjuncts = loader_component_rows::recovery_components_on(
+                instance_id,
+                &mut tx,
+            )
+            .await?
+            .into_iter()
+            .filter(|component| component.role == LoaderComponentRole::Adjunct);
+            components.extend(adjuncts);
+        }
+        loader_component_rows::replace_loader_components(
+            instance_id,
+            &components,
+            &mut tx,
+        )
+        .await?;
+    }
+
+    current.source_kind = ContentSourceKind::CurseForge;
+    current.game_version.clone_from(&target.game_version);
+    current.protocol_version = if same_game {
+        current.protocol_version.or(target.protocol_version)
+    } else {
+        target.protocol_version
+    };
+    current.loader = target.loader;
+    current.loader_version.clone_from(&target.loader_version);
+    current.modified = Utc::now();
+    content_sets::update_content_set(&current, &mut tx).await?;
+    links::upsert_instance_link(instance_id, link, &mut tx).await?;
+    pack_members::relink_pack_in_transaction(instance_id, &mut tx).await?;
+    content_sets::bump_content_set_revision_in_transaction(
+        &current.id,
         &mut tx,
     )
     .await?;
-    instance_rows::upsert_instance_launch_overrides(
-        &mut launch_overrides,
-        &mut tx,
+    diagnostics.observe("commit_wait", tx.commit()).await?;
+    diagnostics.complete("committed");
+    config_sync::mark_dirty(instance_id);
+    if let Err(error) = crate::event::emit::emit_instance(
+        instance_id,
+        crate::event::InstancePayloadType::Edited,
     )
-    .await?;
-    tx.commit().await?;
+    .await
+    {
+        tracing::warn!(%instance_id, %error, "Could not publish the CurseForge target change event");
+    }
+    Ok(())
+}
+
+pub(crate) async fn repair_recorded_pack_unlink(
+    instance_id: &str,
+    pool: &SqlitePool,
+) -> crate::Result<()> {
+    let (mut tx, tx_diagnostics) =
+        crate::state::store::lock_diagnostics::begin(pool, "BEGIN IMMEDIATE")
+            .await?;
+    pack_members::reconcile_pack_unlink_in_transaction(instance_id, &mut tx)
+        .await?;
+    tx_diagnostics.observe("commit_wait", tx.commit()).await?;
+    tx_diagnostics.complete("committed");
     Ok(())
 }
 
@@ -333,6 +441,11 @@ fn apply_content_set_patch(
     now: DateTime<Utc>,
 ) -> crate::state::instances::ContentSet {
     if let Some(game_version) = patch.game_version {
+        if content_set.game_version != game_version {
+            // The previous protocol only describes the old Minecraft build.
+            // An explicit protocol from the same patch still wins below.
+            content_set.protocol_version = None;
+        }
         content_set.game_version = game_version;
     }
     if let Some(source_kind) = patch.source_kind {

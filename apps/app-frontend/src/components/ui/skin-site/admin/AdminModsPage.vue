@@ -517,11 +517,11 @@ onMounted(async () => {
 <template>
 	<div class="flex flex-col gap-4">
 		<div class="flex flex-wrap items-center gap-2">
-			<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
+			<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 			<button
 				type="button"
 				class="rounded-full px-3 py-1 text-xs font-semibold"
-				:class="tab === 'mods' ? 'bg-brand text-contrast' : 'bg-button-bg text-secondary'"
+				:class="tab === 'mods' ? 'bg-brand text-[var(--color-text-primary)]' : 'bg-surface-4 text-[var(--color-text-tertiary)]'"
 				@click="switchTab('mods')"
 			>
 				{{ formatMessage(messages.tabMods) }}
@@ -529,7 +529,7 @@ onMounted(async () => {
 			<button
 				type="button"
 				class="rounded-full px-3 py-1 text-xs font-semibold"
-				:class="tab === 'tags' ? 'bg-brand text-contrast' : 'bg-button-bg text-secondary'"
+				:class="tab === 'tags' ? 'bg-brand text-[var(--color-text-primary)]' : 'bg-surface-4 text-[var(--color-text-tertiary)]'"
 				@click="switchTab('tags')"
 			>
 				{{ formatMessage(messages.tabTags) }}
@@ -537,7 +537,7 @@ onMounted(async () => {
 			<button
 				type="button"
 				class="rounded-full px-3 py-1 text-xs font-semibold"
-				:class="tab === 'runtime' ? 'bg-brand text-contrast' : 'bg-button-bg text-secondary'"
+				:class="tab === 'runtime' ? 'bg-brand text-[var(--color-text-primary)]' : 'bg-surface-4 text-[var(--color-text-tertiary)]'"
 				@click="switchTab('runtime')"
 			>
 				{{ formatMessage(messages.tabRuntime) }}
@@ -550,12 +550,12 @@ onMounted(async () => {
 					v-model="searchKeyword"
 					type="text"
 					:placeholder="formatMessage(messages.search)"
-					class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					@keyup.enter="loadMods(true)"
 				/>
 				<select
 					v-model="tagFilter"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)]"
 					@change="loadMods(true)"
 				>
 					<option :value="null">{{ formatMessage(messages.filterAll) }}</option>
@@ -563,7 +563,7 @@ onMounted(async () => {
 				</select>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="uploadOpen = true"
 				>
 					{{ formatMessage(messages.upload) }}
@@ -571,7 +571,7 @@ onMounted(async () => {
 				<button
 					v-if="!selectionMode"
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="selectionMode = true"
 				>
 					{{ formatMessage(messages.selectMode) }}
@@ -579,14 +579,14 @@ onMounted(async () => {
 				<template v-else>
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="selectAllVisible"
 					>
 						{{ formatMessage(messages.selectAll) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!selectedHashes.size"
 						@click="clearSelection"
 					>
@@ -594,7 +594,7 @@ onMounted(async () => {
 					</button>
 					<button
 						type="button"
-						class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!selectedHashes.size || deletingMulti"
 						@click="deleteSelected"
 					>
@@ -602,16 +602,16 @@ onMounted(async () => {
 					</button>
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="exitSelectionMode"
 					>
 						{{ formatMessage(messages.exitSelect) }}
 					</button>
 				</template>
-				<span class="text-xs text-secondary">
+				<span class="text-xs text-[var(--color-text-tertiary)]">
 					{{ formatMessage(messages.total, { count: modTotal }) }}
 				</span>
-				<span v-if="selectionMode && selectedHashes.size" class="text-xs font-semibold text-contrast">
+				<span v-if="selectionMode && selectedHashes.size" class="text-xs font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.selectedCount, { count: selectedHashes.size }) }}
 				</span>
 			</div>
@@ -621,19 +621,19 @@ onMounted(async () => {
 					v-model="serverAddressInput"
 					type="text"
 					:placeholder="formatMessage(messages.serverAddressHint)"
-					class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-contrast outline-none focus:border-brand"
+					class="min-w-0 flex-1 rounded-full border border-solid border-surface-5 bg-bg px-3 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					@keyup.enter="applyServerAddress"
 				/>
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="applyServerAddress"
 				>
 					{{ formatMessage(messages.apply) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="!serverAddressFilter"
 					@click="clearServerAddress"
 				>
@@ -641,14 +641,14 @@ onMounted(async () => {
 				</button>
 			</div>
 
-			<div v-if="modLoading" class="flex items-center gap-2 text-sm text-secondary">
+			<div v-if="modLoading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 				<SpinnerIcon class="size-4 animate-spin" />
 				{{ formatMessage(messages.loading) }}
 			</div>
-			<p v-else-if="modFailed" class="m-0 text-sm text-secondary">
+			<p v-else-if="modFailed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.failed) }}
 			</p>
-			<p v-else-if="!mods.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+			<p v-else-if="!mods.length" class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.empty) }}
 			</p>
 			<div v-else class="flex flex-col gap-2">
@@ -666,51 +666,51 @@ onMounted(async () => {
 							:checked="selectedHashes.has(mod.hash)"
 							@change="toggleSelect(mod.hash)"
 						/>
-						<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+						<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 							{{ mod.metadata.name || mod.name }}
 						</span>
-						<span class="shrink-0 text-xs text-secondary">{{ formatSize(mod.size) }}</span>
+						<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">{{ formatSize(mod.size) }}</span>
 						<span
 							v-for="loader in mod.metadata.loaderType"
 							:key="loader"
-							class="shrink-0 rounded-full bg-button-bg px-2 py-0.5 text-[10px] font-semibold text-secondary"
+							class="shrink-0 rounded-full bg-surface-4 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-tertiary)]"
 						>
 							{{ loader }}
 						</span>
 					</div>
-					<span class="truncate font-mono text-[10px] text-secondary">{{ mod.hash }}</span>
+					<span class="truncate font-mono text-[10px] text-[var(--color-text-tertiary)]">{{ mod.hash }}</span>
 
 					<div v-if="editingHash === mod.hash" class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 						<label class="flex flex-col gap-1">
-							<span class="text-xs text-secondary">{{ formatMessage(messages.name) }}</span>
+							<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.name) }}</span>
 							<input
 								v-model="editForm.name"
 								type="text"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							/>
 						</label>
 						<label class="flex flex-col gap-1">
-							<span class="text-xs text-secondary">{{ formatMessage(messages.modId) }}</span>
+							<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.modId) }}</span>
 							<input
 								v-model="editForm.modId"
 								type="text"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							/>
 						</label>
 						<label class="flex flex-col gap-1">
-							<span class="text-xs text-secondary">{{ formatMessage(messages.version) }}</span>
+							<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.version) }}</span>
 							<input
 								v-model="editForm.version"
 								type="text"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							/>
 						</label>
 						<label class="flex flex-col gap-1 sm:col-span-3">
-							<span class="text-xs text-secondary">{{ formatMessage(messages.domainRules) }}</span>
+							<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.domainRules) }}</span>
 							<input
 								v-model="editForm.domainRules"
 								type="text"
-								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-contrast outline-none focus:border-brand"
+								class="rounded-lg border border-solid border-surface-5 bg-bg px-2 py-1 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 							/>
 						</label>
 					</div>
@@ -719,14 +719,14 @@ onMounted(async () => {
 						<template v-if="editingHash === mod.hash">
 							<button
 								type="button"
-								class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+								class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 								@click="cancelEdit"
 							>
 								{{ formatMessage(messages.cancel) }}
 							</button>
 							<button
 								type="button"
-								class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+								class="rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 								:disabled="savingMod"
 								@click="saveMod(mod)"
 							>
@@ -737,20 +737,20 @@ onMounted(async () => {
 							<span
 								v-for="rule in mod.domainRules"
 								:key="rule"
-								class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-secondary"
+								class="rounded bg-bg px-2 py-0.5 font-mono text-[10px] text-[var(--color-text-tertiary)]"
 							>
 								{{ rule }}
 							</span>
 							<button
 								type="button"
-								class="ml-auto rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+								class="ml-auto rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 								@click="startEdit(mod)"
 							>
 								{{ formatMessage(messages.edit) }}
 							</button>
 							<button
 								type="button"
-								class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+								class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 								:disabled="deletingHash !== null"
 								@click="removeMod(mod)"
 							>
@@ -763,18 +763,18 @@ onMounted(async () => {
 				<div class="flex items-center justify-center gap-3 pt-2">
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!hasPrev"
 						@click="prevPage"
 					>
 						{{ formatMessage(messages.prev) }}
 					</button>
-					<span class="text-xs text-secondary">
+					<span class="text-xs text-[var(--color-text-tertiary)]">
 						{{ formatMessage(messages.page, { page: modPage }) }} / {{ modPageCount }}
 					</span>
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="!hasNext"
 						@click="nextPage"
 					>
@@ -787,18 +787,18 @@ onMounted(async () => {
 			<div class="flex items-center gap-2">
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="openNewTag"
 				>
 					{{ formatMessage(messages.newTag) }}
 				</button>
 			</div>
 
-			<div v-if="tagsLoading" class="flex items-center gap-2 text-sm text-secondary">
+			<div v-if="tagsLoading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 				<SpinnerIcon class="size-4 animate-spin" />
 				{{ formatMessage(messages.loading) }}
 			</div>
-			<div v-else-if="!tags.length" class="rounded-xl bg-bg-raised p-4 text-sm text-secondary">
+			<div v-else-if="!tags.length" class="rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.empty) }}
 			</div>
 			<div v-else class="flex flex-col gap-2">
@@ -807,20 +807,20 @@ onMounted(async () => {
 					:key="tag.id"
 					class="flex flex-wrap items-center gap-2 rounded-xl bg-bg-raised p-3"
 				>
-					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-contrast">
+					<span class="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ tag.name }}
 					</span>
-					<span class="text-xs text-secondary">×{{ tag.rules.length }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">×{{ tag.rules.length }}</span>
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="openEditTag(tag)"
 					>
 						{{ formatMessage(messages.edit) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110"
+						class="rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="removeTag(tag)"
 					>
 						{{ formatMessage(messages.remove) }}
@@ -833,37 +833,37 @@ onMounted(async () => {
 				class="flex flex-col gap-2 rounded-xl border border-solid border-surface-5 bg-bg-raised p-4"
 			>
 				<label class="flex flex-col gap-1">
-					<span class="text-sm font-semibold text-contrast">
+					<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ formatMessage(messages.tagName) }}
 					</span>
 					<input
 						v-model="tagForm.name"
 						type="text"
-						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+						class="rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 				</label>
 				<label class="flex flex-col gap-1">
-					<span class="text-sm font-semibold text-contrast">
+					<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ formatMessage(messages.tagRules) }}
 					</span>
 					<textarea
 						v-model="tagForm.rules"
 						rows="5"
 						:placeholder="formatMessage(messages.tagRulesHint)"
-						class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 font-mono text-xs text-contrast outline-none focus:border-brand"
+						class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg px-3 py-2 font-mono text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 					/>
 				</label>
 				<div class="flex justify-end gap-2">
 					<button
 						type="button"
-						class="rounded-full bg-button-bg px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+						class="rounded-full bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 						@click="closeTagEditor"
 					>
 						{{ formatMessage(messages.cancel) }}
 					</button>
 					<button
 						type="button"
-						class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+						class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 						:disabled="savingTag || !tagForm.name.trim()"
 						@click="saveTag"
 					>
@@ -879,11 +879,11 @@ onMounted(async () => {
 					v-model="runtimeVersion"
 					type="text"
 					:placeholder="formatMessage(messages.runtimeVersion)"
-					class="w-40 rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-contrast outline-none focus:border-brand"
+					class="w-40 rounded-lg border border-solid border-surface-5 bg-bg px-3 py-1.5 text-xs text-[var(--color-text-primary)] outline-none focus:border-brand"
 				/>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 					:disabled="runtimeUploading || !runtimeVersion.trim()"
 					@click="pickRuntimeFile"
 				>
@@ -899,21 +899,21 @@ onMounted(async () => {
 				v-if="runtimeState && runtimeState.manifestUrl"
 				class="flex flex-wrap items-center gap-2 rounded-xl bg-bg-raised p-3"
 			>
-				<span class="text-xs font-semibold text-contrast">
+				<span class="text-xs font-semibold text-[var(--color-text-primary)]">
 					{{ formatMessage(messages.manifestUrl) }}
 				</span>
-				<code class="min-w-0 flex-1 truncate text-xs text-secondary">
+				<code class="min-w-0 flex-1 truncate text-xs text-[var(--color-text-tertiary)]">
 					{{ runtimeState.manifestUrl }}
 				</code>
 			</div>
 
-			<div v-if="runtimeLoading" class="flex items-center gap-2 text-sm text-secondary">
+			<div v-if="runtimeLoading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 				<SpinnerIcon class="size-4 animate-spin" />
 				{{ formatMessage(messages.loading) }}
 			</div>
 			<p
 				v-else-if="!runtimeState || !runtimeState.releases.length"
-				class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-secondary"
+				class="m-0 rounded-xl bg-bg-raised p-4 text-sm text-[var(--color-text-tertiary)]"
 			>
 				{{ formatMessage(messages.empty) }}
 			</p>
@@ -924,27 +924,27 @@ onMounted(async () => {
 					class="flex flex-wrap items-center gap-3 rounded-xl bg-bg-raised p-3"
 				>
 					<div class="flex min-w-0 flex-1 flex-col">
-						<span class="truncate text-sm font-semibold text-contrast">
+						<span class="truncate text-sm font-semibold text-[var(--color-text-primary)]">
 							{{ release.version }}
-							<span class="text-xs font-normal text-secondary">#{{ release.id }}</span>
+							<span class="text-xs font-normal text-[var(--color-text-tertiary)]">#{{ release.id }}</span>
 						</span>
-						<span class="truncate text-xs text-secondary">
+						<span class="truncate text-xs text-[var(--color-text-tertiary)]">
 							{{ formatMessage(messages.uploader, { name: release.uploadedBy }) }} ·
 							{{ formatDateTime(release.uploadedAt) }}
 						</span>
 					</div>
-					<span class="shrink-0 text-xs text-secondary">
+					<span class="shrink-0 text-xs text-[var(--color-text-tertiary)]">
 						{{ formatSize(release.fileSize) }}
 					</span>
 					<span
 						v-if="release.active"
-						class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-contrast"
+						class="shrink-0 rounded-full bg-green px-2 py-0.5 text-[10px] font-semibold text-[var(--color-text-primary)]"
 					>
 						{{ formatMessage(messages.active) }}
 					</span>
 					<span
 						class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-						:class="release.available ? 'bg-button-bg text-secondary' : 'bg-orange text-contrast'"
+						:class="release.available ? 'bg-surface-4 text-[var(--color-text-tertiary)]' : 'bg-orange text-[var(--color-text-primary)]'"
 					>
 						{{
 							release.available
@@ -955,7 +955,7 @@ onMounted(async () => {
 					<button
 						v-if="!release.active"
 						type="button"
-						class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="shrink-0 rounded-full bg-brand px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="activatingRuntimeId !== null"
 						@click="activateRuntime(release)"
 					>
@@ -963,7 +963,7 @@ onMounted(async () => {
 					</button>
 					<button
 						type="button"
-						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-contrast hover:brightness-110 disabled:opacity-50"
+						class="shrink-0 rounded-full bg-red px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
 						:disabled="deletingRuntimeId !== null || release.active"
 						@click="removeRuntime(release)"
 					>

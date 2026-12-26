@@ -86,37 +86,37 @@ onUnmounted(() => {
 </script>
 <template>
 	<div class="flex flex-col gap-4">
-		<h2 class="m-0 text-lg font-bold text-contrast">{{ formatMessage(messages.title) }}</h2>
+		<h2 class="m-0 text-lg font-bold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 
-		<div v-if="loading" class="flex items-center gap-2 text-sm text-secondary">
+		<div v-if="loading" class="flex items-center gap-2 text-sm text-[var(--color-text-tertiary)]">
 			<SpinnerIcon class="size-4 animate-spin" />
 			{{ formatMessage(messages.loading) }}
 		</div>
-		<p v-else-if="failed" class="m-0 text-sm text-secondary">
+		<p v-else-if="failed" class="m-0 text-sm text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.failed) }}
 		</p>
 
 		<template v-else-if="status">
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 				<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-					<span class="text-xs text-secondary">{{ formatMessage(messages.uptime) }}</span>
-					<span class="text-xl font-bold text-contrast">{{ uptime }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.uptime) }}</span>
+					<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ uptime }}</span>
 				</div>
 				<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-					<span class="text-xs text-secondary">{{ formatMessage(messages.memory) }}</span>
-					<span class="text-xl font-bold text-contrast">{{ formatSize(status.memoryUsage) }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.memory) }}</span>
+					<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ formatSize(status.memoryUsage) }}</span>
 				</div>
 				<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-					<span class="text-xs text-secondary">{{ formatMessage(messages.users) }}</span>
-					<span class="text-xl font-bold text-contrast">{{ status.userCount }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.users) }}</span>
+					<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ status.userCount }}</span>
 				</div>
 				<div class="flex flex-col gap-1 rounded-xl bg-bg-raised p-4">
-					<span class="text-xs text-secondary">{{ formatMessage(messages.players) }}</span>
-					<span class="text-xl font-bold text-contrast">{{ status.playerCount }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.players) }}</span>
+					<span class="text-xl font-bold text-[var(--color-text-primary)]">{{ status.playerCount }}</span>
 				</div>
 			</div>
 
-			<p class="m-0 rounded-xl border border-dashed border-surface-5 p-3 text-xs text-secondary">
+			<p class="m-0 rounded-xl border border-dashed border-surface-5 p-3 text-xs text-[var(--color-text-tertiary)]">
 				{{ formatMessage(messages.realtimeHint) }}
 			</p>
 		</template>

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Dependency completion for directly linked installations (HMCL/PCL parity).
 //!
 //! HMCL and PCL auto-download missing libraries, assets, and logging configs
@@ -30,10 +33,12 @@ use daedalus::minecraft::{
 };
 use futures::prelude::*;
 
-use super::direct_link::{DirectLinkedLaunch, is_native_only_library};
+use super::direct_link::{
+    DirectLinkedLaunch, PclCeClientJar, is_native_only_library,
+};
 use super::download::{
-    LIBRARIES_MAVEN, legacy_library_download_urls, legacy_library_sha1,
-    minecraft_library_mirrors,
+    LIBRARIES_MAVEN, MinecraftDownloadProgress, legacy_library_download_urls,
+    legacy_library_sha1, minecraft_library_mirrors,
 };
 use super::local_version::LinkedLibrary;
 use crate::instance::QuickPlayType;
@@ -70,10 +75,11 @@ fn non_empty(value: &str) -> Option<String> {
 
 /// Rejects relative artifact paths that would escape the target directory
 /// (absolute paths, backslashes, or `..`/empty segments).
-fn safe_maven_relative_path(relative: &str) -> bool {
+pub(crate) fn safe_maven_relative_path(relative: &str) -> bool {
     !relative.is_empty()
         && !relative.starts_with('/')
         && !relative.contains('\\')
+        && !relative.contains(':')
         && relative.split('/').all(|segment| {
             !segment.is_empty() && segment != "." && segment != ".."
         })
@@ -105,11 +111,10 @@ fn push_maven_fallbacks(urls: &mut Vec<String>, relative_path: &str) {
 }
 
 fn declared_download_urls(
-    library_name: &str,
     repository: Option<&str>,
     declared_url: Option<&str>,
     relative_path: &str,
-) -> crate::Result<Vec<String>> {
+) -> Vec<String> {
     let mut urls = match declared_url {
         Some(url) => minecraft_library_mirrors(url),
         None => Vec::new(),
@@ -117,20 +122,21 @@ fn declared_download_urls(
     if urls.is_empty() {
         // Old format: resolve through the declaring repository, always ending
         // with Mojang's Maven as the default location.
-        let mut urls = legacy_library_download_urls(repository, relative_path)
-            .ok_or_else(|| {
-                crate::ErrorKind::LauncherError(format!(
-                    "No safe download location is known for required \
-                         linked library {library_name}"
-                ))
-            })?;
+        // An unusable repository must not prevent verification of an existing
+        // local artifact. An empty candidate list is rejected only if the file
+        // actually needs downloading; never invent fallbacks for unsafe URLs.
+        let Some(mut urls) =
+            legacy_library_download_urls(repository, relative_path)
+        else {
+            return Vec::new();
+        };
         // legacy_library_download_urls already ends with the Mojang Maven;
         // dedup keeps that position while BMCLAPI slots in before it.
         push_maven_fallbacks(&mut urls, relative_path);
-        return Ok(urls);
+        return urls;
     }
     push_maven_fallbacks(&mut urls, relative_path);
-    Ok(urls)
+    urls
 }
 
 /// Plan for the classpath artifact of a linked library. Returns `None` when no
@@ -183,11 +189,10 @@ pub(crate) fn linked_classpath_plan(
         return Ok(None);
     }
     let urls = declared_download_urls(
-        &lib.name,
         lib.url.as_deref(),
         declared_url.as_deref(),
         &relative,
-    )?;
+    );
 
     Ok(Some(LinkedFilePlan {
         label: lib.name.clone(),
@@ -208,18 +213,26 @@ fn linked_client_plan(
 ) -> Option<LinkedFilePlan> {
     let client = version_info.downloads.get(&DownloadType::Client)?;
     let url = non_empty(&client.url)?;
-    let jar_id = direct
-        .resolve()
-        .ok()
-        .and_then(|resolved| resolved.merged.jar)
-        .unwrap_or_else(|| direct.version_id.clone());
 
     Some(LinkedFilePlan {
         label: format!("Minecraft client {}", direct.version_id),
         urls: vec![url],
-        destination: direct.client_jar(&jar_id),
+        destination: direct.client_jar(&direct.version_id),
         sha1: non_empty(&client.sha1),
         size: (client.size > 0).then_some(client.size as u64),
+        validation: ContentValidation::Jar,
+    })
+}
+
+fn pcl_ce_client_plan(client: &PclCeClientJar) -> Option<LinkedFilePlan> {
+    let download = client.download.as_ref()?;
+    let url = non_empty(&download.url)?;
+    Some(LinkedFilePlan {
+        label: format!("PCL-CE client {}", client.path.display()),
+        urls: vec![url],
+        destination: client.path.clone(),
+        sha1: non_empty(&download.sha1),
+        size: (download.size > 0).then_some(download.size as u64),
         validation: ContentValidation::Jar,
     })
 }
@@ -282,11 +295,10 @@ pub(crate) fn linked_native_plan(
         return Ok(None);
     }
     let urls = declared_download_urls(
-        &lib.name,
         lib.url.as_deref(),
         declared_url.as_deref(),
         &relative,
-    )?;
+    );
 
     Ok(Some(LinkedFilePlan {
         label: format!("{}:{classifier}", lib.name),
@@ -302,7 +314,7 @@ pub(crate) fn linked_native_plan(
 /// SHA1 is authoritative when declared; otherwise a declared size still
 /// protects against accepting a partial or truncated file. An unreadable file
 /// counts as not current so it gets replaced.
-async fn file_is_current(
+pub(crate) async fn file_is_current(
     path: &std::path::Path,
     expected_sha1: Option<&str>,
     expected_size: Option<u64>,
@@ -325,6 +337,36 @@ async fn file_is_current(
     }
 }
 
+/// Validates locally supplied runtime artifacts without fetching them from Maven.
+pub(crate) async fn validate_local_runtime_library(
+    direct: &DirectLinkedLaunch,
+    library: &LinkedLibrary,
+    java_arch: &str,
+) -> crate::Result<()> {
+    let mut plans = Vec::new();
+    if library.library.include_in_classpath
+        && let Some(plan) = linked_classpath_plan(direct, library)?
+    {
+        plans.push(plan);
+    }
+    if let Some(plan) = linked_native_plan(direct, library, java_arch)? {
+        plans.push(plan);
+    }
+    for plan in plans {
+        if !file_is_current(&plan.destination, plan.sha1.as_deref(), plan.size)
+            .await
+        {
+            return Err(crate::ErrorKind::LauncherError(format!(
+                "Missing or invalid required runtime artifact {} at {}",
+                plan.label,
+                plan.destination.display()
+            ))
+            .into());
+        }
+    }
+    Ok(())
+}
+
 /// Makes sure one planned file exists in the linked installation. Returns
 /// `true` when it had to be downloaded.
 async fn ensure_file(st: &State, plan: &LinkedFilePlan) -> crate::Result<bool> {
@@ -335,7 +377,7 @@ async fn ensure_file(st: &State, plan: &LinkedFilePlan) -> crate::Result<bool> {
 
     let Some(primary) = plan.urls.first() else {
         return Err(crate::ErrorKind::LauncherError(format!(
-            "No download location is known for required linked dependency {}",
+            "No safe download location is known for required linked dependency {}",
             plan.label
         ))
         .into());
@@ -353,7 +395,6 @@ async fn ensure_file(st: &State, plan: &LinkedFilePlan) -> crate::Result<bool> {
         request,
         &plan.destination,
         &st.download_semaphore,
-        &st.pool,
         None,
     )
     .await
@@ -384,12 +425,13 @@ pub(crate) async fn ensure_linked_assets(
     asset_index: &AssetIndex,
     with_legacy: bool,
 ) -> crate::Result<()> {
-    ensure_linked_assets_from(
+    ensure_linked_assets_from_with_progress(
         st,
         direct,
         asset_index,
         MINECRAFT_RESOURCES_BASE,
         with_legacy,
+        None,
     )
     .await
 }
@@ -400,6 +442,25 @@ pub(crate) async fn ensure_linked_assets_from(
     asset_index: &AssetIndex,
     resources_base: &str,
     with_legacy: bool,
+) -> crate::Result<()> {
+    ensure_linked_assets_from_with_progress(
+        st,
+        direct,
+        asset_index,
+        resources_base,
+        with_legacy,
+        None,
+    )
+    .await
+}
+
+async fn ensure_linked_assets_from_with_progress(
+    st: &State,
+    direct: &DirectLinkedLaunch,
+    asset_index: &AssetIndex,
+    resources_base: &str,
+    with_legacy: bool,
+    progress: Option<&MinecraftDownloadProgress>,
 ) -> crate::Result<()> {
     let Some(index_id) = non_empty(&asset_index.id) else {
         return Ok(());
@@ -438,11 +499,13 @@ pub(crate) async fn ensure_linked_assets_from(
                 content: ContentValidation::Json,
                 ..Integrity::default()
             });
+        if let Some(progress) = progress {
+            progress.add_total(asset_index.size as u64).await?;
+        }
         fetch::download_to_path(
             request,
             &index_path,
             &st.download_semaphore,
-            &st.pool,
             None,
         )
         .await
@@ -452,6 +515,9 @@ pub(crate) async fn ensure_linked_assets_from(
                  {index_url}: {error}"
             ))
         })?;
+        if let Some(progress) = progress {
+            progress.add_bytes(asset_index.size as u64).await?;
+        }
     }
 
     let bytes = match io::read(&index_path).await {
@@ -480,27 +546,42 @@ pub(crate) async fn ensure_linked_assets_from(
     };
 
     let objects_dir = direct.assets_dir().join("objects");
-    let mut missing = Vec::new();
-    for asset in index.objects.values() {
-        let hash = &asset.hash;
-        if hash.len() < 2 {
-            continue;
-        }
-        let destination = objects_dir.join(&hash[..2]).join(hash);
-        let size = u64::from(asset.size);
-        if !file_is_current(&destination, Some(hash), Some(size)).await {
-            missing.push((hash.clone(), size, destination));
-        }
-    }
+    let limit = download_util::task_concurrency_limit(st)
+        .unwrap_or(FALLBACK_CONCURRENCY);
+    let asset_plans = index
+        .objects
+        .values()
+        .filter_map(|asset| {
+            let hash = &asset.hash;
+            (hash.len() >= 2).then(|| {
+                (
+                    hash.clone(),
+                    u64::from(asset.size),
+                    objects_dir.join(&hash[..2]).join(hash),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    let missing = stream::iter(asset_plans)
+        .map(|(hash, size, destination)| async move {
+            (!file_is_current(&destination, Some(&hash), Some(size)).await)
+                .then_some((hash, size, destination))
+        })
+        .buffer_unordered(limit)
+        .filter_map(|item| async move { item })
+        .collect::<Vec<_>>()
+        .await;
     if !missing.is_empty() {
         tracing::info!(
             count = missing.len(),
             "Downloading missing Minecraft assets into the linked installation"
         );
+        if let Some(progress) = progress {
+            progress
+                .add_total(missing.iter().map(|(_, size, _)| *size).sum())
+                .await?;
+        }
 
-        let limit = download_util::task_concurrency_limit(st)
-            .map(|limit| limit.saturating_mul(2))
-            .unwrap_or(FALLBACK_CONCURRENCY);
         stream::iter(missing)
             .map(Ok::<_, crate::Error>)
             .try_for_each_concurrent(
@@ -516,7 +597,6 @@ pub(crate) async fn ensure_linked_assets_from(
                         request,
                         &destination,
                         &st.download_semaphore,
-                        &st.pool,
                         None,
                     )
                     .await
@@ -526,6 +606,9 @@ pub(crate) async fn ensure_linked_assets_from(
                              {url}: {error}"
                         ))
                     })?;
+                    if let Some(progress) = progress {
+                        progress.add_bytes(size).await?;
+                    }
                     Ok(())
                 },
             )
@@ -545,6 +628,10 @@ pub(crate) async fn ensure_linked_assets_from(
                     io::create_dir_all(parent).await?;
                 }
                 fetch::copy(&object, &legacy, &st.io_semaphore).await?;
+                if let Some(progress) = progress {
+                    progress.add_total(asset.size as u64).await?;
+                    progress.add_bytes(asset.size as u64).await?;
+                }
             }
         }
     }
@@ -601,7 +688,6 @@ pub(crate) async fn ensure_linked_log_config(
         request,
         &destination,
         &st.download_semaphore,
-        &st.pool,
         None,
     )
     .await
@@ -625,10 +711,97 @@ pub(crate) async fn ensure_direct_launch_dependencies(
     java_arch: &str,
     minecraft_updated: bool,
 ) -> crate::Result<()> {
-    let mut plans = Vec::new();
-    if let Some(plan) = linked_client_plan(direct, version_info) {
-        plans.push(plan);
+    ensure_direct_launch_dependencies_with_progress(
+        st,
+        direct,
+        libraries,
+        version_info,
+        java_arch,
+        minecraft_updated,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn ensure_direct_launch_dependencies_with_progress(
+    st: &State,
+    direct: &DirectLinkedLaunch,
+    libraries: &[LinkedLibrary],
+    version_info: &VersionInfo,
+    java_arch: &str,
+    minecraft_updated: bool,
+    progress: Option<&MinecraftDownloadProgress>,
+) -> crate::Result<()> {
+    ensure_linked_dependencies(
+        st,
+        direct,
+        libraries,
+        version_info,
+        java_arch,
+        minecraft_updated,
+        linked_client_plan(direct, version_info),
+        progress,
+    )
+    .await
+}
+
+pub(super) async fn ensure_pcl_ce_launch_dependencies(
+    st: &State,
+    direct: &DirectLinkedLaunch,
+    libraries: &[LinkedLibrary],
+    version_info: &VersionInfo,
+    java_arch: &str,
+    minecraft_updated: bool,
+    client: &PclCeClientJar,
+) -> crate::Result<()> {
+    let plan = pcl_ce_client_plan(client);
+    if plan.is_some() {
+        let root = crate::util::io::canonicalize(&direct.dot_minecraft)?;
+        let parent = client.path.parent().ok_or_else(|| {
+            crate::ErrorKind::InputError(
+                "PCL-CE client JAR has no parent directory".into(),
+            )
+        })?;
+        let parent = crate::util::io::canonicalize(parent)?;
+        if !parent.starts_with(&root)
+            || (client.path.is_file()
+                && !crate::util::io::canonicalize(&client.path)?
+                    .starts_with(&root))
+        {
+            return Err(crate::ErrorKind::InputError("PCL-CE client JAR repair would leave the linked Minecraft directory".into()).into());
+        }
     }
+    if plan.is_none() && !client.path.is_file() {
+        return Err(crate::ErrorKind::LauncherError(format!(
+            "Required PCL-CE client JAR is missing: {}. Repair the instance in PCL-CE first.",
+            client.path.display()
+        )).into());
+    }
+    ensure_linked_dependencies(
+        st,
+        direct,
+        libraries,
+        version_info,
+        java_arch,
+        minecraft_updated,
+        plan,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn ensure_linked_dependencies(
+    st: &State,
+    direct: &DirectLinkedLaunch,
+    libraries: &[LinkedLibrary],
+    version_info: &VersionInfo,
+    java_arch: &str,
+    minecraft_updated: bool,
+    client: Option<LinkedFilePlan>,
+    progress: Option<&MinecraftDownloadProgress>,
+) -> crate::Result<()> {
+    let mut plans: Vec<_> = client.into_iter().collect();
     for library in libraries {
         if let Some(rules) = library.library.rules.as_deref()
             && !super::parse_rules(
@@ -641,9 +814,12 @@ pub(crate) async fn ensure_direct_launch_dependencies(
             continue;
         }
         if !library.library.downloadable {
+            validate_local_runtime_library(direct, library, java_arch).await?;
             continue;
         }
-        if let Some(plan) = linked_classpath_plan(direct, library)? {
+        if library.library.include_in_classpath
+            && let Some(plan) = linked_classpath_plan(direct, library)?
+        {
             plans.push(plan);
         }
         if let Some(plan) = linked_native_plan(direct, library, java_arch)? {
@@ -653,22 +829,27 @@ pub(crate) async fn ensure_direct_launch_dependencies(
 
     // Only fetch what is actually missing so a healthy installation performs
     // zero network requests.
-    let mut pending = Vec::new();
-    for plan in plans {
-        if !file_is_current(&plan.destination, plan.sha1.as_deref(), plan.size)
-            .await
-        {
-            pending.push(plan);
-        }
-    }
+    let limit = download_util::task_concurrency_limit(st)
+        .unwrap_or(FALLBACK_CONCURRENCY);
+    let pending = stream::iter(plans)
+        .map(|plan| async move {
+            (!file_is_current(
+                &plan.destination,
+                plan.sha1.as_deref(),
+                plan.size,
+            )
+            .await)
+                .then_some(plan)
+        })
+        .buffer_unordered(limit)
+        .filter_map(|plan| async move { plan })
+        .collect::<Vec<_>>()
+        .await;
     if !pending.is_empty() {
         tracing::info!(
             count = pending.len(),
             "Completing missing dependencies in the linked installation"
         );
-        let limit = download_util::task_concurrency_limit(st)
-            .map(|limit| limit.saturating_mul(2))
-            .unwrap_or(FALLBACK_CONCURRENCY);
         stream::iter(pending)
             .map(Ok::<_, crate::Error>)
             .try_for_each_concurrent(limit, |plan| async move {
@@ -677,11 +858,13 @@ pub(crate) async fn ensure_direct_launch_dependencies(
             .await?;
     }
 
-    ensure_linked_assets(
+    ensure_linked_assets_from_with_progress(
         st,
         direct,
         &version_info.asset_index,
+        MINECRAFT_RESOURCES_BASE,
         version_info.assets == "legacy",
+        progress,
     )
     .await?;
     ensure_linked_log_config(st, direct, version_info.logging.as_ref()).await?;
@@ -694,6 +877,7 @@ mod tests {
         LinkedLauncherDialect, extract_linked_natives,
     };
     use super::*;
+    use crate::data::ModLoader;
     use crate::state::{DirectoryInfo, test_state};
     use serde_json::json;
     use sqlx::sqlite::SqlitePoolOptions;
@@ -739,29 +923,200 @@ mod tests {
     }
 
     #[test]
-    fn linked_client_completion_uses_published_jar_override() {
+    fn pcl_ce_client_selection_and_repair_share_one_jar_source() {
         let root = tempdir().unwrap();
-        let direct = direct_for(root.path());
-        let profile = root.path().join("versions/demo");
-        let runtime = root.path().join("versions/starlight-runtime-test");
-        std::fs::create_dir_all(&profile).unwrap();
-        std::fs::create_dir_all(&runtime).unwrap();
-        std::fs::write(profile.join("demo.json"), serde_json::to_vec(&json!({
-			"id":"demo", "jar":"starlight-runtime-test", "mainClass":"net.minecraft.client.main.Main", "libraries":[]
-		})).unwrap()).unwrap();
-        let runtime_jar = runtime.join("starlight-runtime-test.jar");
-        std::fs::write(&runtime_jar, b"target").unwrap();
-        std::fs::write(profile.join("demo.jar"), b"original").unwrap();
-        let mut version = minimal_version_info();
-        version.downloads.insert(DownloadType::Client, serde_json::from_value(json!({"url":"https://example.invalid/client.jar", "sha1":"", "size":6})).unwrap());
-        assert_eq!(
-            linked_client_plan(&direct, &version).unwrap().destination,
-            runtime_jar
+        let versions = root.path().join("versions");
+        let base = versions.join("base");
+        let leaf = versions.join("demo");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::create_dir_all(&leaf).unwrap();
+        let base_manifest = json!({
+            "id":"base",
+            "downloads":{"client":{"url":"https://example.invalid/base.jar", "sha1":"a", "size":40}},
+        });
+        std::fs::write(base.join("base.json"), base_manifest.to_string())
+            .unwrap();
+        std::fs::write(base.join("base.jar"), "base").unwrap();
+        std::fs::write(leaf.join("demo.jar"), "generated leaf").unwrap();
+
+        let direct = DirectLinkedLaunch {
+            dialect: LinkedLauncherDialect::PclCe,
+            ..direct_for(root.path())
+        };
+        let write_leaf = |jar: Option<&str>| {
+            let mut document = json!({
+                "id":"demo", "inheritsFrom":"base", "mainClass":"loader.Main",
+                "downloads":{"client":{"url":"https://example.invalid/leaf.jar", "sha1":"b", "size":50}},
+            });
+            if let Some(jar) = jar {
+                document["jar"] = json!(jar);
+            }
+            std::fs::write(leaf.join("demo.json"), document.to_string())
+                .unwrap();
+        };
+        let select = |loader, game| {
+            let mut merged = direct.resolve().unwrap().merged;
+            direct.pcl_ce_client_jar(&mut merged, loader, game)
+        };
+
+        write_leaf(None);
+        for loader in [ModLoader::Forge, ModLoader::NeoForge] {
+            let modern = select(loader, "1.21.1").unwrap().unwrap();
+            assert_eq!(modern.path, leaf.join("demo.jar"));
+            assert!(pcl_ce_client_plan(&modern).is_none());
+        }
+        let legacy = select(ModLoader::Forge, "1.16.5").unwrap().unwrap();
+        let plan = pcl_ce_client_plan(&legacy).unwrap();
+        assert_eq!(legacy.path, base.join("base.jar"));
+        assert_eq!(plan.destination, legacy.path);
+        assert_eq!(plan.urls, ["https://example.invalid/base.jar"]);
+
+        write_leaf(Some("base"));
+        let explicit = select(ModLoader::NeoForge, "1.21.1").unwrap().unwrap();
+        let plan = pcl_ce_client_plan(&explicit).unwrap();
+        assert_eq!(explicit.path, base.join("base.jar"));
+        assert_eq!(plan.destination, explicit.path);
+        assert_eq!(plan.sha1.as_deref(), Some("a"));
+
+        write_leaf(Some("missing"));
+        let fallback = select(ModLoader::NeoForge, "1.21.1").unwrap().unwrap();
+        assert_eq!(fallback.path, leaf.join("demo.jar"));
+        assert!(pcl_ce_client_plan(&fallback).is_none());
+
+        write_leaf(Some("../outside"));
+        assert!(select(ModLoader::NeoForge, "1.21.1").is_err());
+    }
+
+    #[test]
+    fn pcl_ce_repairs_with_verified_bytes_from_the_selected_profile_only() {
+        let root = tempdir().unwrap();
+        let versions = root.path().join("versions");
+        let base = versions.join("base");
+        let leaf = versions.join("demo");
+        let explicit = versions.join("custom");
+        for directory in [&base, &leaf, &explicit] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let vanilla_hash = "1234567890abcdef1234567890abcdef12345678";
+        let own_hash = "abcdef0123456789abcdef0123456789abcdef01";
+        let custom_hash = "ab0123456789cdefab0123456789cdefab012345";
+        let vanilla_url = "https://example.invalid/base.jar";
+        let own_url = "https://example.invalid/generated.jar";
+        let custom_url = "https://example.invalid/custom.jar";
+        let client = |url: &str, sha1: &str, size: u32| json!({"url": url, "sha1": sha1, "size": size});
+        let write = |path: PathBuf, value: serde_json::Value| {
+            std::fs::write(path, value.to_string()).unwrap();
+        };
+        write(
+            base.join("base.json"),
+            json!({
+                "id": "base", "downloads": {"client": client(vanilla_url, vanilla_hash, 40)},
+            }),
         );
-        assert_eq!(
-            std::fs::read(profile.join("demo.jar")).unwrap(),
-            b"original"
+        let write_leaf = |download: Option<serde_json::Value>,
+                          jar: Option<&str>| {
+            let mut document = json!({"id": "demo", "inheritsFrom": "base", "mainClass": "loader.Main"});
+            if let Some(download) = download {
+                document["downloads"] = json!({"client": download});
+            }
+            if let Some(jar) = jar {
+                document["jar"] = json!(jar);
+            }
+            write(leaf.join("demo.json"), document);
+        };
+        let direct = DirectLinkedLaunch {
+            dialect: LinkedLauncherDialect::PclCe,
+            ..direct_for(root.path())
+        };
+        let select = || {
+            let mut merged = direct.resolve().unwrap().merged;
+            direct
+                .pcl_ce_client_jar(&mut merged, ModLoader::NeoForge, "1.21.1")
+                .unwrap()
+                .unwrap()
+        };
+
+        for excluded in [
+            None,
+            Some(client(vanilla_url, own_hash, 50)),
+            Some(client(own_url, &vanilla_hash.to_ascii_uppercase(), 50)),
+            Some(client(own_url, "not-a-checksum", 50)),
+            Some(client(own_url, own_hash, 0)),
+            Some(client("file:///not-a-remote-client.jar", own_hash, 50)),
+        ] {
+            write_leaf(excluded, None);
+            let selected = select();
+            assert_eq!(selected.path, leaf.join("demo.jar"));
+            assert!(pcl_ce_client_plan(&selected).is_none());
+        }
+
+        write_leaf(
+            Some(client(own_url, &own_hash.to_ascii_uppercase(), 50)),
+            None,
         );
+        let plan = pcl_ce_client_plan(&select()).unwrap();
+        assert_eq!(plan.destination, leaf.join("demo.jar"));
+        assert_eq!(plan.urls, [own_url]);
+        assert_eq!(plan.sha1.as_deref(), Some(own_hash));
+        assert_eq!(plan.size, Some(50));
+
+        write_leaf(Some(client(own_url, vanilla_hash, 50)), Some("demo"));
+        assert!(pcl_ce_client_plan(&select()).is_none());
+
+        let custom_manifest = explicit.join("custom.json");
+        write_leaf(Some(client(own_url, own_hash, 50)), Some("custom"));
+        write(
+            custom_manifest.clone(),
+            json!({"id": "custom", "inheritsFrom": "base"}),
+        );
+        let selected = select();
+        assert_eq!(selected.path, explicit.join("custom.jar"));
+        assert!(pcl_ce_client_plan(&selected).is_none());
+
+        write(
+            custom_manifest,
+            json!({
+                "id": "custom", "inheritsFrom": "base", "downloads": {"client": client(custom_url, custom_hash, 60)},
+            }),
+        );
+        let plan = pcl_ce_client_plan(&select()).unwrap();
+        assert_eq!(plan.destination, explicit.join("custom.jar"));
+        assert_eq!(plan.urls, [custom_url]);
+        assert_eq!(plan.sha1.as_deref(), Some(custom_hash));
+        assert_eq!(plan.size, Some(60));
+
+        let write_flattened = |url: &str, sha1: &str| {
+            write(
+                leaf.join("demo.json"),
+                json!({
+                    "id": "demo", "mainClass": "loader.Main", "downloads": {"client": client(url, sha1, 50)},
+                }),
+            );
+        };
+        for url in [
+            format!(
+                "https://piston-data.mojang.com/v1/objects/{vanilla_hash}/client.jar"
+            ),
+            format!(
+                "https://example.invalid/v1/objects/{vanilla_hash}/client.jar"
+            ),
+        ] {
+            write_flattened(&url, vanilla_hash);
+            assert!(pcl_ce_client_plan(&select()).is_none());
+        }
+
+        let vanilla = versions.join("1.21.1");
+        std::fs::create_dir_all(&vanilla).unwrap();
+        write(
+            vanilla.join("1.21.1.json"),
+            json!({
+                "id": "1.21.1", "downloads": {"client": client(vanilla_url, vanilla_hash, 40)},
+            }),
+        );
+        write_flattened(custom_url, vanilla_hash);
+        assert!(pcl_ce_client_plan(&select()).is_none());
+        write_flattened(own_url, own_hash);
+        assert_eq!(pcl_ce_client_plan(&select()).unwrap().urls, [own_url]);
     }
 
     async fn ensure_test_state() -> (TempDir, Arc<State>) {
@@ -986,20 +1341,68 @@ mod tests {
         assert!(linked_classpath_plan(&direct, &library).unwrap().is_none());
     }
 
+    #[tokio::test]
+    async fn legacy_repository_does_not_block_verified_local_libraries() {
+        let (_temp, state) = ensure_test_state().await;
+        let root = tempdir().unwrap();
+        let direct = direct_for(root.path());
+        let body = b"existing verified forge jar";
+        for repository in [
+            "http://files.minecraftforge.net/maven/",
+            "http://unusable.invalid/maven/",
+        ] {
+            let library = linked_library(json!({
+                "name": "net.minecraftforge:forge:1.12.2-14.23.5.2847",
+                "url": repository,
+                "checksums": [sha1_hex(body)]
+            }));
+            let plan =
+                linked_classpath_plan(&direct, &library).unwrap().unwrap();
+            std::fs::create_dir_all(plan.destination.parent().unwrap())
+                .unwrap();
+            std::fs::write(&plan.destination, body).unwrap();
+            assert!(!ensure_file(&state, &plan).await.unwrap());
+            assert_eq!(std::fs::read(&plan.destination).unwrap(), body);
+        }
+    }
+
+    #[tokio::test]
+    async fn unusable_repository_still_rejects_missing_or_corrupt_local_libraries()
+     {
+        let (_temp, state) = ensure_test_state().await;
+        let root = tempdir().unwrap();
+        let direct = direct_for(root.path());
+        let library = linked_library(json!({
+            "name": "net.minecraftforge:forge:1.12.2-14.23.5.2847",
+            "url": "http://unusable.invalid/maven/",
+            "checksums": [sha1_hex(b"expected")]
+        }));
+        let plan = linked_classpath_plan(&direct, &library).unwrap().unwrap();
+        assert!(plan.urls.is_empty());
+        let missing = ensure_file(&state, &plan).await.unwrap_err().to_string();
+        assert!(missing.contains("No safe download location"));
+        std::fs::create_dir_all(plan.destination.parent().unwrap()).unwrap();
+        std::fs::write(&plan.destination, b"corrupt").unwrap();
+        let corrupt = ensure_file(&state, &plan).await.unwrap_err().to_string();
+        assert!(corrupt.contains("No safe download location"));
+        assert_eq!(std::fs::read(&plan.destination).unwrap(), b"corrupt");
+    }
+
     #[test]
     fn unsafe_artifact_paths_are_rejected() {
         let root = tempdir().unwrap();
         let direct = direct_for(root.path());
-        let library = linked_library(json!({
-            "name": "evil:escape:1",
-            "downloads": {"artifact": {
-                "path": "../escape.jar", "sha1": "", "size": 0,
-                "url": "https://libraries.minecraft.net/evil/escape/1/escape-1.jar"
-            }}
-        }));
-
-        let error = linked_classpath_plan(&direct, &library).unwrap_err();
-        assert!(error.to_string().contains("evil:escape:1"));
+        for path in ["../escape.jar", "C:/escape.jar", "artifact.jar:stream"] {
+            let library = linked_library(json!({
+                "name": "evil:escape:1",
+                "downloads": {"artifact": {
+                    "path": path, "sha1": "", "size": 0,
+                    "url": "https://libraries.minecraft.net/evil/escape/1/escape-1.jar"
+                }}
+            }));
+            let error = linked_classpath_plan(&direct, &library).unwrap_err();
+            assert!(error.to_string().contains("evil:escape:1"));
+        }
     }
 
     #[test]
@@ -1138,17 +1541,19 @@ mod tests {
                 "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209:{classifier}"
             )
         );
-        let (declared_path, declared_sha1) = match classifier.as_str() {
-            "natives-linux" => (
-                "org/lwjgl/lwjgl/lwjgl-platform/2.9.4-nightly-20150209/lwjgl-platform-2.9.4-nightly-20150209-natives-linux.jar",
-                "aaa",
-            ),
-            "natives-osx" => ("x-osx.jar", "bbb"),
-            "natives-windows" => ("x-win.jar", "ccc"),
-            other => panic!("unexpected native classifier {other}"),
-        };
-        assert!(plan.destination.to_string_lossy().ends_with(declared_path));
-        assert_eq!(plan.sha1.as_deref(), Some(declared_sha1));
+        let declared = &library
+            .library
+            .downloads
+            .as_ref()
+            .unwrap()
+            .classifiers
+            .as_ref()
+            .unwrap()[&classifier];
+        assert_eq!(
+            plan.destination,
+            direct.libraries_dir().join(declared.path.as_ref().unwrap())
+        );
+        assert_eq!(plan.sha1.as_deref(), Some(declared.sha1.as_str()));
     }
 
     #[test]
@@ -1372,6 +1777,43 @@ mod tests {
             hits.lock().unwrap().values().sum::<usize>() == 0,
             "no download may be attempted for a current file"
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn generated_library_must_be_supplied_locally_without_maven_requests()
+    {
+        let (_state_temp, state) = ensure_test_state().await;
+        let root = tempdir().unwrap();
+        let direct = direct_for(root.path());
+        let (base, hits, server) = spawn_fixture_server(HashMap::new()).await;
+        let library = linked_library(json!({
+            "name": "net.minecraftforge:forge:1.20.1-47.4.0:client",
+            "downloadable": false,
+            "downloads": {"artifact": {
+                "path": "generated/forge-client.jar", "sha1": "", "size": 0,
+                "url": format!("{base}/never-download.jar")
+            }}
+        }));
+        let info = minimal_version_info();
+        let ensure = || {
+            ensure_direct_launch_dependencies(
+                &state,
+                &direct,
+                std::slice::from_ref(&library),
+                &info,
+                std::env::consts::ARCH,
+                true,
+            )
+        };
+        let error = ensure().await.unwrap_err().to_string();
+        assert!(error.contains(&library.library.name), "{error}");
+        assert!(error.contains("forge-client.jar"), "{error}");
+        let destination = direct.library_path(&library).unwrap();
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::write(&destination, b"generated locally").unwrap();
+        ensure().await.unwrap();
+        assert!(hits.lock().unwrap().is_empty());
         server.abort();
     }
 
@@ -1734,9 +2176,9 @@ mod tests {
             spawn_fixture_server(HashMap::new()).await;
         let (mojang_base, mojang_hits, mojang_server) =
             spawn_fixture_server(HashMap::new()).await;
-        let central_path = format!(
+        let central_path =
             "/net/java/jinput/jinput-platform/2.0.5/jinput-platform-2.0.5.jar"
-        );
+                .to_string();
         let (central_base, central_hits, central_server) =
             spawn_fixture_server(HashMap::from([(
                 central_path.clone(),

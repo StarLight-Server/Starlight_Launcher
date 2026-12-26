@@ -1,4 +1,12 @@
 {
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Resources/mrpack.icns": "../../packages/assets/file-icons/mrpack.icns",
+        "Resources/schem.icns": "../../packages/assets/file-icons/schem.icns"
+      }
+    }
+  },
   "app": {
     "windows": [
       {
@@ -14,11 +22,7 @@
         "visible": false,
         "zoomHotkeysEnabled": false,
         "decorations": true,
-        "transparent": true,
-        "trafficLightPosition": {
-          "x": 15.0,
-          "y": 22.0
-        }
+        "transparent": true
       }
     ]
   }

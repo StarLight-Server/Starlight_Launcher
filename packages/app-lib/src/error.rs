@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Theseus error type
 use std::sync::Arc;
 
@@ -42,11 +46,6 @@ pub enum ErrorKind {
     #[error("NBT data structure error: {0}")]
     NBTReprError(#[from] quartz_nbt::NbtReprError),
 
-    #[error("Serialization error (websocket): {0}")]
-    WebsocketSerializationError(
-        #[from] ariadne::networking::serialization::SerializationError,
-    ),
-
     #[error("Error parsing UUID: {0}")]
     UUIDError(#[from] uuid::Error),
 
@@ -79,6 +78,21 @@ pub enum ErrorKind {
     #[error("Network download error: {0}")]
     NetworkError(String),
 
+    #[error("download endpoint changed; resume the validated partial file")]
+    DownloadEndpointChanged,
+
+    #[error("download transfer remained below its expected throughput")]
+    DownloadTransferSlow,
+
+    #[error("download {context} stream receive timed out")]
+    DownloadStreamStalled { context: String },
+
+    #[error("{0}")]
+    DownloadResourceWaitTimeout(String),
+
+    #[error("HTTP/2 transport error: {0}")]
+    DownloadH2Error(#[from] h2::Error),
+
     #[error("HTTP {status} for {method} {url}")]
     HttpError {
         status: u16,
@@ -92,12 +106,6 @@ pub enum ErrorKind {
     #[error("{0}")]
     LabrinthError(LabrinthError),
 
-    #[error("Websocket error: {0}")]
-    WSError(#[from] async_tungstenite::tungstenite::Error),
-
-    #[error("Websocket closed before {0} could be received!")]
-    WSClosedError(String),
-
     #[error("Incorrect Sha1 hash for download: {0} != {1}")]
     HashError(String, String),
 
@@ -109,6 +117,9 @@ pub enum ErrorKind {
 
     #[error("Invalid input: {0}")]
     InputError(String),
+
+    #[error("{0}")]
+    ResourceError(#[from] crate::resources::ResourceError),
 
     #[error(
         "The instance upgrade plan is stale (planned revision {planned_revision}, current revision {current_revision})"
@@ -161,6 +172,9 @@ pub enum ErrorKind {
     #[error("Error stripping prefix: {0}")]
     StripPrefixError(#[from] std::path::StripPrefixError),
 
+    #[error("{0}")]
+    StateNotInitialized(String),
+
     #[error("Error: {0}")]
     OtherError(String),
 
@@ -184,8 +198,10 @@ pub enum ErrorKind {
     #[error("Move directory error: {0}")]
     DirectoryMoveError(String),
 
+    /// Carries the resolver's message rather than the upstream error type so a
+    /// hickory-resolver minor bump cannot change this crate's public API.
     #[error("Error resolving DNS: {0}")]
-    DNSError(#[from] hickory_resolver::ResolveError),
+    DNSError(String),
 
     #[error("An online profile for {user_name} is not available")]
     OnlineMinecraftProfileUnavailable { user_name: String },
@@ -217,11 +233,15 @@ pub enum ErrorKind {
     #[error("Windows error: {0}")]
     WindowsError(#[from] windows_core::Error),
 
+    #[cfg(target_os = "linux")]
     #[error("zbus error: {0}")]
     ZbusError(#[from] zbus::Error),
 
     #[error("Deserialization error: {0}")]
     DeserializationError(#[from] serde::de::value::Error),
+
+    #[error("Discord IPC error: {0}")]
+    DiscordRichPresenceError(#[from] discord_rich_presence::error::Error),
 }
 
 #[derive(Debug)]
@@ -229,6 +249,16 @@ pub struct Error {
     pub raw: Arc<ErrorKind>,
     pub source: tracing_error::TracedError<Arc<ErrorKind>>,
     context: Option<String>,
+}
+
+impl Error {
+    pub(crate) fn from_shared_kind(raw: Arc<ErrorKind>) -> Self {
+        Self {
+            source: Arc::clone(&raw).in_current_span(),
+            raw,
+            context: None,
+        }
+    }
 }
 
 impl std::error::Error for Error {
@@ -249,11 +279,7 @@ impl std::fmt::Display for Error {
 
 impl Error {
     pub(crate) fn with_context(mut self, context: impl Into<String>) -> Self {
-        let context = context.into();
-        self.context = Some(match self.context.take() {
-            Some(existing) => format!("{existing}\n{context}"),
-            None => context,
-        });
+        self.context = Some(context.into());
         self
     }
 
@@ -264,6 +290,12 @@ impl Error {
     /// deleted while a content write is still in flight; the write-path
     /// validation already reports most of these cleanly, this is the final
     /// fallback at the Tauri boundary.
+    ///
+    /// A missing migration means the database was last opened by a newer build
+    /// that recorded a schema this one does not know. sqlx refuses to continue,
+    /// and its own wording ("previously applied but is missing in the resolved
+    /// migrations") reads like internal corruption rather than the downgrade it
+    /// actually is, so it is replaced with the situation and the two ways out.
     pub fn user_facing_message(&self) -> String {
         if let ErrorKind::Sqlx(sqlx::Error::Database(db_error)) =
             self.raw.as_ref()
@@ -272,7 +304,21 @@ impl Error {
             return "This instance was deleted or is being modified; refresh the instance list and try again."
                 .to_string();
         }
+        if let ErrorKind::SqlxMigrate(
+            sqlx::migrate::MigrateError::VersionMissing(version),
+        ) = self.raw.as_ref()
+        {
+            return format!(
+                "The app database was created by a newer Axolotl build (migration {version} is missing from this build), so this build cannot open it. Install the newer build again, or downgrade the database before starting this build."
+            );
+        }
         self.to_string()
+    }
+}
+
+impl From<hickory_resolver::net::NetError> for ErrorKind {
+    fn from(source: hickory_resolver::net::NetError) -> Self {
+        Self::DNSError(source.to_string())
     }
 }
 
@@ -308,3 +354,36 @@ impl ErrorKind {
 }
 
 pub type Result<T> = core::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_migration_is_explained_as_a_downgrade() {
+        let error: Error =
+            sqlx::migrate::MigrateError::VersionMissing(20260909010000).into();
+        let message = error.user_facing_message();
+
+        assert!(
+            message.contains("was created by a newer Axolotl build"),
+            "the frontend matches on this wording, got: {message}"
+        );
+        assert!(
+            message.contains("20260909010000"),
+            "the message should name the migration that is missing, got: {message}"
+        );
+        assert!(
+            !message.contains("previously applied but is missing"),
+            "the raw sqlx wording should have been replaced, got: {message}"
+        );
+    }
+
+    #[test]
+    fn other_migration_failures_keep_their_own_message() {
+        let error: Error =
+            sqlx::migrate::MigrateError::VersionMismatch(20260909010000).into();
+
+        assert_eq!(error.user_facing_message(), error.to_string());
+    }
+}

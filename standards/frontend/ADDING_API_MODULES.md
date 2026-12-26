@@ -1,13 +1,17 @@
+<!-- SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors -->
+<!-- SPDX-FileCopyrightText: 2026 Axolotl Team -->
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+
 - [Adding a New API Module](#adding-a-new-api-module)
-	- [Steps](#steps)
-		- [1. Define types in the module's `types.ts`](#1-define-types-in-the-modules-typests)
-		- [2. Create the module class](#2-create-the-module-class)
-			- [Request options](#request-options)
-			- [For uploads](#for-uploads)
-		- [3. Register in the MODULE\_REGISTRY](#3-register-in-the-module_registry)
-		- [4. Export types](#4-export-types)
-	- [Naming Conventions](#naming-conventions)
-	- [Key Files](#key-files)
+  - [Steps](#steps)
+    - [1. Define types in the module's `types.ts`](#1-define-types-in-the-modules-typests)
+    - [2. Create the module class](#2-create-the-module-class)
+      - [Request options](#request-options)
+      - [For uploads](#for-uploads)
+    - [3. Register in the MODULE\_REGISTRY](#3-register-in-the-module_registry)
+    - [4. Export types](#4-export-types)
+  - [Naming Conventions](#naming-conventions)
+  - [Key Files](#key-files)
 
 # Adding a New API Module
 
@@ -24,20 +28,20 @@ Add to an existing namespace or create a new one:
 ```ts
 // modules/labrinth/types.ts (existing namespace)
 export namespace Labrinth {
-	export namespace MyDomain {
-		export namespace v3 {
-			export type Thing = {
-				id: string
-				name: string
-				created: string
-				// ... matches API response exactly
-			}
+  export namespace MyDomain {
+    export namespace v3 {
+      export type Thing = {
+        id: string
+        name: string
+        created: string
+        // ... matches API response exactly
+      }
 
-			export type CreateThingRequest = {
-				name: string
-			}
-		}
-	}
+      export type CreateThingRequest = {
+        name: string
+      }
+    }
+  }
 }
 ```
 
@@ -53,50 +57,49 @@ import { AbstractModule } from '../../../core/abstract-module'
 import type { Labrinth } from '../types'
 
 export class LabrinthThingsV3Module extends AbstractModule {
-	public getModuleID(): string {
-		return 'labrinth_things_v3'
-	}
+  public getModuleID(): string {
+    return 'labrinth_things_v3'
+  }
 
-	public async get(id: string): Promise<Labrinth.MyDomain.v3.Thing> {
-		return this.client.request<Labrinth.MyDomain.v3.Thing>(`/thing/${id}`, {
-			api: 'labrinth',
-			version: 3,
-			method: 'GET',
-		})
-	}
+  public async get(id: string): Promise<Labrinth.MyDomain.v3.Thing> {
+    return this.client.request<Labrinth.MyDomain.v3.Thing>(`/thing/${id}`, {
+      api: 'labrinth',
+      version: 3,
+      method: 'GET',
+    })
+  }
 
-	public async create(data: Labrinth.MyDomain.v3.CreateThingRequest): Promise<Labrinth.MyDomain.v3.Thing> {
-		return this.client.request<Labrinth.MyDomain.v3.Thing>(`/thing`, {
-			api: 'labrinth',
-			version: 3,
-			method: 'POST',
-			body: data,
-		})
-	}
+  public async create(data: Labrinth.MyDomain.v3.CreateThingRequest): Promise<Labrinth.MyDomain.v3.Thing> {
+    return this.client.request<Labrinth.MyDomain.v3.Thing>(`/thing`, {
+      api: 'labrinth',
+      version: 3,
+      method: 'POST',
+      body: data,
+    })
+  }
 
-	public async delete(id: string): Promise<void> {
-		return this.client.request(`/thing/${id}`, {
-			api: 'labrinth',
-			version: 3,
-			method: 'DELETE',
-		})
-	}
+  public async delete(id: string): Promise<void> {
+    return this.client.request(`/thing/${id}`, {
+      api: 'labrinth',
+      version: 3,
+      method: 'DELETE',
+    })
+  }
 }
 ```
 
 #### Request options
 
-| Field         | Values                                            | Purpose                            |
-| ------------- | ------------------------------------------------- | ---------------------------------- |
-| `api`         | `'labrinth'`, `'archon'`, or a full URL           | Which base URL to use              |
-| `version`     | `2`, `3`, `'internal'`, `'modrinth/v0'`, etc.     | URL version segment                |
-| `method`      | `'GET'`, `'POST'`, `'PUT'`, `'PATCH'`, `'DELETE'` | HTTP method                        |
-| `body`        | object                                            | JSON request body                  |
-| `params`      | `Record<string, string>`                          | Query parameters                   |
-| `skipAuth`    | `boolean`                                         | Skip auth feature for this request |
-| `useNodeAuth` | `boolean`                                         | Use node-level auth (kyros)        |
-| `timeout`     | `number`                                          | Request timeout in ms              |
-| `retry`       | `boolean \| number`                               | Override retry behavior            |
+| Field      | Values                                            | Purpose                            |
+| ---------- | ------------------------------------------------- | ---------------------------------- |
+| `api`      | `'labrinth'` or a full URL                        | Which base URL to use              |
+| `version`  | `2`, `3`, `'internal'`, `'modrinth/v0'`, etc.     | URL version segment                |
+| `method`   | `'GET'`, `'POST'`, `'PUT'`, `'PATCH'`, `'DELETE'` | HTTP method                        |
+| `body`     | object                                            | JSON request body                  |
+| `params`   | `Record<string, string>`                          | Query parameters                   |
+| `skipAuth` | `boolean`                                         | Skip auth feature for this request |
+| `timeout`  | `number`                                          | Request timeout in ms              |
+| `retry`    | `boolean \| number`                               | Override retry behavior            |
 
 #### For uploads
 
@@ -104,25 +107,25 @@ Return an `UploadHandle` instead of a `Promise`:
 
 ```ts
 public uploadThing(id: string, file: File): UploadHandle<void> {
-	return this.client.upload<void>(`/thing/${id}/file`, {
-		api: 'labrinth',
-		version: 3,
-		file,
-	})
+  return this.client.upload<void>(`/thing/${id}/file`, {
+    api: 'labrinth',
+    version: 3,
+    file,
+  })
 }
 
 // Or with FormData for multipart:
 public createWithFiles(data: CreateRequest, files: File[]): UploadHandle<Thing> {
-	const formData = new FormData()
-	formData.append('data', JSON.stringify(data))
-	files.forEach((f, i) => formData.append(`file-${i}`, f, f.name))
+  const formData = new FormData()
+  formData.append('data', JSON.stringify(data))
+  files.forEach((f, i) => formData.append(`file-${i}`, f, f.name))
 
-	return this.client.upload<Thing>(`/thing`, {
-		api: 'labrinth',
-		version: 3,
-		formData,
-		timeout: 60 * 5 * 1000,  // longer timeout for uploads
-	})
+  return this.client.upload<Thing>(`/thing`, {
+    api: 'labrinth',
+    version: 3,
+    formData,
+    timeout: 60 * 5 * 1000,  // longer timeout for uploads
+  })
 }
 ```
 
@@ -134,12 +137,12 @@ Add to `modules/index.ts`:
 import { LabrinthThingsV3Module } from './labrinth/things/v3'
 
 export const MODULE_REGISTRY = {
-	// ... existing modules
-	labrinth_things_v3: LabrinthThingsV3Module,
+  // ... existing modules
+  labrinth_things_v3: LabrinthThingsV3Module,
 } as const
 ```
 
-The naming convention is `<api>_<domain>_<version>`. This flat key gets transformed into nested access: `client.labrinth.things_v3`.
+The registry key uses `<api>_<domain>_v<version>`. This flat key gets transformed into nested access: `client.labrinth.things_v3`.
 
 ### 4. Export types
 

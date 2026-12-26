@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 Axolotl Team
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Set up desktop native dependencies
+description: Prepare the platform linkers and the seed map compiler for Starlight builds
+runs:
+  using: composite
+  steps:
+    - name: Install Linux linker
+      uses: ./.github/actions/setup-mold
+
+    - name: Install and verify macOS linker
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_ARCH" == X64 ]]; then
+          # Intel Homebrew builds LLVM from source and can conflict with the runner's Python.
+          linker_dir="$(rustc --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin/gcc-ld"
+          if [[ ! -x "$linker_dir/ld64.lld" ]]; then
+            echo "Missing Rust-bundled macOS linker: $linker_dir/ld64.lld" >&2
+            exit 1
+          fi
+        else
+          brew install lld@21
+          linker_dir="$(brew --prefix lld@21)/bin"
+        fi
+        echo "$linker_dir" >> "$GITHUB_PATH"
+        export PATH="$linker_dir:$PATH"
+        ld64.lld --version
+        link_output="$(printf 'int main(void) { return 0; }\n' | cc -x c - -fuse-ld=lld -Wl,-v -o "$RUNNER_TEMP/axolotl-lld-smoke" 2>&1)"
+        echo "$link_output"
+        if [[ "$link_output" != *LLD* ]]; then
+          echo 'macOS compiler did not select LLD' >&2
+          exit 1
+        fi
+        "$RUNNER_TEMP/axolotl-lld-smoke"
+
+    - id: seed-map-toolchain
+      uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+      if: runner.os == 'Windows'
+      with:
+        msystem: ${{ runner.arch == 'ARM64' && 'CLANGARM64' || 'UCRT64' }}
+        update: true
+    - name: Install pinned seed map compiler
+      if: runner.os == 'Windows' && runner.arch != 'ARM64'
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        gcc_version=16.2.0-6
+        packages=(gcc gcc-libs libgcc 'libstdc++' cc-libs libatomic libgomp libquadmath)
+        urls=()
+        for package in "${packages[@]}"; do
+          urls+=("https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-${package}-${gcc_version}-any.pkg.tar.zst")
+        done
+        pacman -U --noconfirm --needed "${urls[@]}"
+        for package in "${packages[@]}"; do
+          installed="$(pacman -Q "mingw-w64-ucrt-x86_64-$package")"
+          expected="mingw-w64-ucrt-x86_64-$package $gcc_version"
+          if [ "$installed" != "$expected" ]; then
+            echo "Seed map toolchain package mismatch: expected $expected, got $installed" >&2
+            exit 1
+          fi
+        done
+    - name: Install pinned ARM64 seed map compiler
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
+      shell: msys2 {0}
+      run: |
+        set -euo pipefail
+        llvm_version=23.1.5-1
+        packages=(clang clang-libs compiler-rt lld llvm-tools llvm-libs)
+        urls=()
+        for package in "${packages[@]}"; do
+          urls+=("https://repo.msys2.org/mingw/clangarm64/mingw-w64-clang-aarch64-${package}-${llvm_version}-any.pkg.tar.zst")
+        done
+        pacman -U --noconfirm --needed "${urls[@]}"
+        for package in "${packages[@]}"; do
+          installed="$(pacman -Q "mingw-w64-clang-aarch64-$package")"
+          expected="mingw-w64-clang-aarch64-$package $llvm_version"
+          if [ "$installed" != "$expected" ]; then
+            echo "Seed map toolchain package mismatch: expected $expected, got $installed" >&2
+            exit 1
+          fi
+        done
+    - name: Select native seed map compiler
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $relativeCompiler = if ('${{ runner.arch }}' -eq 'ARM64') { 'clangarm64/bin/clang.exe' } else { 'ucrt64/bin/gcc.exe' }
+        $compiler = Join-Path '${{ steps.seed-map-toolchain.outputs.msys2-location }}' $relativeCompiler
+        if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "Seed map compiler is missing: $compiler" }
+        $compilerDirectory = Split-Path -Parent $compiler
+        $env:PATH = "$compilerDirectory;$env:PATH"
+        & $compiler --version
+        if ($LASTEXITCODE -ne 0) { throw "Seed map compiler could not run: $compiler" }
+        'int axolotl_seed_map_compiler_check(void) { return 0; }' | & $compiler -x c -fsyntax-only -
+        if ($LASTEXITCODE -ne 0) { throw "Seed map compiler could not compile C source: $compiler" }
+        if ('${{ runner.arch }}' -ne 'ARM64') { $compilerDirectory >> $env:GITHUB_PATH }
+        "AXOLOTL_CUBIOMES_CC=$compiler" >> $env:GITHUB_ENV
+    - name: Select ARM64 MSVC dependency compiler
+      if: runner.os == 'Windows' && runner.arch == 'ARM64'
+      shell: pwsh
+      run: |
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+        $installation = & $vswhere -latest -products '*' -property installationPath
+        if ($LASTEXITCODE -ne 0 -or !$installation) { throw 'Visual Studio installation was not found' }
+        $clang = Get-ChildItem -LiteralPath (Join-Path $installation 'VC/Tools/Llvm') -Filter clang-cl.exe -Recurse -File |
+          Sort-Object FullName | Select-Object -First 1
+        if (!$clang) { throw 'Visual Studio clang-cl is required for ARM64 MSVC dependencies' }
+        # cc-rs supplies the MSVC SDK environment for clang-cl; cubiomes uses its own MinGW compiler.
+        "CC_aarch64_pc_windows_msvc=$($clang.FullName)" >> $env:GITHUB_ENV
+        "CXX_aarch64_pc_windows_msvc=$($clang.FullName)" >> $env:GITHUB_ENV
+    - shell: bash
+      run: pnpm install --frozen-lockfile

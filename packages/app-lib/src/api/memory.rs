@@ -1,4 +1,22 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "windows")]
+static ACTIVE_OPTIMIZATION: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+struct ActiveOptimization;
+
+#[cfg(target_os = "windows")]
+impl Drop for ActiveOptimization {
+    fn drop(&mut self) {
+        ACTIVE_OPTIMIZATION.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct MemoryOptimizationResult {
@@ -35,6 +53,14 @@ fn optimize_blocking() -> crate::Result<MemoryOptimizationResult> {
 
 #[cfg(target_os = "windows")]
 fn optimize_blocking() -> crate::Result<MemoryOptimizationResult> {
+    // A launcher can stop waiting while Windows still has a pending UAC prompt.
+    if ACTIVE_OPTIMIZATION.swap(true, Ordering::AcqRel) {
+        return Err(crate::ErrorKind::OtherError(
+            "Memory optimization is already running".into(),
+        )
+        .as_error());
+    }
+    let _active = ActiveOptimization;
     let before_available_bytes = super::jre::system_available_memory_bytes();
     let direct_result = optimize_windows_memory();
     let result = match direct_result {
@@ -105,7 +131,7 @@ fn run_elevated_helper() -> Result<(), String> {
         }
 
         let mut exit_code = 0;
-        unsafe { GetExitCodeProcess(process, &mut exit_code) }.map_err(
+        unsafe { GetExitCodeProcess(process, &raw mut exit_code) }.map_err(
             |error| format!("Could not read elevated process status: {error}"),
         )?;
         if exit_code == 0 {
@@ -129,6 +155,45 @@ pub fn optimize_current_process_context() -> i32 {
             1
         }
     }
+}
+
+/// Trim the launcher's own working set, releasing physical pages that are no
+/// longer touched once the main webview has been destroyed.
+#[cfg(target_os = "windows")]
+pub async fn trim_launcher_working_set() -> Option<(u64, u64)> {
+    tokio::task::spawn_blocking(|| {
+        let before = current_working_set_bytes()?;
+        use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
+        use windows::Win32::System::Threading::GetCurrentProcess;
+        unsafe { EmptyWorkingSet(GetCurrentProcess()) }.ok()?;
+        let after = current_working_set_bytes()?;
+        Some((before, after))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub async fn trim_launcher_working_set() -> Option<(u64, u64)> {
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn current_working_set_bytes() -> Option<u64> {
+    use std::mem::size_of;
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    let mut counters = PROCESS_MEMORY_COUNTERS::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    unsafe {
+        GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size)
+    }
+    .ok()?;
+    Some(counters.WorkingSetSize as u64)
 }
 
 #[cfg(target_os = "windows")]
@@ -317,4 +382,29 @@ fn optimize_windows_memory() -> Result<(), String> {
 
     unsafe { CloseHandle(token) };
     result
+}
+
+/// The per-platform pressure source (spec §7.4): only Windows can trim the
+/// launcher's working set; macOS and Linux have no pressure driver, which is
+/// a declared capability boundary.
+#[cfg(test)]
+mod trim_launcher_working_set_tests {
+    use super::trim_launcher_working_set;
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn windows_reports_the_working_set_before_and_after() {
+        let (before, after) = trim_launcher_working_set()
+            .await
+            .expect("Windows trims the working set");
+        // Other tests run in this process too, so only measurability is
+        // asserted, not that the set shrank.
+        assert!(before > 0 && after > 0);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    async fn other_platforms_have_no_pressure_driver() {
+        assert_eq!(trim_launcher_working_set().await, None);
+    }
 }

@@ -218,18 +218,6 @@
   "header.category.category": {
     "defaultMessage": "Kategorier"
   },
-  "icon-select.edit": {
-    "defaultMessage": "Rediger ikon"
-  },
-  "icon-select.remove": {
-    "defaultMessage": "Fjern ikon"
-  },
-  "icon-select.replace": {
-    "defaultMessage": "Udskift ikon"
-  },
-  "icon-select.select": {
-    "defaultMessage": "Vælg ikon"
-  },
   "input.search.placeholder": {
     "defaultMessage": "Søg..."
   },
@@ -517,21 +505,6 @@
   },
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "Kopiér kode til udklipsholder"
-  },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "Klient"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "Klient og server"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "Klient eller server"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "Server"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "Ikke understøttet"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -893,9 +866,6 @@
   "search.filter_type.shader_loader": {
     "defaultMessage": "Loader"
   },
-  "servers.notice.heading.info": {
-    "defaultMessage": "Information"
-  },
   "servers.notice.level.critical.name": {
     "defaultMessage": "Kritisk"
   },
@@ -950,29 +920,14 @@
   "settings.display.theme.title": {
     "defaultMessage": "Farvetema"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "Standardsprog"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "Søgeresultater"
-  },
   "settings.language.description": {
     "defaultMessage": "Vælg dit foretrukne sprog for {platform}. Oversættelser leveres af frivillige <crowdin-link>på Crowdin</crowdin-link>."
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "Søg efter et sprog..."
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "{matches, plural, =0 {Ingen sprog passer} one {# sprog passer} other {# sprog passer}} din søgning."
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "Ingen sprog passer din søgning."
-  },
   "settings.language.platform.app": {
     "defaultMessage": "app"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "hjemmeside"
   },
   "settings.language.title": {
     "defaultMessage": "Sprog"

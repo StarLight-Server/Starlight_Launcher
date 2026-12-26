@@ -1,5 +1,9 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /*
-    tracing is set basd on the environment variable RUST_LOG=xxx, depending on the amount of logs to show
+    tracing is set based on the environment variable RUST_LOG=xxx, depending on the amount of logs to show
         ERROR > WARN > INFO > DEBUG > TRACE
     eg. RUST_LOG=info will show info, warn, and error logs
         RUST_LOG="theseus=trace" will show *all* messages but from theseus only (and not dependencies using similar crates)
@@ -27,6 +31,141 @@ const LAUNCHER_WARN_ERROR_MAX_BYTES: u64 = 30 * 1024 * 1024;
 const LAUNCHER_LOG_MAX_FILES: usize = 5;
 const LAUNCHER_LOG_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(3 * 24 * 60 * 60);
+
+/// Logs younger than this are kept at full fidelity, including TRACE.
+const LAUNCHER_LOG_FULL_FIDELITY_AGE: std::time::Duration =
+    std::time::Duration::from_secs(30 * 60);
+/// Logs older than this drop TRACE; older than the debug window they also
+/// drop DEBUG.
+const LAUNCHER_LOG_DEBUG_FIDELITY_AGE: std::time::Duration =
+    std::time::Duration::from_secs(2 * 60 * 60);
+const LAUNCHER_LOG_PRUNE_INTERVAL: std::time::Duration =
+    std::time::Duration::from_secs(5 * 60);
+
+/// Level used until the stored user preference is applied.
+pub const DEFAULT_LOG_LEVEL: &str = "info";
+
+/// Dependency directives that stay pinned regardless of the user level, so
+/// noisy third-party crates never drown out launcher logs.
+const THIRD_PARTY_LOG_DIRECTIVES: [&str; 4] =
+    ["h2=info", "hyper=info", "hyper_util=info", "sqlx=warn"];
+
+type LogFilterReloadHandle = tracing_subscriber::reload::Handle<
+    tracing_subscriber::EnvFilter,
+    tracing_subscriber::Registry,
+>;
+
+static LOG_FILTER_RELOAD: std::sync::OnceLock<LogFilterReloadHandle> =
+    std::sync::OnceLock::new();
+
+fn log_level_directives(level: &str) -> String {
+    // Only OTLP export needs the file log to keep collecting INFO domain spans.
+    // Local capture has its own per-layer filter, so enabling the diagnostics
+    // MCP must not raise a user's chosen log level.
+    log_level_directives_for(level, crate::observability::otlp_enabled())
+}
+
+/// Directives for the file/console log. When OTLP export is active the
+/// telemetry targets keep at least their INFO spans alive, because the global
+/// filter runs before every per-layer filter and a WARN/ERROR preference would
+/// otherwise suppress the exported spans entirely.
+fn log_level_directives_for(level: &str, observability: bool) -> String {
+    let span_level = match level {
+        "trace" | "debug" => level,
+        _ => "info",
+    };
+    let theseus_level = if observability { span_level } else { level };
+    format!(
+        "theseus={theseus_level},theseus_gui={span_level},launcher_observability=info"
+    )
+}
+
+fn add_third_party_directives(
+    mut filter: tracing_subscriber::EnvFilter,
+) -> tracing_subscriber::EnvFilter {
+    for directive in THIRD_PARTY_LOG_DIRECTIVES {
+        if let Ok(parsed) = directive.parse() {
+            filter = filter.add_directive(parsed);
+        }
+    }
+    filter
+}
+
+/// Filter used when the logger starts: `RUST_LOG` wins when present, otherwise
+/// the given default level seeds collection until the stored preference is
+/// applied.
+fn initial_log_filter(
+    default_level: &str,
+) -> Option<tracing_subscriber::EnvFilter> {
+    let mut filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| {
+            tracing_subscriber::EnvFilter::new(log_level_directives(
+                default_level,
+            ))
+        });
+    for directive in ["launcher_observability=info", "theseus_gui=info"] {
+        if let Ok(parsed) = directive.parse() {
+            filter = filter.add_directive(parsed);
+        }
+    }
+    // A developer RUST_LOG still controls the file log, but an enabled export
+    // must not silently lose the migrated `theseus` domain spans.
+    if crate::observability::otlp_enabled()
+        && let Ok(parsed) = "theseus=info".parse()
+    {
+        filter = filter.add_directive(parsed);
+    }
+    Some(add_third_party_directives(filter))
+}
+
+/// Validates a stored log level, returning its canonical directive value.
+fn normalize_log_level(level: &str) -> crate::Result<&'static str> {
+    match level.trim().to_ascii_lowercase().as_str() {
+        "error" => Ok("error"),
+        "warn" => Ok("warn"),
+        "info" => Ok("info"),
+        "debug" => Ok("debug"),
+        "trace" => Ok("trace"),
+        other => Err(crate::ErrorKind::InputError(format!(
+            "Invalid log level {other:?}; expected one of error, warn, info, debug, trace"
+        ))
+        .into()),
+    }
+}
+
+/// Applies the lowest level written to disk (and the console in debug builds).
+///
+/// The launcher starts logging at [`DEFAULT_LOG_LEVEL`] because the logger is
+/// initialized before the database is available; the stored preference is
+/// applied here once settings have loaded, and again whenever the user changes
+/// it. `RUST_LOG` still takes precedence for the initial filter so developers
+/// keep their escape hatch, but an explicit change from the settings page
+/// always wins from then on.
+pub fn set_log_level(level: &str) -> crate::Result<()> {
+    let level = normalize_log_level(level)?;
+
+    let Some(handle) = LOG_FILTER_RELOAD.get() else {
+        // The logger was never started (or is not reloadable yet).
+        return Ok(());
+    };
+    reload_log_level(handle, level)
+}
+
+fn reload_log_level(
+    handle: &LogFilterReloadHandle,
+    level: &str,
+) -> crate::Result<()> {
+    let level = normalize_log_level(level)?;
+    let filter = add_third_party_directives(
+        tracing_subscriber::EnvFilter::new(log_level_directives(level)),
+    );
+    handle.reload(filter).map_err(|error| {
+        crate::ErrorKind::OtherError(format!(
+            "Failed to apply log level {level:?}: {error}"
+        ))
+        .into()
+    })
+}
 
 #[derive(Clone)]
 struct RotatingLogWriter {
@@ -74,7 +213,6 @@ impl RotatingLogWriter {
                 .max(normal_max_bytes)
                 .max(1),
         };
-        writer.cleanup_old_logs();
         Ok(writer)
     }
 
@@ -240,6 +378,25 @@ fn launcher_log_is_expired(
     now.duration_since(created).is_ok_and(|age| age > max_age)
 }
 
+/// Lowest level kept for a given log age: full fidelity (TRACE) inside the
+/// full window, DEBUG up to the debug window, and INFO beyond it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogFidelity {
+    Trace,
+    Debug,
+    Info,
+}
+
+fn log_fidelity_for_age(age: std::time::Duration) -> LogFidelity {
+    if age <= LAUNCHER_LOG_FULL_FIDELITY_AGE {
+        LogFidelity::Trace
+    } else if age <= LAUNCHER_LOG_DEBUG_FIDELITY_AGE {
+        LogFidelity::Debug
+    } else {
+        LogFidelity::Info
+    }
+}
+
 /// Ordinal for the levels the launcher writes, ordered from most to least
 /// verbose. Unknown tokens are ignored so unrecognized lines are never pruned.
 fn log_level_ordinal(token: &str) -> Option<u8> {
@@ -250,6 +407,14 @@ fn log_level_ordinal(token: &str) -> Option<u8> {
         "WARN" => Some(3),
         "ERROR" => Some(4),
         _ => None,
+    }
+}
+
+fn minimum_kept_ordinal(fidelity: LogFidelity) -> u8 {
+    match fidelity {
+        LogFidelity::Trace => 0,
+        LogFidelity::Debug => 1,
+        LogFidelity::Info => 2,
     }
 }
 
@@ -279,7 +444,7 @@ enum LogEntryHeader {
 fn parse_log_entry_header(line: &str) -> Option<LogEntryHeader> {
     let (timestamp, rest) = line.split_once(char::is_whitespace)?;
     let timestamp = chrono::DateTime::parse_from_rfc3339(timestamp).ok()?;
-    let level = rest.trim_start().split_whitespace().next()?;
+    let level = rest.split_whitespace().next()?;
     Some(match log_level_ordinal(level) {
         Some(ordinal) => LogEntryHeader::Classified(timestamp, ordinal),
         None => LogEntryHeader::Unclassified,
@@ -320,6 +485,17 @@ where
     changed.then_some(kept)
 }
 
+/// Drops log lines that fall outside the retention ladder.
+fn prune_log_contents(
+    contents: &[u8],
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Option<Vec<u8>> {
+    filter_log_entries(contents, |timestamp, ordinal| {
+        let age = (now - timestamp).to_std().unwrap_or_default();
+        ordinal >= minimum_kept_ordinal(log_fidelity_for_age(age))
+    })
+}
+
 /// Filters launcher log bytes for an export: entries older than `max_age` and
 /// entries below `min_level` are removed. Pass `None` for either bound to keep
 /// everything on that axis. Multi-line messages stay intact.
@@ -346,6 +522,141 @@ pub fn filter_log_contents(
         true
     })
     .unwrap_or_else(|| contents.to_vec())
+}
+
+/// Path of the scratch file used while a log segment is being rewritten.
+fn prune_temporary_path(path: &std::path::Path) -> std::path::PathBuf {
+    path.with_extension("log.pruning")
+}
+
+/// Writes contents durably, so an interrupted rewrite can never leave a
+/// partially written file behind.
+fn write_file_durably(
+    path: &std::path::Path,
+    contents: &[u8],
+) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, contents)?;
+    std::io::Write::flush(&mut file)?;
+    file.sync_all()
+}
+
+/// Rewrites a rotated log file through a temporary sibling, so a crash during
+/// pruning never leaves a truncated file behind.
+fn prune_inactive_log_file(
+    path: &std::path::Path,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> std::io::Result<()> {
+    let contents = std::fs::read(path)?;
+    let Some(pruned) = prune_log_contents(&contents, now) else {
+        return Ok(());
+    };
+
+    let temporary = prune_temporary_path(path);
+    if let Err(error) = write_file_durably(&temporary, &pruned) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Rewrites the active segment by moving the pruned copy into place and
+/// reopening it for appending.
+///
+/// Replacing the file instead of truncating it keeps a crash or a failed write
+/// from shortening the log being written, and the replacement is only adopted
+/// once the pruned copy is safely on disk. The writer holds the lock for the
+/// whole swap, so no event can land in the discarded file.
+fn prune_active_log_file(
+    state: &mut RotatingLogState,
+    path: &std::path::Path,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> std::io::Result<()> {
+    let contents = std::fs::read(path)?;
+    let Some(pruned) = prune_log_contents(&contents, now) else {
+        return Ok(());
+    };
+
+    std::io::Write::flush(&mut state.file)?;
+
+    let temporary = prune_temporary_path(path);
+    if let Err(error) = write_file_durably(&temporary, &pruned) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+
+    // Opening the replacement before the swap means a failure here leaves the
+    // original segment untouched and still being appended to.
+    let replacement = match open_log_file(&temporary) {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        drop(replacement);
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+
+    state.file = replacement;
+    state.bytes_written = pruned.len() as u64;
+    Ok(())
+}
+
+/// Applies the retention ladder to every launcher log file, including the
+/// active segment, and returns one message per file that could not be pruned.
+///
+/// Callers must hold the writer lock; failures are returned instead of logged
+/// because emitting a tracing event here would deadlock on that same lock.
+fn prune_launcher_logs(
+    state: &mut RotatingLogState,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Vec<String> {
+    let active_path =
+        rotating_log_path(&state.logs_dir, &state.session_name, state.segment);
+    let Ok(entries) = std::fs::read_dir(&state.logs_dir) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        // A scratch file left behind by an interrupted rewrite is an orphan:
+        // rewriting is serialized under the writer lock, so nothing else can
+        // own it now.
+        if name.starts_with("session_") && name.ends_with(".log.pruning") {
+            let _ = std::fs::remove_file(&path);
+            continue;
+        }
+        if name.starts_with("session_") && name.ends_with(".log") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+
+    let mut failures = Vec::new();
+    for path in paths {
+        let result = if path == active_path {
+            prune_active_log_file(state, &path, now)
+        } else {
+            prune_inactive_log_file(&path, now)
+        };
+        if let Err(error) = result {
+            failures.push(format!("{}: {error}", path.display()));
+        }
+    }
+    failures
 }
 
 struct LogEventWriter {
@@ -410,6 +721,21 @@ impl RotatingLogWriter {
             writer: self.clone(),
             buffer: Vec::new(),
             max_file_bytes,
+        }
+    }
+
+    /// Applies the retention ladder now. Failures are reported after the lock
+    /// is released, since tracing into the held writer would deadlock.
+    fn prune_old_logs(&self) {
+        let failures = match self.state.lock() {
+            Ok(mut state) => {
+                let now = chrono::Local::now().fixed_offset();
+                prune_launcher_logs(&mut state, now)
+            }
+            Err(_) => return,
+        };
+        for failure in failures {
+            tracing::warn!("Failed to prune launcher log: {failure}");
         }
     }
 }
@@ -716,64 +1042,23 @@ impl std::io::Write for TruncatedConsoleWriter {
     }
 }
 
-// Handling for live development logging. Keep the compact console output, but
-// also write the full event stream so exported error reports contain the
-// session that produced the error.
-#[cfg(debug_assertions)]
-pub fn start_logger(app_identifier: &str) -> Option<()> {
-    use crate::prelude::DirectoryInfo;
-    use chrono::Local;
-    use tracing_subscriber::fmt::time::ChronoLocal;
-    use tracing_subscriber::prelude::*;
-    let logs_dir = DirectoryInfo::launcher_logs_dir_path(app_identifier)
-        .or_else(|| {
-            eprintln!("Could not resolve launcher logs directory");
-            None
-        })?;
-    let session_name =
-        format!("session_{}", Local::now().format("%Y%m%d_%H%M%S"));
-    let file_writer = RotatingLogWriter::new(
-        logs_dir,
-        session_name,
-        LAUNCHER_LOG_MAX_BYTES,
-        LAUNCHER_WARN_ERROR_MAX_BYTES,
-        LAUNCHER_LOG_MAX_FILES,
-        LAUNCHER_LOG_MAX_AGE,
-    )
-    .map_err(|error| {
-        eprintln!("Could not start launcher log writer: {error}");
-        error
-    })
-    .ok()?;
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| {
-            tracing_subscriber::EnvFilter::new("theseus=info,theseus_gui=info")
-        })
-        .add_directive("h2=info".parse().ok()?)
-        .add_directive("hyper=info".parse().ok()?)
-        .add_directive("hyper_util=info".parse().ok()?)
-        .add_directive("sqlx=warn".parse().ok()?);
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_writer(|| {
-            TruncatedConsoleWriter {
-                stdout: std::io::stdout(),
-            }
-        }))
-        .with(
-            tracing_subscriber::fmt::layer()
-                .with_writer(file_writer)
-                .with_ansi(false)
-                .with_timer(ChronoLocal::rfc_3339()),
-        )
-        .with(filter)
-        .with(tracing_error::ErrorLayer::default())
-        .init();
-    Some(())
-}
-
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
+
+    #[derive(Clone)]
+    struct CapturedLogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLogWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn short_console_events_are_unchanged() {
@@ -869,6 +1154,78 @@ mod tests {
         assert_eq!(
             compact_modrinth_console_event("INFO ordinary event\n"),
             None
+        );
+    }
+
+    #[test]
+    fn development_disk_logs_keep_complete_events_after_console_truncation() {
+        use tracing_subscriber::prelude::*;
+
+        let directory = tempfile::tempdir().unwrap();
+        let session_name = "session_20261018_141000";
+        let writer = RotatingLogWriter::new(
+            directory.path().to_path_buf(),
+            session_name.to_string(),
+            LAUNCHER_LOG_MAX_BYTES,
+            LAUNCHER_WARN_ERROR_MAX_BYTES,
+            LAUNCHER_LOG_MAX_FILES,
+            LAUNCHER_LOG_MAX_AGE,
+        )
+        .unwrap();
+        let subscriber = tracing_subscriber::registry().with(Some(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(writer.clone()),
+        ));
+        let message =
+            format!("{} end-of-event", "download diagnostic ".repeat(100));
+        assert!(
+            truncate_console_event(&message, 80, 5)
+                .contains(CONSOLE_TRUNCATION_MARKER)
+        );
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!("{message}");
+        });
+        writer.flush().unwrap();
+        let contents = std::fs::read_to_string(rotating_log_path(
+            directory.path(),
+            session_name,
+            0,
+        ))
+        .unwrap();
+        assert!(contents.contains(&message));
+        assert!(!contents.contains(CONSOLE_TRUNCATION_MARKER));
+        assert!(!contents.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn creating_writer_defers_history_maintenance() {
+        let directory = tempfile::tempdir().unwrap();
+        let old_path = directory.path().join("session_20260718_120000.log");
+        let now = test_now();
+        let contents =
+            log_line(now, chrono::Duration::hours(3), "DEBUG", "old debug");
+        std::fs::write(&old_path, &contents).unwrap();
+        let writer = RotatingLogWriter::new(
+            directory.path().to_path_buf(),
+            "session_20260722_120000".to_string(),
+            10_000,
+            30_000,
+            1,
+            std::time::Duration::from_secs(3 * 24 * 60 * 60),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&old_path).unwrap(), contents);
+        writer.write_event(b"first event\n", 10_000).unwrap();
+        writer.flush().unwrap();
+        writer.cleanup_old_logs();
+        writer.prune_old_logs();
+        assert!(!old_path.exists());
+        let active_path = directory.path().join("session_20260722_120000.log");
+        assert_eq!(
+            std::fs::read_to_string(active_path).unwrap(),
+            "first event\n"
         );
     }
 
@@ -975,16 +1332,262 @@ mod tests {
         assert!(!old_path.exists());
         assert!(active_path.exists());
     }
+
+    fn test_now() -> chrono::DateTime<chrono::FixedOffset> {
+        chrono::Local::now().fixed_offset()
+    }
+
+    fn log_line(
+        now: chrono::DateTime<chrono::FixedOffset>,
+        age: chrono::Duration,
+        level: &str,
+        message: &str,
+    ) -> String {
+        format!("{} {level} theseus: {message}\n", (now - age).to_rfc3339())
+    }
+
+    #[test]
+    fn retention_ladder_degrades_old_log_levels() {
+        let now = test_now();
+        let contents = [
+            log_line(now, chrono::Duration::minutes(1), "TRACE", "hot trace"),
+            log_line(now, chrono::Duration::minutes(45), "TRACE", "cold trace"),
+            log_line(now, chrono::Duration::minutes(45), "DEBUG", "cold debug"),
+            log_line(now, chrono::Duration::hours(3), "DEBUG", "stale debug"),
+            log_line(now, chrono::Duration::hours(3), "INFO", "stale info"),
+            log_line(now, chrono::Duration::hours(3), "ERROR", "stale error"),
+        ]
+        .concat();
+
+        let pruned = String::from_utf8(
+            prune_log_contents(contents.as_bytes(), now)
+                .expect("stale verbose lines are pruned"),
+        )
+        .unwrap();
+
+        assert!(pruned.contains("hot trace"));
+        assert!(!pruned.contains("cold trace"));
+        assert!(pruned.contains("cold debug"));
+        assert!(!pruned.contains("stale debug"));
+        assert!(pruned.contains("stale info"));
+        assert!(pruned.contains("stale error"));
+    }
+
+    #[test]
+    fn retention_ladder_leaves_unprunable_contents_untouched() {
+        let now = test_now();
+        let contents = [
+            log_line(now, chrono::Duration::minutes(1), "TRACE", "hot trace"),
+            log_line(now, chrono::Duration::hours(3), "INFO", "stale info"),
+        ]
+        .concat();
+
+        assert!(prune_log_contents(contents.as_bytes(), now).is_none());
+    }
+
+    #[test]
+    fn multi_line_entries_are_pruned_as_one_unit() {
+        let now = test_now();
+        let stale = (now - chrono::Duration::hours(3)).to_rfc3339();
+        let contents = format!(
+            "{stale} DEBUG theseus: dropped header\n  dropped continuation\n{stale} INFO theseus: kept header\n  kept continuation\n"
+        );
+
+        let pruned = String::from_utf8(
+            prune_log_contents(contents.as_bytes(), now)
+                .expect("the stale debug entry is pruned"),
+        )
+        .unwrap();
+
+        assert!(!pruned.contains("dropped header"));
+        assert!(!pruned.contains("dropped continuation"));
+        assert!(pruned.contains("kept header"));
+        assert!(pruned.contains("kept continuation"));
+    }
+
+    #[test]
+    fn pruning_the_active_segment_keeps_appends_working() {
+        let directory = tempfile::tempdir().unwrap();
+        let session_name = "session_20260722_120000".to_string();
+        let writer = RotatingLogWriter::new(
+            directory.path().to_path_buf(),
+            session_name.clone(),
+            10_000,
+            30_000,
+            5,
+            std::time::Duration::from_secs(3 * 24 * 60 * 60),
+        )
+        .unwrap();
+
+        let now = test_now();
+        let contents = [
+            log_line(now, chrono::Duration::hours(3), "TRACE", "stale trace"),
+            log_line(now, chrono::Duration::minutes(1), "TRACE", "hot trace"),
+        ]
+        .concat();
+        writer.write_event(contents.as_bytes(), 10_000).unwrap();
+
+        writer.prune_old_logs();
+
+        let path = directory.path().join(format!("{session_name}.log"));
+        let pruned = std::fs::read_to_string(&path).unwrap();
+        assert!(!pruned.contains("stale trace"));
+        assert!(pruned.contains("hot trace"));
+        assert_eq!(
+            pruned.len() as u64,
+            writer.state.lock().unwrap().bytes_written
+        );
+
+        writer.write_event(b"appended\n", 10_000).unwrap();
+        writer.flush().unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .ends_with("appended\n")
+        );
+    }
+
+    #[test]
+    fn rotated_log_files_are_pruned_atomically() {
+        let directory = tempfile::tempdir().unwrap();
+        let rotated = directory.path().join("session_20260722_110000.log");
+        let now = test_now();
+        let contents = [
+            log_line(now, chrono::Duration::minutes(1), "TRACE", "hot trace"),
+            log_line(now, chrono::Duration::hours(3), "DEBUG", "stale debug"),
+        ]
+        .concat();
+        std::fs::write(&rotated, contents).unwrap();
+
+        prune_inactive_log_file(&rotated, now).unwrap();
+
+        let pruned = std::fs::read_to_string(&rotated).unwrap();
+        assert!(pruned.contains("hot trace"));
+        assert!(!pruned.contains("stale debug"));
+        assert!(!rotated.with_extension("log.pruning").exists());
+    }
+
+    #[test]
+    fn entries_with_unknown_levels_are_kept() {
+        let now = test_now();
+        let stale = (now - chrono::Duration::hours(3)).to_rfc3339();
+        let fresh = (now - chrono::Duration::minutes(1)).to_rfc3339();
+        let contents = format!(
+            "{stale} DEBUG theseus: dropped header\n{stale} NOTICE theseus: unclassified line\n{fresh} TRACE theseus: kept trace\n"
+        );
+
+        let pruned = String::from_utf8(
+            prune_log_contents(contents.as_bytes(), now)
+                .expect("the stale debug entry is pruned"),
+        )
+        .unwrap();
+
+        assert!(!pruned.contains("dropped header"));
+        assert!(pruned.contains("unclassified line"));
+        assert!(pruned.contains("kept trace"));
+    }
+
+    #[test]
+    fn interrupted_rewrites_leave_no_scratch_files_behind() {
+        let directory = tempfile::tempdir().unwrap();
+        let session_name = "session_20260722_120000".to_string();
+        let writer = RotatingLogWriter::new(
+            directory.path().to_path_buf(),
+            session_name.clone(),
+            10_000,
+            30_000,
+            5,
+            std::time::Duration::from_secs(3 * 24 * 60 * 60),
+        )
+        .unwrap();
+
+        let orphan =
+            directory.path().join(format!("{session_name}.log.pruning"));
+        std::fs::write(&orphan, b"half written").unwrap();
+
+        writer.prune_old_logs();
+
+        assert!(!orphan.exists());
+        assert!(
+            directory
+                .path()
+                .join(format!("{session_name}.log"))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn log_levels_are_validated_before_being_applied() {
+        assert_eq!(normalize_log_level(" TRACE ").unwrap(), "trace");
+        assert_eq!(normalize_log_level("Debug").unwrap(), "debug");
+        assert!(normalize_log_level("verbose").is_err());
+        assert!(set_log_level("verbose").is_err());
+        // No logger is installed in tests, so a valid level is a quiet no-op.
+        assert!(set_log_level("debug").is_ok());
+    }
+
+    #[test]
+    fn reloaded_log_level_changes_which_events_are_written() {
+        use tracing_subscriber::prelude::*;
+
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = CapturedLogWriter(std::sync::Arc::clone(&captured));
+        let (filter, reload_handle) = tracing_subscriber::reload::Layer::new(
+            add_third_party_directives(tracing_subscriber::EnvFilter::new(
+                log_level_directives("info"),
+            )),
+        );
+        let subscriber = tracing_subscriber::registry().with(filter).with(
+            tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_ansi(false)
+                .with_target(false)
+                .with_writer(move || writer.clone()),
+        );
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(
+                target: "theseus::logger::reload_test",
+                "hidden before reload"
+            );
+            tracing::info!(
+                target: "theseus::logger::reload_test",
+                "visible before reload"
+            );
+            reload_log_level(&reload_handle, "debug").unwrap();
+            tracing::debug!(
+                target: "theseus::logger::reload_test",
+                "visible after reload"
+            );
+        });
+
+        let output =
+            String::from_utf8(captured.lock().unwrap().clone()).unwrap();
+        assert!(!output.contains("hidden before reload"));
+        assert!(output.contains("visible before reload"));
+        assert!(output.contains("visible after reload"));
+    }
+
+    #[test]
+    fn observability_keeps_domain_spans_at_info() {
+        assert_eq!(
+            log_level_directives_for("warn", false),
+            "theseus=warn,theseus_gui=info,launcher_observability=info"
+        );
+        assert_eq!(
+            log_level_directives_for("warn", true),
+            "theseus=info,theseus_gui=info,launcher_observability=info"
+        );
+        assert_eq!(
+            log_level_directives_for("debug", true),
+            "theseus=debug,theseus_gui=debug,launcher_observability=info"
+        );
+    }
 }
 
-// Handling for the live production logging
-// This will log to a file in the logs directory, and will not show any logs in the console
-#[cfg(not(debug_assertions))]
-pub fn start_logger(app_identifier: &str) -> Option<()> {
+fn launcher_log_writer(app_identifier: &str) -> Option<RotatingLogWriter> {
     use crate::prelude::DirectoryInfo;
     use chrono::Local;
-    use tracing_subscriber::fmt::time::ChronoLocal;
-    use tracing_subscriber::prelude::*;
     // Initialize and get logs directory path
     let logs_dir = if let Some(d) =
         DirectoryInfo::launcher_logs_dir_path(app_identifier)
@@ -997,7 +1600,7 @@ pub fn start_logger(app_identifier: &str) -> Option<()> {
 
     let session_name =
         format!("session_{}", Local::now().format("%Y%m%d_%H%M%S"));
-    let writer = match RotatingLogWriter::new(
+    match RotatingLogWriter::new(
         logs_dir,
         session_name,
         LAUNCHER_LOG_MAX_BYTES,
@@ -1005,30 +1608,178 @@ pub fn start_logger(app_identifier: &str) -> Option<()> {
         LAUNCHER_LOG_MAX_FILES,
         LAUNCHER_LOG_MAX_AGE,
     ) {
-        Ok(writer) => writer,
+        Ok(writer) => Some(writer),
         Err(e) => {
             eprintln!("Could not start launcher log writer: {e}");
-            return None;
+            None
         }
-    };
+    }
+}
 
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("theseus=info"))
-        .add_directive("h2=info".parse().ok()?)
-        .add_directive("hyper=info".parse().ok()?)
-        .add_directive("hyper_util=info".parse().ok()?)
-        .add_directive("sqlx=warn".parse().ok()?);
+/// Owns the optional export pipeline tied to the process-wide subscriber.
+///
+/// Dropping the guard flushes and shuts the OTLP providers down. When
+/// observability is disabled the guard is inert and the logger behaves exactly
+/// as it did before export existed.
+pub struct LoggerGuard {
+    observability: Option<crate::observability::ObservabilityGuard>,
+}
 
-    tracing_subscriber::registry()
-        .with(
+impl LoggerGuard {
+    /// Flush pending telemetry within `timeout`. Returns `true` when there is
+    /// nothing to flush; never panics.
+    #[must_use]
+    pub fn flush(&self, timeout: std::time::Duration) -> bool {
+        match &self.observability {
+            Some(guard) => guard.flush(timeout),
+            None => true,
+        }
+    }
+}
+
+impl Drop for LoggerGuard {
+    fn drop(&mut self) {
+        if let Some(guard) = &self.observability {
+            guard.shutdown();
+        }
+    }
+}
+
+/// Whether an OTLP trace should be created for this callsite. Only spans are
+/// exported: tracing events can carry arbitrary fields, including paths and
+/// error messages, and those are a separate explicit opt-in.
+fn is_observability_span(metadata: &tracing::Metadata<'_>) -> bool {
+    let target = metadata.target();
+    let traced_target = ["theseus", "theseus_gui", "launcher_observability"]
+        .iter()
+        .any(|prefix| {
+            target == *prefix
+                || target
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with("::"))
+        });
+    metadata.is_span()
+        && metadata.level() <= &tracing::Level::INFO
+        && traced_target
+}
+
+/// Targets bridged as raw OTLP log records when the user opted in. Raw logs
+/// are restricted to WARN/ERROR; INFO/DEBUG remain local to the file logger.
+fn observability_log_filter() -> tracing_subscriber::filter::Targets {
+    tracing_subscriber::filter::Targets::new()
+        .with_target("theseus", tracing_subscriber::filter::LevelFilter::WARN)
+        .with_target(
+            "theseus_gui",
+            tracing_subscriber::filter::LevelFilter::WARN,
+        )
+        .with_target(
+            "launcher_observability",
+            tracing_subscriber::filter::LevelFilter::WARN,
+        )
+}
+
+/// Only IPC command spans feed the duration histogram.
+fn command_metrics_filter() -> tracing_subscriber::filter::Targets {
+    tracing_subscriber::filter::Targets::new().with_target(
+        "theseus_gui",
+        tracing_subscriber::filter::LevelFilter::INFO,
+    )
+}
+
+/// Domain spans the local capture retains. Wider than
+/// [`is_observability_span`] because capture is an in-process consumer and can
+/// start after the subscriber exists.
+fn capture_span_filter() -> tracing_subscriber::filter::Targets {
+    tracing_subscriber::filter::Targets::new()
+        .with_target("theseus", tracing_subscriber::filter::LevelFilter::INFO)
+        .with_target(
+            "theseus_gui",
+            tracing_subscriber::filter::LevelFilter::INFO,
+        )
+}
+
+/// Saves complete session logs in all builds, with compact console output in development.
+pub fn start_logger(app_identifier: &str) -> Option<LoggerGuard> {
+    use tracing_subscriber::fmt::time::ChronoLocal;
+    use tracing_subscriber::prelude::*;
+
+    let writer = launcher_log_writer(app_identifier);
+    #[cfg(not(debug_assertions))]
+    if writer.is_none() {
+        return None;
+    }
+
+    let observability = crate::observability::start(app_identifier);
+    // `initial_log_filter` consults `is_enabled`, so it must run after the
+    // pipeline has been started.
+    let filter = initial_log_filter(DEFAULT_LOG_LEVEL)?;
+    let (filter_layer, reload_handle) =
+        tracing_subscriber::reload::Layer::new(filter);
+    let subscriber = tracing_subscriber::registry().with(filter_layer).with(
+        writer.clone().map(|writer| {
             tracing_subscriber::fmt::layer()
                 .with_writer(writer)
-                .with_ansi(false) // disable ANSI escape codes
-                .with_timer(ChronoLocal::rfc_3339()),
+                .with_ansi(false)
+                .with_timer(ChronoLocal::rfc_3339())
+        }),
+    );
+    #[cfg(debug_assertions)]
+    let subscriber =
+        subscriber.with(tracing_subscriber::fmt::layer().with_writer(|| {
+            TruncatedConsoleWriter {
+                stdout: std::io::stdout(),
+            }
+        }));
+    let subscriber = subscriber
+        .with(observability.as_ref().map(|guard| {
+            tracing_opentelemetry::layer()
+                .with_tracer(guard.tracer())
+                .with_filter(tracing_subscriber::filter::FilterFn::new(
+                    is_observability_span,
+                ))
+        }))
+        .with(observability.as_ref().and_then(|guard| {
+            if !(guard.logs_enabled() && guard.raw_logs()) {
+                return None;
+            }
+            let provider = guard.logger_provider()?;
+            Some(
+                opentelemetry_appender_tracing::layer::OpenTelemetryTracingBridge::new(
+                    provider,
+                )
+                .with_filter(observability_log_filter()),
+            )
+        }))
+        // Both local layers can start after this subscriber exists, so they are
+        // always attached and each checks `is_enabled()` per span instead of
+        // being gated on the OTLP guard.
+        .with(
+            crate::observability::CommandMetricsLayer::new()
+                .with_filter(command_metrics_filter()),
         )
-        .with(filter)
-        .with(tracing_error::ErrorLayer::default())
-        .init();
+        .with(
+            crate::observability::spans::CaptureSpanLayer::new()
+                .with_filter(capture_span_filter()),
+        );
+    subscriber.with(tracing_error::ErrorLayer::default()).init();
+    let _ = LOG_FILTER_RELOAD.set(reload_handle);
 
-    Some(())
+    // Retention degrades by age (30 minutes / 2 hours), so a coarse periodic
+    // sweep is enough; rotating on size does not need to trigger one.
+    if let Some(prune_writer) = writer {
+        std::thread::Builder::new()
+            .name("launcher-log-prune".to_string())
+            .spawn(move || {
+                // Let the shell begin creating its window before scanning history.
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                loop {
+                    prune_writer.cleanup_old_logs();
+                    prune_writer.prune_old_logs();
+                    std::thread::sleep(LAUNCHER_LOG_PRUNE_INTERVAL);
+                }
+            })
+            .ok();
+    }
+
+    Some(LoggerGuard { observability })
 }

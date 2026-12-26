@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 /*
     Event listeners for interacting with the Rust api
     These are all async functions that return a promise that resolves to the payload object (whatever Rust is trying to deliver)
@@ -41,7 +45,7 @@ import { listen } from '@tauri-apps/api/event'
     }
 */
 export async function loading_listener(callback) {
-	return await listen('loading', (event) => callback(event.payload))
+    return await listen('loading', (event) => callback(event.payload))
 }
 
 /// Payload for the 'process' event
@@ -55,7 +59,7 @@ export async function loading_listener(callback) {
     }
 */
 export async function process_listener(callback) {
-	return await listen('process', (event) => callback(event.payload))
+    return await listen('process', (event) => callback(event.payload))
 }
 
 /// Payload for the 'instance' event
@@ -66,7 +70,7 @@ export async function process_listener(callback) {
     }
 */
 export async function instance_listener(callback) {
-	return await listen('instance', (event) => callback(event.payload))
+    return await listen('instance', (event) => callback(event.payload))
 }
 
 /// Payload for the 'instance_bulk_update_progress' event
@@ -79,33 +83,31 @@ export async function instance_listener(callback) {
     }
 */
 export async function instance_bulk_update_progress_listener(callback) {
-	return await listen('instance_bulk_update_progress', (event) => callback(event.payload))
-}
-
-/// Payload for the 'instance_groups_changed' event
-/*
-	InstanceGroupsChangedPayload {
-		instance_ids: string[]
-	}
-*/
-export async function instance_groups_listener(callback) {
-	return await listen('instance_groups_changed', (event) => callback(event.payload))
+    return await listen('instance_bulk_update_progress', (event) => callback(event.payload))
 }
 
 export async function install_job_listener(callback) {
-	return await listen('install_job', (event) => callback(event.payload))
+    return await listen('install_job', (event) => callback(event.payload))
 }
 
 export async function import_plan_listener(callback) {
-	return await listen('import_plan', (event) => callback(event.payload))
+    return await listen('import_plan', (event) => callback(event.payload))
 }
 
 export async function drop_classify_progress_listener(callback) {
-	return await listen('drop_classify_progress', (event) => callback(event.payload))
+    return await listen('drop_classify_progress', (event) => callback(event.payload))
 }
 
 export async function download_request_listener(callback) {
-	return await listen('download_request', (event) => callback(event.payload))
+    return await listen('download_request', (event) => callback(event.payload))
+}
+
+export async function instance_groups_listener(callback) {
+    return await listen('instance_groups_changed', (event) => callback(event.payload))
+}
+
+export async function favorite_groups_listener(callback) {
+    return await listen('favorite_groups_changed', (event) => callback(event.payload))
 }
 
 /// Payload for the 'command' event
@@ -116,23 +118,21 @@ export async function download_request_listener(callback) {
   }
 */
 export async function command_listener(callback) {
-	return await listen('command', (event) => {
-		callback(event.payload)
-	})
+    return await listen('command', (event) => {
+        callback(event.payload)
+    })
 }
 
 /// Payload for the 'warning' event
 /*
     WarningPayload {
         message: message to display to the user
+        kind: warning category, such as missing_java
+        java_version: required Java major version for missing_java warnings
     }
 */
 export async function warning_listener(callback) {
-	return await listen('warning', (event) => callback(event.payload))
-}
-
-export async function friend_listener(callback) {
-	return await listen('friend', (event) => callback(event.payload))
+    return await listen('warning', (event) => callback(event.payload))
 }
 
 /// Payload for the 'java_discovery_update' event
@@ -142,26 +142,7 @@ export async function friend_listener(callback) {
     }
 */
 export async function java_discovery_listener(callback) {
-	return await listen('java_discovery_update', (event) => callback(event.payload))
-}
-
-/// Payload for the 'java_download_confirmation' event
-/*
-    JavaDownloadConfirmationPayload {
-        requestId: unique identifier for the confirmation request
-        version: required Java major version
-    }
-*/
-export async function java_download_confirmation_listener(callback) {
-	return await listen('java_download_confirmation', (event) => callback(event.payload))
-}
-
-export async function notification_listener(callback) {
-	return await listen('notification', (event) => callback(event.payload))
-}
-
-export async function logshare_ai_listener(callback) {
-	return await listen('logshare_ai', (event) => callback(event.payload))
+    return await listen('java_discovery_update', (event) => callback(event.payload))
 }
 
 /// Payload for the 'log' event
@@ -181,5 +162,5 @@ export async function logshare_ai_listener(callback) {
     }
 */
 export async function log_listener(callback) {
-	return await listen('log', (event) => callback(event.payload))
+    return await listen('log', (event) => callback(event.payload))
 }

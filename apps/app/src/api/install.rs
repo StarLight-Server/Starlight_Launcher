@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::api::Result;
 use crate::api::instance::InstanceLink;
 use serde::{Deserialize, Serialize};
@@ -14,19 +18,19 @@ use uuid::Uuid;
 pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("install")
         .invoke_handler(tauri::generate_handler![
-            hosted_default,
             hosted_set_session,
+            hosted_default,
             hosted_has_game_account,
             hosted_create,
             hosted_quick_join_instance,
             hosted_create_for_quick_join,
+            hosted_instance_mode,
+            hosted_set_instance_mode,
             hosted_binding,
             hosted_sync,
             hosted_pause,
             hosted_resume,
             hosted_cancel,
-            hosted_instance_mode,
-            hosted_set_instance_mode,
             install_get_modpack_preview,
             install_create_instance,
             install_create_modpack_instance,
@@ -57,35 +61,42 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             download_job_delete,
             download_history_clear,
             download_job_support_details,
+            download_diagnostics,
         ])
         .build()
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_set_session(token: Option<String>) -> Result<()> {
     Ok(theseus::pack::hosted::set_session(token).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_default() -> Result<theseus::pack::hosted::Publication> {
     Ok(theseus::pack::hosted::default_publication().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_has_game_account() -> Result<bool> {
     Ok(theseus::pack::hosted::has_game_account().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_create(game_dir_root: Option<String>) -> Result<String> {
     Ok(theseus::pack::hosted::create(game_dir_root).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_quick_join_instance() -> Result<Option<String>> {
     Ok(theseus::pack::hosted::quick_join_instance().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_create_for_quick_join()
 -> Result<theseus::pack::hosted::QuickJoinTarget> {
@@ -93,6 +104,7 @@ pub async fn hosted_create_for_quick_join()
     Ok(theseus::pack::hosted::create_for_quick_join(root).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_instance_mode(
     instance_id: String,
@@ -100,6 +112,7 @@ pub async fn hosted_instance_mode(
     Ok(theseus::pack::hosted::instance_mode(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_set_instance_mode(
     instance_id: String,
@@ -108,6 +121,7 @@ pub async fn hosted_set_instance_mode(
     Ok(theseus::pack::hosted::set_instance_mode(&instance_id, mode).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_binding(
     instance_id: String,
@@ -115,6 +129,7 @@ pub async fn hosted_binding(
     Ok(theseus::pack::hosted::binding(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_sync(
     instance_id: String,
@@ -122,16 +137,19 @@ pub async fn hosted_sync(
     Ok(theseus::pack::hosted::synchronize(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_pause(instance_id: String) -> Result<()> {
     Ok(theseus::pack::hosted::pause(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_resume(instance_id: String) -> Result<()> {
     Ok(theseus::pack::hosted::resume(&instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn hosted_cancel(instance_id: String) -> Result<()> {
     Ok(theseus::pack::hosted::cancel(&instance_id).await?)
@@ -177,6 +195,7 @@ impl InstallPostInstallEditRequest {
     }
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_get_modpack_preview(
     location: CreatePackLocation,
@@ -184,6 +203,7 @@ pub async fn install_get_modpack_preview(
     Ok(theseus::pack::install_from::get_instance_from_pack(location).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_create_instance(
     request: InstallCreateInstanceRequest,
@@ -196,7 +216,7 @@ pub async fn install_create_instance(
         .as_error()
         .into());
     }
-    let job = theseus::install::create_instance_with_adjuncts(
+    Ok(theseus::install::create_instance_with_adjuncts(
         request.name.trim().to_string(),
         request.game_version,
         request.loader,
@@ -209,37 +229,25 @@ pub async fn install_create_instance(
         },
         request.game_dir_override,
     )
-    .await?;
-    if let Some(id) = &job.instance_id {
-        theseus::instance::edit(
-            id,
-            theseus::data::EditInstance {
-                launch_overrides: Some(
-                    theseus::data::InstanceLaunchOverridesPatch {
-                        instance_mode: Some(request.instance_mode),
-                        ..Default::default()
-                    },
-                ),
-                ..Default::default()
-            },
-        )
-        .await?;
-    }
-    Ok(job)
+    .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_create_modpack_instance(
     location: CreatePackLocation,
     post_install_edit: Option<InstallPostInstallEditRequest>,
+    game_dir_override: Option<String>,
 ) -> Result<InstallJobSnapshot> {
-    Ok(theseus::install::create_modpack_instance(
+    Ok(theseus::install::create_modpack_instance_with_game_dir(
         location,
         post_install_edit.map(|edit| edit.into_core()).transpose()?,
+        game_dir_override,
     )
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_import_instance(
     launcher_type: ImportLauncherType,
@@ -286,6 +294,7 @@ pub async fn install_import_instance(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_start_import_plan(
     request: ImportPlanRequest,
@@ -293,11 +302,13 @@ pub async fn install_start_import_plan(
     Ok(theseus::install::start_import_plan(request)?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_cancel_import_plan(request_id: String) -> Result<()> {
     Ok(theseus::install::cancel_import_plan(&request_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_duplicate_instance(
     source_instance_id: String,
@@ -305,6 +316,7 @@ pub async fn install_duplicate_instance(
     Ok(theseus::install::duplicate_instance(source_instance_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_existing_instance(
     instance_id: String,
@@ -313,6 +325,7 @@ pub async fn install_existing_instance(
     Ok(theseus::install::install_existing_instance(instance_id, force).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_pack_to_existing_instance(
     instance_id: String,
@@ -327,6 +340,7 @@ pub async fn install_pack_to_existing_instance(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_list(
     include_finished: bool,
@@ -334,16 +348,19 @@ pub async fn install_job_list(
     Ok(theseus::install::list_jobs(include_finished).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_get(job_id: Uuid) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::get_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_retry(job_id: Uuid) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::retry_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_repair_cache_and_retry(
     job_id: Uuid,
@@ -351,11 +368,13 @@ pub async fn install_job_repair_cache_and_retry(
     Ok(theseus::install::repair_cache_and_retry_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_resume(job_id: Uuid) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::resume_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_skip_missing_content(
     job_id: Uuid,
@@ -363,6 +382,7 @@ pub async fn install_job_skip_missing_content(
     Ok(theseus::install::skip_missing_content_and_resume_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_missing_files(
     job_id: Uuid,
@@ -370,6 +390,7 @@ pub async fn install_job_missing_files(
     Ok(theseus::install::list_missing_modpack_files(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_scan_missing_files(
     job_id: Uuid,
@@ -381,6 +402,7 @@ pub async fn install_job_scan_missing_files(
     )
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_retry_missing_file(
     job_id: Uuid,
@@ -389,6 +411,7 @@ pub async fn install_job_retry_missing_file(
     Ok(theseus::install::retry_missing_modpack_file(job_id, item_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_import_missing_file(
     job_id: Uuid,
@@ -403,16 +426,19 @@ pub async fn install_job_import_missing_file(
     .await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_cancel(job_id: Uuid) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::cancel_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_dismiss(job_id: Uuid) -> Result<()> {
     Ok(theseus::install::dismiss_job(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn install_job_support_details(job_id: String) -> Result<String> {
     let Ok(uuid) = Uuid::parse_str(&job_id) else {
@@ -440,6 +466,7 @@ pub struct DownloadJobPage {
     pub next_cursor: Option<String>,
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_list(
     request: Option<DownloadJobListRequest>,
@@ -484,36 +511,60 @@ pub async fn download_job_list(
     Ok(DownloadJobPage { jobs, next_cursor })
 }
 
+#[tracing::instrument(skip_all, level = "info")]
+#[tauri::command]
+pub async fn download_diagnostics(
+    job_id: String,
+    file_id: Option<String>,
+) -> Result<theseus::DownloadDiagnosticsSnapshot> {
+    let job_id = Uuid::parse_str(&job_id).map_err(|_| {
+        theseus::Error::from(theseus::ErrorKind::InputError(
+            "Invalid download task id".into(),
+        ))
+    })?;
+    Ok(
+        theseus::install::job_download_diagnostics(job_id, file_id.as_deref())
+            .await?,
+    )
+}
+
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_get(job_id: Uuid) -> Result<InstallJobSnapshot> {
     install_job_get(job_id).await
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_retry(job_id: Uuid) -> Result<InstallJobSnapshot> {
     Ok(theseus::install::retry_job_as_new(job_id).await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_resume(job_id: Uuid) -> Result<InstallJobSnapshot> {
     install_job_resume(job_id).await
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_cancel(job_id: Uuid) -> Result<InstallJobSnapshot> {
     install_job_cancel(job_id).await
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_delete(job_id: Uuid) -> Result<()> {
     install_job_dismiss(job_id).await
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_history_clear() -> Result<u64> {
     Ok(theseus::install::clear_job_history().await?)
 }
 
+#[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_support_details(job_id: String) -> Result<String> {
     install_job_support_details(job_id).await

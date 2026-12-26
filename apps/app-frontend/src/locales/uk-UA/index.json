@@ -86,6 +86,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "Системне оформлення"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "Виберіть опцію"
   },
@@ -149,32 +158,17 @@
   "app.browse.server-instance-content-warning": {
     "message": "Додавання вмісту може порушити сумісність при приєднанні до сервера. Усі додані матеріали також будуть утрачені під час оновлення вмісту профілю сервера."
   },
-  "app.browse.server.installing": {
-    "message": "Установлення"
-  },
   "app.content-install.no-compatible-versions": {
     "message": "Жодна доступна версія не сумісна з {compatibilityLabel}. Виберіть версію, щоб усе одно її встановити. Залежності не встановлюватимуться автоматично."
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "Уведіть опис збірки…"
   },
   "app.export-modal.export-button": {
     "message": "Експортувати"
   },
-  "app.export-modal.header": {
-    "message": "Експортувати збірку"
-  },
   "app.export-modal.modpack-name-label": {
-    "message": "Назва збірки"
-  },
-  "app.export-modal.modpack-name-placeholder": {
     "message": "Назва збірки"
   },
   "app.export-modal.version-number-label": {
     "message": "Номер версії"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "Усі дані вашого профілю будуть видалені назавжди, включно з вашими світами, налаштуваннями та всім установленим умістом."
@@ -245,42 +239,6 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "Пошук {count} світів…"
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "Потрібний уміст"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "Установлення для гри"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "Установити"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, one {# мод} few {# мода} other {# модів}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "Потрібна збірка"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "Для гри на цьому сервері потрібні моди. Натисніть «Установити», щоб налаштувати необхідні файли з Modrinth, а потім запустіть безпосередньо на сервері."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "Профіль"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "Серверний профіль"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "Дивитися вміст"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "Оновлення для гри"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "Необхідне оновлення"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "«{name}» потребує оновлення, щоб грати. Будь ласка, оновіть до останньої версії, щоб запустити гру."
-  },
   "app.project.install-button.already-installed": {
     "message": "Проєкт уже встановлено"
   },
@@ -290,11 +248,86 @@
   "app.project.install-context.install-content-to-instance": {
     "message": "Установити вміст до профілю"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "Увімкнено режим розробника."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "Завантаження v{version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.add-button": {
     "message": "Додати скін"
@@ -422,20 +455,23 @@
   "app.skins.section.tiny-takeover": {
     "message": "Tiny Takeover"
   },
+  "app.skins.sign-in.axolotl-alt": {
+    "message": "Starlight Launcher"
+  },
   "app.skins.sign-in.button": {
     "message": "Увійдіть"
   },
   "app.skins.sign-in.description": {
     "message": "Будь ласка, увійдіть у свій обліковий запис Minecraft, щоб використовувати особливості керування скінами в Starlight Launcher."
   },
-  "app.skins.sign-in.axolotl-alt": {
-    "message": "Starlight Launcher"
-  },
   "app.skins.sign-in.title": {
     "message": "Увійдіть"
   },
   "app.skins.title": {
     "message": "Вибір скіну"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Starlight Launcher v{version} завантажено. Перезапустіть, щоб оновити зараз, або це відбудеться автоматично після закриття застосунку."
@@ -481,69 +517,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} у мережі"
-  },
-  "friends.action.add-friend": {
-    "message": "Додати друга"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count} запит{count, plural, one { у} few {и в} many {ів у} other {у в}} друзі"
-  },
-  "friends.add-friend.submit": {
-    "message": "Надіслати запит у друзі"
-  },
-  "friends.add-friend.title": {
-    "message": "Додавання друга"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Може відрізнятися від його або її імені користувача Minecraft!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Уведіть ім’я користувача…"
-  },
-  "friends.add-friend.username.title": {
-    "message": "Яке ім’я користувача Modrinth у вашого друга?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Додайте друзів</link>, щоб бачити, у що вони грають!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "Скасувати запит"
-  },
-  "friends.friend.remove-friend": {
-    "message": "Видалити друга"
-  },
-  "friends.friend.request-sent": {
-    "message": "Запит у друзі надіслано"
-  },
-  "friends.friend.view-profile": {
-    "message": "Переглянути профіль"
-  },
-  "friends.heading": {
-    "message": "Друзі"
-  },
-  "friends.heading.active": {
-    "message": "Активний"
-  },
-  "friends.heading.offline": {
-    "message": "Поза мережею"
-  },
-  "friends.heading.online": {
-    "message": "У мережі"
-  },
-  "friends.heading.pending": {
-    "message": "Очікується"
-  },
-  "friends.no-friends-match": {
-    "message": "Немає друзів, які збігаються з «{query}»"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Пошук друзів…"
-  },
-  "friends.section.heading": {
-    "message": "{title} — {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Увійдіть в обліковий запис Modrinth</link>, щоб додати друзів і бачити, у що вони грають!"
   },
   "instance.add-server.add-and-play": {
     "message": "Додати та грати"
@@ -808,6 +781,9 @@
   },
   "minecraft-account.select-account": {
     "message": "Обрати обліковий запис"
+  },
+  "minecraft-account.sign-in": {
+    "message": "Увійти в Minecraft"
   },
   "search.filter.locked.instance": {
     "message": "Надано профілем"

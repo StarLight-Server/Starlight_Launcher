@@ -121,17 +121,17 @@ defineExpose({ show })
 	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="reset">
 		<div class="flex flex-col gap-4">
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.type) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.type) }}</span>
 				<select
 					v-model="type"
-					class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast"
+					class="rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)]"
 				>
 					<option v-for="t in TYPE_OPTIONS" :key="t" :value="t">{{ typeLabel(t) }}</option>
 				</select>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.titleField) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.titleField) }}</span>
 				<StyledInput
 					v-model="title"
 					type="text"
@@ -140,11 +140,11 @@ defineExpose({ show })
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.description) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.description) }}</span>
 				<textarea
 					v-model="description"
 					rows="5"
-					class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-contrast outline-none focus:border-brand"
+					class="w-full resize-y rounded-lg border border-solid border-surface-5 bg-bg-raised px-3 py-2 text-sm text-[var(--color-text-primary)] outline-none focus:border-brand"
 					:placeholder="formatMessage(messages.descriptionPlaceholder)"
 				/>
 			</label>
@@ -152,30 +152,30 @@ defineExpose({ show })
 			<label class="flex items-start gap-2">
 				<input v-model="isPrivate" type="checkbox" class="mt-1" />
 				<span class="flex flex-col">
-					<span class="text-sm font-semibold text-contrast">
+					<span class="text-sm font-semibold text-[var(--color-text-primary)]">
 						{{ formatMessage(messages.privateLabel) }}
 					</span>
-					<span class="text-xs text-secondary">{{ formatMessage(messages.privateHint) }}</span>
+					<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.privateHint) }}</span>
 				</span>
 			</label>
 
 			<label class="flex flex-col gap-1">
-				<span class="font-semibold text-contrast">{{ formatMessage(messages.images) }}</span>
+				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.images) }}</span>
 				<input type="file" accept="image/*" multiple @change="onFiles" />
-				<span class="text-xs text-secondary">{{ formatMessage(messages.imagesHint) }}</span>
+				<span class="text-xs text-[var(--color-text-tertiary)]">{{ formatMessage(messages.imagesHint) }}</span>
 			</label>
 
 			<div class="flex justify-end gap-2">
 				<button
 					type="button"
-					class="rounded-full bg-button-bg px-4 py-2 text-sm font-semibold text-contrast hover:brightness-110"
+					class="rounded-full bg-surface-4 px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					@click="cancel"
 				>
 					{{ formatMessage(messages.cancel) }}
 				</button>
 				<button
 					type="button"
-					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-contrast disabled:opacity-50"
+					class="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSubmit"
 					@click="submit"
 				>

@@ -80,6 +80,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "네이티브 제목 표시줄"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "옵션 선택"
   },
@@ -143,32 +152,17 @@
   "app.browse.server-instance-content-warning": {
     "message": "콘텐츠를 추가하면 서버 접속 시 호환이 안 될 수 있습니다. 또한 서버 인스턴스 콘텐츠를 업데이트하면 임의로 추가된 콘텐츠는 모두 손실됩니다."
   },
-  "app.browse.server.installing": {
-    "message": "설치 중"
-  },
   "app.content-install.no-compatible-versions": {
     "message": "{compatibilityLabel} 버전과 일치하는 버전이 없습니다. 설치할 버전을 선택하세요. 종속성은 자동으로 설치되지 않습니다."
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "모드팩 설명 입력..."
   },
   "app.export-modal.export-button": {
     "message": "내보내기"
   },
-  "app.export-modal.header": {
-    "message": "모드팩 내보내기"
-  },
   "app.export-modal.modpack-name-label": {
-    "message": "모드팩 이름"
-  },
-  "app.export-modal.modpack-name-placeholder": {
     "message": "모드팩 이름"
   },
   "app.export-modal.version-number-label": {
     "message": "버전 구분"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.instance.confirm-delete.admonition-body": {
     "message": "인스턴스의 모든 데이터가 삭제됩니다. 세계 폴더, 설정 폴더 등 설치된 모든 컨텐츠가 포함됩니다."
@@ -239,42 +233,6 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "{count}개의 세계 검색..."
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "콘텐츠 설치 필요"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "설치하고 플레이"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "설치"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, one {모드 #개} other {모드 #개}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "필요한 모드팩"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "이 서버를 플레이하려면 모드가 필요합니다. '설치'를 클릭하여 Modrinth에서 필수 파일을 내려받은 후, 서버에 바로 접속하세요."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "인스턴스 공유됨"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "서버 인스턴스 공유됨"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "구성 요소 보기"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "업데이트하고 플레이"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "업데이트 필요"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "{name}을(를) 플레이하려면 업데이트가 필요합니다. 게임을 실행하려면 최신 버전으로 업데이트해 주세요."
-  },
   "app.project.install-button.already-installed": {
     "message": "이미 설치되어 있음"
   },
@@ -284,11 +242,86 @@
   "app.project.install-context.install-content-to-instance": {
     "message": "인스턴스에 콘텐츠 설치"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "개발자 모드가 활성화되었습니다."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "v{version} 다운로드 중"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.add-button": {
     "message": "스킨 추가"
@@ -410,20 +443,23 @@
   "app.skins.section.tiny-takeover": {
     "message": "Tiny Takeover"
   },
+  "app.skins.sign-in.axolotl-alt": {
+    "message": "Starlight Launcher"
+  },
   "app.skins.sign-in.button": {
     "message": "로그인"
   },
   "app.skins.sign-in.description": {
     "message": "Starlight Launcher의 스킨 관리 기능을 사용하려면 Minecraft 계정에 로그인하세요."
   },
-  "app.skins.sign-in.axolotl-alt": {
-    "message": "Starlight Launcher"
-  },
   "app.skins.sign-in.title": {
     "message": "로그인하세요"
   },
   "app.skins.title": {
     "message": "스킨 선택"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Starlight Launcher v{version} 다운로드가 완료되었습니다. 새로고침하거나 Starlight Launcher을 종료하면 자동으로 업데이트됩니다."
@@ -466,69 +502,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count}명 온라인"
-  },
-  "friends.action.add-friend": {
-    "message": "친구 추가"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count}건의 친구 요청"
-  },
-  "friends.add-friend.submit": {
-    "message": "친구 요청 보내기"
-  },
-  "friends.add-friend.title": {
-    "message": "친구 추가 중"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Minecraft 사용자명과 다를 수 있습니다!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Modrinth 사용자명 입력..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "친구의 Modrinth 사용자명이 무엇인가요?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>친구 추가</link>를 통해 친구들이 무엇을 하는지 확인해 보세요!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "요청 취소"
-  },
-  "friends.friend.remove-friend": {
-    "message": "친구 삭제"
-  },
-  "friends.friend.request-sent": {
-    "message": "친구 요청 전송됨"
-  },
-  "friends.friend.view-profile": {
-    "message": "프로필 보기"
-  },
-  "friends.heading": {
-    "message": "친구"
-  },
-  "friends.heading.active": {
-    "message": "활동 중"
-  },
-  "friends.heading.offline": {
-    "message": "오프라인"
-  },
-  "friends.heading.online": {
-    "message": "온라인"
-  },
-  "friends.heading.pending": {
-    "message": "대기 중"
-  },
-  "friends.no-friends-match": {
-    "message": "\"{query}\"과(와) 일치하는 친구 없음"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "친구 검색 중..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Modrinth 계정으로 로그인</link>하여 친구를 추가하고 무엇을 플레이 중인지 확인하세요!"
   },
   "instance.add-server.add-and-play": {
     "message": "추가 후 플레이"
@@ -769,6 +742,9 @@
   },
   "minecraft-account.select-account": {
     "message": "계정 선택"
+  },
+  "minecraft-account.sign-in": {
+    "message": "마인크래프트 계정으로 로그인"
   },
   "search.filter.locked.instance": {
     "message": "인스턴스에서 관리"

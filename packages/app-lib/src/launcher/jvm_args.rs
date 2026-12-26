@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 //! Runtime verification and safe fallback for JVM (GC) arguments.
 //!
 //! The frontend picks the *preferred* GC strategy from machine heuristics and
@@ -6,6 +9,7 @@
 //! prunes only the unsupported *tuning* flags (never the GC selector, which
 //! defines the strategy), and falls back down the candidate chain — ending at
 //! launching with no GC arguments at all rather than refusing to start.
+use crate::util::java_environment;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -14,12 +18,16 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tokio::process::Command;
 use tokio::time::timeout;
 use tracing::warn;
 
 /// Marker token the frontend persists to mean "auto-select GC".
 pub const AUTO_GC_PRESET_ARG: &str = "@axolotl:gc:auto";
+
+/// Lets Java choose its default collector if an automatic preset was not resolved.
+pub(super) fn remove_unresolved_auto_gc_marker(args: &mut Vec<String>) {
+    args.retain(|arg| arg != AUTO_GC_PRESET_ARG);
+}
 
 /// An `-XX:` flag whose key starts with `+Use` is a collector selector
 /// (`UseG1GC`, `UseShenandoahGC`, `UseZGC`). Dropping it silently changes the
@@ -101,10 +109,9 @@ async fn probe_jvm_arguments(java: &Path, args: &[String]) -> ProbeOutcome {
 
     let timed = timeout(
         Duration::from_secs(5),
-        Command::new(java)
+        java_environment::tokio_command(java)
             .args(args)
             .arg("-version")
-            .env_remove("_JAVA_OPTIONS")
             .kill_on_drop(true)
             .output(),
     )
@@ -534,6 +541,23 @@ mod tests {
                 .iter()
                 .any(|r| r.contains("JVM default"))
         );
+    }
+
+    #[test]
+    fn removes_unresolved_auto_gc_markers_without_changing_user_arguments() {
+        let mut args = [
+            AUTO_GC_PRESET_ARG,
+            "-Xmx2G",
+            "-XX:+UseG1GC",
+            "@custom.args",
+            AUTO_GC_PRESET_ARG,
+        ]
+        .map(str::to_owned)
+        .to_vec();
+
+        remove_unresolved_auto_gc_marker(&mut args);
+
+        assert_eq!(args, ["-Xmx2G", "-XX:+UseG1GC", "@custom.args"]);
     }
 
     #[test]

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::{collections::HashMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -122,7 +126,7 @@ pub async fn is_valid_atlauncher(instance_folder: PathBuf) -> bool {
     }
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip_all, level = "info")]
 
 pub async fn import_atlauncher_dir(
     atlauncher_base_path: PathBuf,
@@ -266,9 +270,7 @@ async fn import_atlauncher_unmanaged(
     let state = State::get().await?;
     finish_import(
         instance_id,
-        Some(minecraft_folder),
-        None,
-        false,
+        minecraft_folder,
         &state.io_semaphore,
         reporter,
         details,

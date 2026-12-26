@@ -101,6 +101,15 @@
   "app.appearance-settings.native-decorations.title": {
     "message": "Natiivit koristukset"
   },
+  "app.appearance-settings.sections.advanced-interface": {
+    "message": "Advanced interface"
+  },
+  "app.appearance-settings.sections.content-behavior": {
+    "message": "Content behavior"
+  },
+  "app.appearance-settings.sections.home-navigation": {
+    "message": "Home & navigation"
+  },
   "app.appearance-settings.select-option": {
     "message": "Valitse vaihtoehto"
   },
@@ -170,32 +179,17 @@
   "app.browse.server-instance-content-warning": {
     "message": "Sisällön lisääminen voi rikkoa yhteensopivuuden palvelimelle liittyessä. Kaikki lisätty sisältö katoaa myös kun päivität palvelin instanssin sisällön."
   },
-  "app.browse.server.installing": {
-    "message": "Asennetaan"
-  },
   "app.content-install.no-compatible-versions": {
     "message": "Yhtään versiota ei ole saatavilla yhteensopivuudella {compatibilityLabel}. Valitse asennettava versio siitä huolimatta. Riippuvuuksia ei asenneta automaattisesti."
-  },
-  "app.export-modal.description-placeholder": {
-    "message": "Lisää modipaketin kuvaus..."
   },
   "app.export-modal.export-button": {
     "message": "Vie"
   },
-  "app.export-modal.header": {
-    "message": "Vie modipaketti"
-  },
   "app.export-modal.modpack-name-label": {
-    "message": "Modipaketin nimi"
-  },
-  "app.export-modal.modpack-name-placeholder": {
     "message": "Modipaketin nimi"
   },
   "app.export-modal.version-number-label": {
     "message": "Versio numero"
-  },
-  "app.export-modal.version-number-placeholder": {
-    "message": "1.0.0"
   },
   "app.install.phase.downloading_content": {
     "message": "Ladataan sisältöä"
@@ -353,42 +347,6 @@
   "app.instance.worlds.search-worlds-placeholder": {
     "message": "Hae {count} maailmasta..."
   },
-  "app.modal.install-to-play.content-required": {
-    "message": "Sisältö vaaditaan"
-  },
-  "app.modal.install-to-play.header": {
-    "message": "Asenna pelataksesi"
-  },
-  "app.modal.install-to-play.install-button": {
-    "message": "Asenna"
-  },
-  "app.modal.install-to-play.mod-count": {
-    "message": "{count, plural, one {# mod} other {# modia}}"
-  },
-  "app.modal.install-to-play.required-modpack": {
-    "message": "Vaadittu modipaketti"
-  },
-  "app.modal.install-to-play.server-requires-mods": {
-    "message": "Tämä palvelin vaatii modeja toimiakseen. Klikkaa Asenna ladataksesi vaaditut tiedostot Modrinthista, ja käynnistä peli suoraan palvelimelle."
-  },
-  "app.modal.install-to-play.shared-instance": {
-    "message": "Jaettu instanssi"
-  },
-  "app.modal.install-to-play.shared-server-instance": {
-    "message": "Jaettu palvelininstanssi"
-  },
-  "app.modal.install-to-play.view-contents": {
-    "message": "Tarkastele sisältöä"
-  },
-  "app.modal.update-to-play.header": {
-    "message": "Päivitä pelataksesi"
-  },
-  "app.modal.update-to-play.update-required": {
-    "message": "Päivitys vaaditaan"
-  },
-  "app.modal.update-to-play.update-required-description": {
-    "message": "Pävitys vaaditaan pelataksesi {name}. Päivitä viimeisimpään versioon pelataksesi."
-  },
   "app.project.install-button.already-installed": {
     "message": "Tämä projekti on jo asennettu"
   },
@@ -398,11 +356,86 @@
   "app.project.install-context.install-content-to-instance": {
     "message": "Asenna sisältöä instanssiin"
   },
+  "app.settings.defaults.sections.after-launch": {
+    "message": "After launch behavior"
+  },
+  "app.settings.defaults.sections.environment": {
+    "message": "Environment variables"
+  },
+  "app.settings.defaults.sections.launch-hooks": {
+    "message": "Launch hooks"
+  },
+  "app.settings.defaults.sections.window-behavior": {
+    "message": "Window behavior"
+  },
   "app.settings.developer-mode-enabled": {
     "message": "Kehittäjätila käytössä."
   },
+  "app.settings.developer.feature-flags-section-title": {
+    "message": "Feature flags"
+  },
   "app.settings.downloading": {
     "message": "Ladataan v{version}"
+  },
+  "app.settings.feature-flags.advanced-filters-collapsed": {
+    "message": "Collapse advanced filters by default"
+  },
+  "app.settings.feature-flags.always-show-app-controls": {
+    "message": "Always show app controls"
+  },
+  "app.settings.feature-flags.auto-install-dependencies": {
+    "message": "Automatically install dependencies"
+  },
+  "app.settings.feature-flags.i18n-debug": {
+    "message": "Translation debugging"
+  },
+  "app.settings.feature-flags.page-path": {
+    "message": "Page path"
+  },
+  "app.settings.feature-flags.page-transitions": {
+    "message": "Page transitions"
+  },
+  "app.settings.feature-flags.project-background": {
+    "message": "Project backgrounds"
+  },
+  "app.settings.feature-flags.server-project-qa": {
+    "message": "Server project QA"
+  },
+  "app.settings.feature-flags.server-ram-as-bytes-always-on": {
+    "message": "Always show server RAM as bytes"
+  },
+  "app.settings.feature-flags.show-instance-play-time": {
+    "message": "Show instance play time"
+  },
+  "app.settings.feature-flags.show-version-environment-column": {
+    "message": "Show version environment column"
+  },
+  "app.settings.feature-flags.skip-non-essential-warnings": {
+    "message": "Skip non-essential warnings"
+  },
+  "app.settings.feature-flags.skip-unknown-pack-warning": {
+    "message": "Skip unknown pack warnings"
+  },
+  "app.settings.feature-flags.worlds-in-home": {
+    "message": "Worlds on home page"
+  },
+  "app.settings.feature-flags.worlds-tab": {
+    "message": "Worlds tab"
+  },
+  "app.settings.privacy.section-title": {
+    "message": "Privacy & data sharing"
+  },
+  "app.settings.resources.sections.data-storage": {
+    "message": "Data directories & cache"
+  },
+  "app.settings.resources.sections.download-behavior": {
+    "message": "Download behavior"
+  },
+  "app.settings.resources.sections.missing-content": {
+    "message": "Missing content"
+  },
+  "app.settings.resources.sections.network-authentication": {
+    "message": "Network authentication"
   },
   "app.skins.add-button": {
     "message": "Lisää ulkoasu"
@@ -530,20 +563,23 @@
   "app.skins.section.tiny-takeover": {
     "message": "Pienten vallankumous"
   },
+  "app.skins.sign-in.axolotl-alt": {
+    "message": "Starlight Launcher"
+  },
   "app.skins.sign-in.button": {
     "message": "Kirjaudu sisään"
   },
   "app.skins.sign-in.description": {
     "message": "Kirjaudu Minecraft-tilillesi käyttääksesi Starlight Launcherin ulkoasujen hallintaominaisuuksia."
   },
-  "app.skins.sign-in.axolotl-alt": {
-    "message": "Starlight Launcher"
-  },
   "app.skins.sign-in.title": {
     "message": "Kirjaudu sisään"
   },
   "app.skins.title": {
     "message": "Skinivalinta"
+  },
+  "app.translation-settings.display-section-title": {
+    "message": "Translation display"
   },
   "app.update-popup.body.download-complete": {
     "message": "Starlight Launcher versio {version} on ladattu. Voit käynnistää sovelluksen uudelleen päivittääksesi heti tai antaa päivityksen asentua automaattisesti, kun suljet Starlight Launcherin."
@@ -589,69 +625,6 @@
   },
   "app.world.world-item.players-online": {
     "message": "{count} paikalla"
-  },
-  "friends.action.add-friend": {
-    "message": "Lisää ystävä"
-  },
-  "friends.action.view-friend-requests": {
-    "message": "{count} ystävä{count, plural, one {pyyntö} other {pyyntöä}}"
-  },
-  "friends.add-friend.submit": {
-    "message": "Lähetä kaveripyyntö"
-  },
-  "friends.add-friend.title": {
-    "message": "Lisätään kaveria"
-  },
-  "friends.add-friend.username.description": {
-    "message": "Se ei voi olla eri kuin heidän Minecraft-käyttäjänimi!"
-  },
-  "friends.add-friend.username.placeholder": {
-    "message": "Syötä Modrinth-käyttäjätunnus..."
-  },
-  "friends.add-friend.username.title": {
-    "message": "Mikä on ystäväsi Modrinth-käyttäjänimi?"
-  },
-  "friends.add-friends-to-share": {
-    "message": "<link>Lisää kavereita</link> nähdäksesi mitä he pelaavat!"
-  },
-  "friends.friend.cancel-request": {
-    "message": "Peruuta pyyntö"
-  },
-  "friends.friend.remove-friend": {
-    "message": "Poista ystävä"
-  },
-  "friends.friend.request-sent": {
-    "message": "Ystäväpyyntö lähetetty"
-  },
-  "friends.friend.view-profile": {
-    "message": "Näytä profiili"
-  },
-  "friends.heading": {
-    "message": "Ystävät"
-  },
-  "friends.heading.active": {
-    "message": "Aktiiviset"
-  },
-  "friends.heading.offline": {
-    "message": "Offline-tilassa"
-  },
-  "friends.heading.online": {
-    "message": "Online-tilassa"
-  },
-  "friends.heading.pending": {
-    "message": "Odotetaan"
-  },
-  "friends.no-friends-match": {
-    "message": "Ei ystäviä, jotka vastaavat ''{query}''"
-  },
-  "friends.search-friends-placeholder": {
-    "message": "Hae ystäviä..."
-  },
-  "friends.section.heading": {
-    "message": "{title} - {count}"
-  },
-  "friends.sign-in-to-add-friends": {
-    "message": "<link>Kirjaudu Modrinth-tilille</link> lisätäksesi ystäviä ja nähdäksesi mitä he pelaavat!"
   },
   "instance.add-server.add-and-play": {
     "message": "Lisää ja pelaa"
@@ -919,6 +892,9 @@
   },
   "minecraft-account.select-account": {
     "message": "Valitse tili"
+  },
+  "minecraft-account.sign-in": {
+    "message": "Kirjaudu sisään Minecraftiin"
   },
   "search.filter.locked.instance": {
     "message": "Annettu instanssin toimesta"

@@ -26,7 +26,7 @@ const messages = defineMessages({
 </script>
 <template>
 	<fieldset class="m-0 flex flex-col gap-3 border-0 p-0" :disabled="disabled">
-		<legend class="mb-3 text-lg font-semibold text-contrast">
+		<legend class="mb-3 text-lg font-semibold text-[var(--color-text-primary)]">
 			{{ formatMessage(messages.title) }}
 		</legend>
 		<label
@@ -47,8 +47,8 @@ const messages = defineMessages({
 				@change="emit('update:modelValue', mode)"
 			/>
 			<span class="flex flex-col gap-1"
-				><span class="font-semibold text-contrast">{{ formatMessage(messages[mode]) }}</span
-				><span class="text-sm text-secondary">{{
+				><span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages[mode]) }}</span
+				><span class="text-sm text-[var(--color-text-tertiary)]">{{
 					formatMessage(
 						mode === 'starlight' ? messages.starlightDescription : messages.localDescription,
 					)

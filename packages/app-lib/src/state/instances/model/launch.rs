@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Rinth, Inc. and Modrinth contributors
+// SPDX-FileCopyrightText: 2026 Axolotl Team
+// SPDX-License-Identifier: GPL-3.0-only
+
 use crate::state::{
     ContentSet, Hooks, Instance, InstanceLink, MemorySettings, WindowSize,
 };
@@ -37,6 +41,7 @@ pub struct InstanceLaunchOverrides {
     pub force_fullscreen: Option<bool>,
     pub maximize_window: Option<bool>,
     pub game_resolution: Option<WindowSize>,
+    /// Custom Minecraft window title (PCL-style). Empty keeps the game default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,6 +93,7 @@ pub(crate) struct InstanceLaunchOverridesData {
     pub maximize_window: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_resolution: Option<WindowSize>,
+    /// Custom Minecraft window title (PCL-style). Empty keeps the game default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

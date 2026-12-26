@@ -115,7 +115,7 @@ onBeforeUnmount(revokePreview)
 
 <template>
 	<div class="flex flex-col gap-2">
-		<span class="text-xs font-semibold text-secondary">
+		<span class="text-xs font-semibold text-[var(--color-text-tertiary)]">
 			{{ formatMessage(messages.label) }}
 		</span>
 		<div class="flex flex-wrap items-center gap-3">
@@ -134,7 +134,7 @@ onBeforeUnmount(revokePreview)
 			/>
 			<div class="flex flex-wrap gap-2">
 				<label
-					class="cursor-pointer rounded-lg bg-button-bg px-3 py-1.5 text-xs font-semibold text-contrast hover:brightness-110"
+					class="cursor-pointer rounded-lg bg-surface-4 px-3 py-1.5 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110"
 					:class="uploading ? 'pointer-events-none opacity-50' : ''"
 				>
 					{{ uploading ? '…' : (avatarAttachmentId || previewUrl ? formatMessage(messages.replace) : formatMessage(messages.upload)) }}
@@ -156,6 +156,6 @@ onBeforeUnmount(revokePreview)
 				</button>
 			</div>
 		</div>
-		<p class="m-0 text-[11px] text-secondary">{{ formatMessage(messages.hint) }}</p>
+		<p class="m-0 text-[11px] text-[var(--color-text-tertiary)]">{{ formatMessage(messages.hint) }}</p>
 	</div>
 </template>
