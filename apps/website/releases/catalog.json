@@ -1,6 +1,29 @@
 {
-  "updated_at": "2026-12-20T09:11:18.801Z",
+  "updated_at": "2026-12-26T10:52:23.490Z",
   "announcements": [
+    {
+      "id": "launcher-1.0.6",
+      "version": "1.0.6",
+      "publishedAt": "2026-12-26",
+      "title": {
+        "en-US": "Starlight Launcher 1.0.6",
+        "zh-CN": "Starlight Launcher 1.0.6"
+      },
+      "changes": {
+        "added": [
+          {
+            "en-US": "Hosted modpacks now support version 2 manifests. The launcher downloads Modrinth files directly and gets bundled overrides from StarLight. Existing hosted packs remain compatible.",
+            "zh-CN": "支持第 2 版托管整合包清单。启动器直接下载 Modrinth 外链文件，包内覆盖文件仍从 StarLight 下载，原有托管包可继续使用。"
+          }
+        ],
+        "changed": [
+          {
+            "en-US": "The launcher checks file size, SHA-1 and SHA-512, reuses verified local files and tries alternative download links when available.",
+            "zh-CN": "安装时校验文件大小、SHA-1 和 SHA-512，优先复用已校验的本地文件。主链接失效时会尝试清单提供的备用地址。"
+          }
+        ]
+      }
+    },
     {
       "id": "launcher-1.0.5",
       "version": "1.0.5",
