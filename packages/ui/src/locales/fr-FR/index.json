@@ -47,17 +47,38 @@
   "badge.release": {
     "defaultMessage": "Sortie"
   },
+  "browse.clear-search": {
+    "defaultMessage": "Clear search"
+  },
   "browse.filter-results": {
     "defaultMessage": "Filtrer les résultats..."
   },
   "browse.no-results": {
     "defaultMessage": "Aucun résultat trouvé pour votre requête !"
   },
+  "browse.no-results.heading": {
+    "defaultMessage": "Nothing here yet"
+  },
   "browse.offline": {
     "defaultMessage": "Vous êtes actuellement hors ligne. Connectez-vous à Internet pour rechercher sur Modrinth !"
   },
+  "browse.offline.heading": {
+    "defaultMessage": "No connection"
+  },
+  "browse.retry": {
+    "defaultMessage": "Try again"
+  },
+  "browse.search.failed": {
+    "defaultMessage": "The search could not be completed. Check your connection or filters and try again."
+  },
   "browse.search.placeholder": {
     "defaultMessage": "Rechercher {projectType}..."
+  },
+  "browse.select-all-button.label": {
+    "defaultMessage": "Select all ({count})"
+  },
+  "browse.select-all-button.selecting": {
+    "defaultMessage": "Selecting {completed}/{total}"
   },
   "browse.selected-projects-floating-bar.aria-label": {
     "defaultMessage": "Projets sélectionnés"
@@ -95,11 +116,26 @@
   "browse.sort.downloads": {
     "defaultMessage": "Downloads"
   },
+  "browse.sort.first-release": {
+    "defaultMessage": "First release published"
+  },
   "browse.sort.followers": {
     "defaultMessage": "Followers"
   },
+  "browse.sort.latest-release": {
+    "defaultMessage": "Latest release published"
+  },
   "browse.sort.players": {
     "defaultMessage": "Players"
+  },
+  "browse.sort.project-created": {
+    "defaultMessage": "Project created"
+  },
+  "browse.sort.project-modified": {
+    "defaultMessage": "Project modified"
+  },
+  "browse.sort.project-published": {
+    "defaultMessage": "Project first published"
   },
   "browse.sort.relevance": {
     "defaultMessage": "Relevance"
@@ -137,6 +173,12 @@
   "button.close": {
     "defaultMessage": "Fermer"
   },
+  "button.collapse": {
+    "defaultMessage": "Collapse"
+  },
+  "button.confirm": {
+    "defaultMessage": "Confirm"
+  },
   "button.continue": {
     "defaultMessage": "Continuer"
   },
@@ -164,6 +206,9 @@
   "button.disable": {
     "defaultMessage": "Désactiver"
   },
+  "button.dismiss-notification": {
+    "defaultMessage": "Dismiss notification"
+  },
   "button.download": {
     "defaultMessage": "Télécharger"
   },
@@ -175,6 +220,9 @@
   },
   "button.enable": {
     "defaultMessage": "Activer"
+  },
+  "button.expand": {
+    "defaultMessage": "Expand"
   },
   "button.extract": {
     "defaultMessage": "Extraire"
@@ -242,9 +290,6 @@
   "button.reset": {
     "defaultMessage": "Réinitialiser"
   },
-  "button.reset-server": {
-    "defaultMessage": "Réinitialiser le serveur"
-  },
   "button.retry": {
     "defaultMessage": "Réessayer"
   },
@@ -296,6 +341,78 @@
   "collections.label.private": {
     "defaultMessage": "Privé"
   },
+  "color-picker.dialog-label": {
+    "defaultMessage": "Colour picker"
+  },
+  "color-picker.dye-presets": {
+    "defaultMessage": "Dye colours"
+  },
+  "color-picker.dye.black": {
+    "defaultMessage": "Black"
+  },
+  "color-picker.dye.blue": {
+    "defaultMessage": "Blue"
+  },
+  "color-picker.dye.brown": {
+    "defaultMessage": "Brown"
+  },
+  "color-picker.dye.cyan": {
+    "defaultMessage": "Cyan"
+  },
+  "color-picker.dye.gray": {
+    "defaultMessage": "Gray"
+  },
+  "color-picker.dye.green": {
+    "defaultMessage": "Green"
+  },
+  "color-picker.dye.light-blue": {
+    "defaultMessage": "Light blue"
+  },
+  "color-picker.dye.light-gray": {
+    "defaultMessage": "Light gray"
+  },
+  "color-picker.dye.lime": {
+    "defaultMessage": "Lime"
+  },
+  "color-picker.dye.magenta": {
+    "defaultMessage": "Magenta"
+  },
+  "color-picker.dye.orange": {
+    "defaultMessage": "Orange"
+  },
+  "color-picker.dye.pink": {
+    "defaultMessage": "Pink"
+  },
+  "color-picker.dye.purple": {
+    "defaultMessage": "Purple"
+  },
+  "color-picker.dye.red": {
+    "defaultMessage": "Red"
+  },
+  "color-picker.dye.white": {
+    "defaultMessage": "White"
+  },
+  "color-picker.dye.yellow": {
+    "defaultMessage": "Yellow"
+  },
+  "color-picker.hex": {
+    "defaultMessage": "Hex colour"
+  },
+  "color-picker.hue": {
+    "defaultMessage": "Hue"
+  },
+  "color-picker.open": {
+    "defaultMessage": "Choose colour"
+  },
+  "color-picker.recent-colors": {
+    "defaultMessage": "Recently used"
+  },
+  "color-picker.saturation-brightness": {
+    "defaultMessage": "Saturation and brightness"
+  },
+  "color-picker.saturation-brightness.value": {
+    "defaultMessage": "Saturation {saturation}%, brightness {brightness}%"
+  },
   "console.action.collapse": {
     "defaultMessage": "Collapse"
   },
@@ -304,12 +421,6 @@
   },
   "console.action.share": {
     "defaultMessage": "Share"
-  },
-  "console.command-completions.no-results": {
-    "defaultMessage": "No matching completions"
-  },
-  "console.command-completions.search": {
-    "defaultMessage": "Search command completions"
   },
   "console.command.disabled-placeholder": {
     "defaultMessage": "Command input disabled"
@@ -695,6 +806,12 @@
   "console.filter.warn": {
     "defaultMessage": "Warn"
   },
+  "console.log-viewport.scroll-to-bottom": {
+    "defaultMessage": "Scroll to bottom"
+  },
+  "console.log.export": {
+    "defaultMessage": "Save complete log"
+  },
   "console.log.toggle-wrap": {
     "defaultMessage": "Toggle line wrapping"
   },
@@ -724,6 +841,9 @@
   },
   "content-type.item.lowercase": {
     "defaultMessage": "{count, plural,one {objet} other {objets}}"
+  },
+  "content.actions.update-all": {
+    "defaultMessage": "Update all"
   },
   "content.card.dependency-badge": {
     "defaultMessage": "Dependency"
@@ -762,13 +882,16 @@
     "defaultMessage": "Mettre à jour {count, plural, one {# projet} other {# projets}}"
   },
   "content.confirm-deletion.admonition-body": {
-    "defaultMessage": "Supprimer un mod peut affecter votre monde en permanence et causer du contenu manquant ou des problèmes inattendus quand il se recharge."
+    "defaultMessage": "Deleting {contentType, select, mod {a mod} resourcepack {a resource pack} shader {a shader} datapack {a data pack} other {content}} can permanently affect your world and may cause missing content or unexpected issues when it loads again."
   },
   "content.confirm-deletion.admonition-header": {
     "defaultMessage": "Avertissement suppression"
   },
   "content.confirm-deletion.delete-button": {
     "defaultMessage": "Supprimer {count, number} {itemType}"
+  },
+  "content.confirm-deletion.failed": {
+    "defaultMessage": "The selected content could not be deleted. Try again."
   },
   "content.confirm-deletion.header": {
     "defaultMessage": "Supprimer {itemType}"
@@ -815,6 +938,9 @@
   "content.dependency-warning.delete-anyway-button": {
     "defaultMessage": "Supprimer malgré tout"
   },
+  "content.dependency-warning.delete-failed": {
+    "defaultMessage": "The selected content and dependencies could not be deleted. Try again."
+  },
   "content.dependency-warning.delete-many-anyway-button": {
     "defaultMessage": "Supprimer {count, number} {itemType} malgré tout"
   },
@@ -860,12 +986,6 @@
   "content.diff-modal.updated-count": {
     "defaultMessage": "{count} mis à jour"
   },
-  "content.filter.client-only": {
-    "defaultMessage": "Client only"
-  },
-  "content.filter.client-only-description": {
-    "defaultMessage": "Includes client-only or singleplayer-only mods and mods that depend on them. These may be incompatible with dedicated servers."
-  },
   "content.filter.disabled": {
     "defaultMessage": "Désactiver"
   },
@@ -908,6 +1028,9 @@
   "content.metadata-filter.external.linked": {
     "defaultMessage": "Online project"
   },
+  "content.metadata-filter.installed-source": {
+    "defaultMessage": "Installation source"
+  },
   "content.metadata-filter.loader": {
     "defaultMessage": "Loader"
   },
@@ -938,32 +1061,35 @@
   "content.metadata-filter.open-source.open": {
     "defaultMessage": "Open source"
   },
+  "content.metadata-filter.ownership": {
+    "defaultMessage": "Content ownership"
+  },
+  "content.metadata-filter.ownership.local-discovered": {
+    "defaultMessage": "Locally discovered"
+  },
+  "content.metadata-filter.ownership.pack-managed": {
+    "defaultMessage": "Pack managed"
+  },
+  "content.metadata-filter.ownership.user-added": {
+    "defaultMessage": "User added"
+  },
   "content.metadata-filter.search": {
     "defaultMessage": "Search..."
   },
   "content.metadata-filter.select-all": {
     "defaultMessage": "Select all"
   },
-  "content.metadata-filter.source": {
-    "defaultMessage": "Source"
-  },
   "content.metadata-filter.source.curseforge": {
     "defaultMessage": "CurseForge"
   },
-  "content.metadata-filter.source.imported-modpack": {
-    "defaultMessage": "Imported modpack"
+  "content.metadata-filter.source.mcarchive": {
+    "defaultMessage": "MCArchive"
   },
-  "content.metadata-filter.source.local": {
-    "defaultMessage": "Local"
+  "content.metadata-filter.source.modrinth": {
+    "defaultMessage": "Modrinth"
   },
-  "content.metadata-filter.source.modrinth-modpack": {
-    "defaultMessage": "Modrinth modpack"
-  },
-  "content.metadata-filter.source.server-project": {
-    "defaultMessage": "Server project"
-  },
-  "content.metadata-filter.source.shared-instance": {
-    "defaultMessage": "Shared instance"
+  "content.metadata-filter.source.planet-minecraft": {
+    "defaultMessage": "Planet Minecraft"
   },
   "content.metadata-filter.toggle": {
     "defaultMessage": "Filter"
@@ -976,6 +1102,12 @@
   },
   "content.page-layout.browse-content": {
     "defaultMessage": "Parcourir du contenu"
+  },
+  "content.page-layout.dependency-disable-failed": {
+    "defaultMessage": "Dependent content could not be disabled. Retry to finish the deletion."
+  },
+  "content.page-layout.duplicate-status": {
+    "defaultMessage": "{visible} matching · All copies: {updates} updates · {disabled} disabled · {missing} missing · {installing} in progress"
   },
   "content.page-layout.empty.hint": {
     "defaultMessage": "Parcourez ou téléchargez des {contentType} pour commencer"
@@ -994,6 +1126,9 @@
   },
   "content.page-layout.reset-view": {
     "defaultMessage": "Reset view"
+  },
+  "content.page-layout.scroll-to-top": {
+    "defaultMessage": "Scroll to top"
   },
   "content.page-layout.search-placeholder": {
     "defaultMessage": "Rechercher {count, number} {contentType}..."
@@ -1042,6 +1177,9 @@
   },
   "content.page-layout.update-all": {
     "defaultMessage": "Tout mettre à jour"
+  },
+  "content.page-layout.update-duplicate-group": {
+    "defaultMessage": "Review updates for all {count, number} copies"
   },
   "content.page-layout.view-dependencies": {
     "defaultMessage": "View dependencies"
@@ -1112,9 +1250,6 @@
   "creation-flow.button.import-instances": {
     "defaultMessage": "Importer {count, plural,one {# instance} other {# instances}}"
   },
-  "creation-flow.button.setup-server": {
-    "defaultMessage": "Mettre le serveur en place"
-  },
   "creation-flow.modal.custom-setup.adjunct.checking-compatibility": {
     "defaultMessage": "Checking compatibility..."
   },
@@ -1158,7 +1293,7 @@
     "defaultMessage": "Game directory"
   },
   "creation-flow.modal.custom-setup.game-dir.managed": {
-    "defaultMessage": "Starlight directory"
+    "defaultMessage": "Axolotl directory"
   },
   "creation-flow.modal.custom-setup.game-version-type.alpha": {
     "defaultMessage": "April Fools"
@@ -1295,12 +1430,6 @@
   "creation-flow.title.import-instance": {
     "defaultMessage": "Importer une instance"
   },
-  "creation-flow.title.reset-server": {
-    "defaultMessage": "Réinitialiser le serveur"
-  },
-  "creation-flow.title.set-up-server": {
-    "defaultMessage": "Mettre le serveur en place"
-  },
   "drop.confirm.as-data-pack": {
     "defaultMessage": "Data Pack"
   },
@@ -1367,6 +1496,18 @@
   "drop.confirm.help": {
     "defaultMessage": "What can I drop?"
   },
+  "drop.confirm.minecraft-root.add": {
+    "defaultMessage": "Yes, add folder"
+  },
+  "drop.confirm.minecraft-root.import": {
+    "defaultMessage": "No, import instances"
+  },
+  "drop.confirm.minecraft-root.prompt": {
+    "defaultMessage": "This looks like a .minecraft folder. Would you like to add it directly to the launcher?"
+  },
+  "drop.confirm.minecraft-root.title": {
+    "defaultMessage": "Add .minecraft folder"
+  },
   "drop.confirm.not-this": {
     "defaultMessage": "Import this as something else"
   },
@@ -1390,6 +1531,9 @@
   },
   "drop.generic_install.title": {
     "defaultMessage": "Install {type}"
+  },
+  "drop.instance-import.title": {
+    "defaultMessage": "Import instances"
   },
   "drop.launcher_import.cancel": {
     "defaultMessage": "Cancel"
@@ -1421,12 +1565,6 @@
   "drop.symlink_method.confirm": {
     "defaultMessage": "Confirm"
   },
-  "drop.symlink_method.copy_desc": {
-    "defaultMessage": "Copy to Starlight directory"
-  },
-  "drop.symlink_method.copy_title": {
-    "defaultMessage": "Copy files"
-  },
   "drop.symlink_method.custom": {
     "defaultMessage": "Custom"
   },
@@ -1436,14 +1574,8 @@
   "drop.symlink_method.detecting": {
     "defaultMessage": "Detecting..."
   },
-  "drop.symlink_method.game-dir.isolated": {
-    "defaultMessage": "Version isolated"
-  },
-  "drop.symlink_method.game-dir.label": {
-    "defaultMessage": "Game directory"
-  },
-  "drop.symlink_method.game-dir.not-isolated": {
-    "defaultMessage": "Version shared (.minecraft/)"
+  "drop.symlink_method.estimate_unavailable": {
+    "defaultMessage": "The download estimate is unavailable. You can still import."
   },
   "drop.symlink_method.game_version": {
     "defaultMessage": "Game version"
@@ -1475,9 +1607,6 @@
   "drop.symlink_method.loader_version_unknown_tooltip": {
     "defaultMessage": "Loader version not detected. A custom version will be used."
   },
-  "drop.symlink_method.method": {
-    "defaultMessage": "Import method"
-  },
   "drop.symlink_method.missing": {
     "defaultMessage": "Missing"
   },
@@ -1493,11 +1622,11 @@
   "drop.symlink_method.plan_failed": {
     "defaultMessage": "Import estimate failed"
   },
-  "drop.symlink_method.requires_admin": {
-    "defaultMessage": "Administrator authorization (UAC) will be requested once when creating the link"
-  },
   "drop.symlink_method.reset_changes": {
     "defaultMessage": "Reset changes"
+  },
+  "drop.symlink_method.retry": {
+    "defaultMessage": "Retry"
   },
   "drop.symlink_method.runtime_root": {
     "defaultMessage": "Root"
@@ -1520,6 +1649,9 @@
   "drop.symlink_method.select_loader_version": {
     "defaultMessage": "Select loader version"
   },
+  "drop.symlink_method.skip_instance": {
+    "defaultMessage": "Skip this instance"
+  },
   "drop.symlink_method.stats": {
     "defaultMessage": "Estimate"
   },
@@ -1527,7 +1659,7 @@
     "defaultMessage": "Cache"
   },
   "drop.symlink_method.stats_cache_tooltip": {
-    "defaultMessage": "Starlight cache"
+    "defaultMessage": "Axolotl cache"
   },
   "drop.symlink_method.stats_files": {
     "defaultMessage": "{files} files"
@@ -1553,20 +1685,8 @@
   "drop.symlink_method.subtitle": {
     "defaultMessage": "Importing {n} instance(s)"
   },
-  "drop.symlink_method.symlink_desc": {
-    "defaultMessage": "Reference original location"
-  },
-  "drop.symlink_method.symlink_title": {
-    "defaultMessage": "Symbolic link"
-  },
-  "drop.symlink_method.title": {
-    "defaultMessage": "Choose import method"
-  },
   "drop.symlink_method.unrecognized": {
     "defaultMessage": "Unrecognized"
-  },
-  "drop.symlink_method.unsupported_warning": {
-    "defaultMessage": "Symbolic links are not supported on this system"
   },
   "external-project-license-status.no": {
     "defaultMessage": "Non"
@@ -1772,6 +1892,9 @@
   "files.layout.extraction-started-title": {
     "defaultMessage": "L'extraction a commencé"
   },
+  "files.layout.no-matches": {
+    "defaultMessage": "No files match this view"
+  },
   "files.layout.selected-count": {
     "defaultMessage": "{count} selected"
   },
@@ -1808,9 +1931,6 @@
   "files.navbar.home": {
     "defaultMessage": "Acceuil"
   },
-  "files.navbar.install-curseforge-pack": {
-    "defaultMessage": "Installer le pack CurseForge"
-  },
   "files.navbar.new-file": {
     "defaultMessage": "Nouveau fichier"
   },
@@ -1823,12 +1943,6 @@
   "files.navbar.share-log": {
     "defaultMessage": "Share log"
   },
-  "files.navbar.upload-from-zip": {
-    "defaultMessage": "Importer depuis un fichier .zip"
-  },
-  "files.navbar.upload-from-zip-url": {
-    "defaultMessage": "Importer depuis une URL .zip"
-  },
   "files.rename-modal.header": {
     "defaultMessage": "Renommer {name}"
   },
@@ -1840,6 +1954,9 @@
   },
   "files.row.parent-folder": {
     "defaultMessage": "Parent folder"
+  },
+  "files.select-view": {
+    "defaultMessage": "Select all files in this view"
   },
   "files.table-header.created": {
     "defaultMessage": "Créé"
@@ -1873,60 +1990,6 @@
   },
   "files.validation.name-required": {
     "defaultMessage": "Un nom est requis."
-  },
-  "files.zip-url-modal.cf-header": {
-    "defaultMessage": "Installer un modpack CurseForge"
-  },
-  "files.zip-url-modal.cf-not-found-text": {
-    "defaultMessage": "Impossible de trouver un modpack CurseForge à cette URL."
-  },
-  "files.zip-url-modal.cf-not-found-title": {
-    "defaultMessage": "Impossible de trouver le modpack CurseForge"
-  },
-  "files.zip-url-modal.enter-link": {
-    "defaultMessage": "Entrez un lien"
-  },
-  "files.zip-url-modal.error-cf-url": {
-    "defaultMessage": "L'URL doit être une URL de version de modpack CurseForge."
-  },
-  "files.zip-url-modal.error-url-invalid": {
-    "defaultMessage": "L'URL doit être valide."
-  },
-  "files.zip-url-modal.error-url-required": {
-    "defaultMessage": "Une URL est requise."
-  },
-  "files.zip-url-modal.install-button": {
-    "defaultMessage": "Installer"
-  },
-  "files.zip-url-modal.install-failed-title": {
-    "defaultMessage": "Échec de l'installation"
-  },
-  "files.zip-url-modal.step-copy-description": {
-    "defaultMessage": "Copiez l'URL de la page de la version et collez-la ci-dessous."
-  },
-  "files.zip-url-modal.step-copy-title": {
-    "defaultMessage": "Copier l'URL"
-  },
-  "files.zip-url-modal.step-find-description": {
-    "defaultMessage": "Parcourez CurseForge et localisez le modpack que vous cherchez."
-  },
-  "files.zip-url-modal.step-find-title": {
-    "defaultMessage": "Trouver le modpack"
-  },
-  "files.zip-url-modal.step-select-description": {
-    "defaultMessage": "Allez dans l'onglet « Fichiers » et sélectionnez la version à installer."
-  },
-  "files.zip-url-modal.step-select-title": {
-    "defaultMessage": "Sélectionner une version"
-  },
-  "files.zip-url-modal.unknown-error": {
-    "defaultMessage": "Une erreur inconnue est survenue"
-  },
-  "files.zip-url-modal.zip-description": {
-    "defaultMessage": "Copiez-collez l'URL de téléchargement directe ou un fichier .zip."
-  },
-  "files.zip-url-modal.zip-header": {
-    "defaultMessage": "Importation du contenu du .zip par URL"
   },
   "form.label.address-line": {
     "defaultMessage": "Ligne d'adresse"
@@ -2048,17 +2111,71 @@
   "header.category.resolutions": {
     "defaultMessage": "Résolution"
   },
-  "icon-select.edit": {
-    "defaultMessage": "Modifier l'icône"
+  "image-crop.animated-preview": {
+    "defaultMessage": "Animated result preview"
   },
-  "icon-select.remove": {
-    "defaultMessage": "Supprimer l'icône"
+  "image-crop.apply": {
+    "defaultMessage": "Use image"
   },
-  "icon-select.replace": {
-    "defaultMessage": "Remplacer l'icône"
+  "image-crop.aspect-ratio": {
+    "defaultMessage": "Aspect ratio"
   },
-  "icon-select.select": {
-    "defaultMessage": "Sélectionner l'icône"
+  "image-crop.auto-compress": {
+    "defaultMessage": "Auto-compress"
+  },
+  "image-crop.decode-error": {
+    "defaultMessage": "This image could not be opened. Choose a different image."
+  },
+  "image-crop.dimensions": {
+    "defaultMessage": "{width} × {height} px"
+  },
+  "image-crop.drag-hint": {
+    "defaultMessage": "Drag the image to reposition it."
+  },
+  "image-crop.export-error": {
+    "defaultMessage": "The cropped image could not be created. Try again."
+  },
+  "image-crop.help": {
+    "defaultMessage": "Drag the image to reposition it. Scroll over the workspace or use the zoom control to zoom."
+  },
+  "image-crop.keep-original": {
+    "defaultMessage": "Keep original"
+  },
+  "image-crop.loading": {
+    "defaultMessage": "Loading image…"
+  },
+  "image-crop.oversized-bytes": {
+    "defaultMessage": "The source is {size} MB; the usual limit is {limit} MB. Continuing may use a lot of memory."
+  },
+  "image-crop.oversized-keep-original-hint": {
+    "defaultMessage": "Keep original keeps the source resolution and frame rate; the animation may use more memory and CPU."
+  },
+  "image-crop.oversized-pixels": {
+    "defaultMessage": "The image is {width} × {height} pixels; the usual limit is {limit} megapixels. Continuing may use a lot of memory."
+  },
+  "image-crop.oversized-title": {
+    "defaultMessage": "This file is larger than the usual limit"
+  },
+  "image-crop.preview": {
+    "defaultMessage": "Result preview"
+  },
+  "image-crop.preview-label": {
+    "defaultMessage": "Cropped result preview, {width} by {height} pixels"
+  },
+  "image-crop.title": {
+    "defaultMessage": "Crop image"
+  },
+  "image-crop.too-large": {
+    "defaultMessage": "This image is too large to crop."
+  },
+  "image-crop.workspace": {
+    "defaultMessage": "Crop workspace"
+  },
+  "image-crop.zoom": {
+    "defaultMessage": "Zoom"
+  },
+  "image-crop.zoom-status": {
+    "defaultMessage": "Zoom {percent}%, {width} × {height} pixels"
   },
   "image-viewer.close": {
     "defaultMessage": "Close"
@@ -2336,6 +2453,9 @@
   "instance.confirm-repair.server-label": {
     "defaultMessage": "le serveur"
   },
+  "instance.files.studio.editor-loading": {
+    "defaultMessage": "Loading editor..."
+  },
   "instance.worlds.game_mode.adventure": {
     "defaultMessage": "Mode aventure"
   },
@@ -2399,24 +2519,6 @@
   "instances.content-install.select-icon": {
     "defaultMessage": "Sélectionnez l'icône"
   },
-  "instances.modpack-content-modal.empty-description": {
-    "defaultMessage": "Aucun contenu supplémentaire n'est inclus dans ce modpack."
-  },
-  "instances.modpack-content-modal.empty-title": {
-    "defaultMessage": "Aucun contenu trouvé"
-  },
-  "instances.modpack-content-modal.header": {
-    "defaultMessage": "Contenu du modpack"
-  },
-  "instances.modpack-content-modal.loading": {
-    "defaultMessage": "Chargement du contenu..."
-  },
-  "instances.modpack-content-modal.no-results": {
-    "defaultMessage": "Aucun projet correspond à votre recherche."
-  },
-  "instances.modpack-content-modal.search-placeholder": {
-    "defaultMessage": "Rechercher {count, number} {count, plural, one {projet} other {projets}}"
-  },
   "instances.updater-modal.badge.current": {
     "defaultMessage": "Actuel"
   },
@@ -2458,6 +2560,9 @@
   },
   "instances.updater-modal.loading-changelog": {
     "defaultMessage": "Chargement du journal de modification..."
+  },
+  "instances.updater-modal.loading-more-versions": {
+    "defaultMessage": "Loading more versions…"
   },
   "instances.updater-modal.loading-versions": {
     "defaultMessage": "Chargement des versions..."
@@ -2840,149 +2945,35 @@
   "locale.zh-TW": {
     "defaultMessage": "Chinois (traditionnel)"
   },
-  "markdown-editor.default-image-alt-text": {
-    "defaultMessage": "Remplacez ceci par une description"
+  "modal.confirm-action.failed": {
+    "defaultMessage": "The action could not be completed. Try again."
   },
-  "markdown-editor.error-label": {
-    "defaultMessage": "Erreur"
+  "modal.confirm.confirmation-placeholder": {
+    "defaultMessage": "Type here..."
   },
-  "markdown-editor.image-modal.description-field.description": {
-    "defaultMessage": "Décrivez l'image comme vous pouvez à quelqu'un qui ne peut pas voir l'image."
+  "modal.confirm.confirmation-prompt": {
+    "defaultMessage": "To confirm you want to proceed, type <confirmation-text>{confirmationText}</confirmation-text> below:"
   },
-  "markdown-editor.image-modal.description-field.placeholder": {
-    "defaultMessage": "Décrivez l'image..."
+  "modal.confirm.no-title": {
+    "defaultMessage": "No title defined"
   },
-  "markdown-editor.image-modal.description-field.title": {
-    "defaultMessage": "Description (texte Alt)"
+  "modal.confirm.proceed": {
+    "defaultMessage": "Proceed"
   },
-  "markdown-editor.image-modal.header": {
-    "defaultMessage": "Insérer une image"
+  "modal.install-to-play.admonition-body": {
+    "defaultMessage": "This server requires modded content to play. Accept to install the needed files from Modrinth."
   },
-  "markdown-editor.image-modal.upload-mode.label": {
-    "defaultMessage": "Source de l'image"
+  "modal.install-to-play.admonition-header": {
+    "defaultMessage": "Shared server instance"
   },
-  "markdown-editor.image-modal.upload-mode.link": {
-    "defaultMessage": "Lien"
+  "modal.install-to-play.shared-by": {
+    "defaultMessage": "<name>{name}</name> shared this instance with you today."
   },
-  "markdown-editor.image-modal.upload-mode.upload": {
-    "defaultMessage": "Importer"
+  "modal.install-to-play.shared-instance-label": {
+    "defaultMessage": "Shared instance"
   },
-  "markdown-editor.image-modal.upload.prompt": {
-    "defaultMessage": "Tirer et déposer pour importer ou cliquer pour sélectionner le fichier"
-  },
-  "markdown-editor.image-modal.url-field.placeholder": {
-    "defaultMessage": "Entrez l'URL de l'image"
-  },
-  "markdown-editor.insert-button": {
-    "defaultMessage": "Insérer"
-  },
-  "markdown-editor.link-modal.header": {
-    "defaultMessage": "Insérer un lien"
-  },
-  "markdown-editor.link-modal.label-field.placeholder": {
-    "defaultMessage": "Entrez l'étiquette"
-  },
-  "markdown-editor.link-modal.label-field.title": {
-    "defaultMessage": "étiquette"
-  },
-  "markdown-editor.link-modal.url-field.placeholder": {
-    "defaultMessage": "Entrez l'URL"
-  },
-  "markdown-editor.markdown-formatting-support": {
-    "defaultMessage": "Cet éditeur supporte le <markdown-link>format Markdown.</markdown-link>"
-  },
-  "markdown-editor.max-length.label": {
-    "defaultMessage": "Longueur Maximum :"
-  },
-  "markdown-editor.max-length.unlimited": {
-    "defaultMessage": "Illimité"
-  },
-  "markdown-editor.max-length.value": {
-    "defaultMessage": "{currentLength}/{maxLength}"
-  },
-  "markdown-editor.placeholder": {
-    "defaultMessage": "Écrivez quelque chose..."
-  },
-  "markdown-editor.preview-label": {
-    "defaultMessage": "Aperçu"
-  },
-  "markdown-editor.preview-toggle.label": {
-    "defaultMessage": "Aperçu"
-  },
-  "markdown-editor.toolbar.bold": {
-    "defaultMessage": "Gras"
-  },
-  "markdown-editor.toolbar.bulleted-list": {
-    "defaultMessage": "Liste de bulletin"
-  },
-  "markdown-editor.toolbar.code": {
-    "defaultMessage": "Intégration"
-  },
-  "markdown-editor.toolbar.heading-1": {
-    "defaultMessage": "Taille 1 (titre)"
-  },
-  "markdown-editor.toolbar.heading-2": {
-    "defaultMessage": "Taille 2 (sous-titre)"
-  },
-  "markdown-editor.toolbar.heading-3": {
-    "defaultMessage": "Taille 3 (gras)"
-  },
-  "markdown-editor.toolbar.image": {
-    "defaultMessage": "Image"
-  },
-  "markdown-editor.toolbar.italic": {
-    "defaultMessage": "Italique"
-  },
-  "markdown-editor.toolbar.link": {
-    "defaultMessage": "Lien"
-  },
-  "markdown-editor.toolbar.ordered-list": {
-    "defaultMessage": "Liste Ordonnée"
-  },
-  "markdown-editor.toolbar.quote": {
-    "defaultMessage": "Quotte"
-  },
-  "markdown-editor.toolbar.spoiler": {
-    "defaultMessage": "Spoiler"
-  },
-  "markdown-editor.toolbar.strikethrough": {
-    "defaultMessage": "Barrée"
-  },
-  "markdown-editor.toolbar.video": {
-    "defaultMessage": "Vidéo"
-  },
-  "markdown-editor.upload-error.no-file": {
-    "defaultMessage": "Aucun fichier autorisé"
-  },
-  "markdown-editor.upload-error.no-handler": {
-    "defaultMessage": "Aucun lanceur d'image autorisée"
-  },
-  "markdown-editor.url-label": {
-    "defaultMessage": "URL"
-  },
-  "markdown-editor.url-validation-error.blocked-domain": {
-    "defaultMessage": "URL invalide. Ce domaine n'est pas autorisé."
-  },
-  "markdown-editor.url-validation-error.malformed": {
-    "defaultMessage": "URL invalide. Soyez sûr(e) que l'URL est bien tapée."
-  },
-  "markdown-editor.url-validation-error.unsupported-protocol": {
-    "defaultMessage": "Protocole insupporté. Utilisez HTTP ou HTTPS."
-  },
-  "markdown-editor.video-embed.title": {
-    "defaultMessage": "Lanceur de vidéo YouTube"
-  },
-  "markdown-editor.video-modal.header": {
-    "defaultMessage": "Insérez une vidéo YouTube"
-  },
-  "markdown-editor.video-modal.url-field.description": {
-    "defaultMessage": "Entrez un lien valide à une vidéo YouTube."
-  },
-  "markdown-editor.video-modal.url-field.placeholder": {
-    "defaultMessage": "Entrez l'URL d'une vidéo YouTube"
-  },
-  "markdown-editor.video-modal.url-field.title": {
-    "defaultMessage": "URL d'une vidéo YouTube"
+  "modal.install-to-play.title": {
+    "defaultMessage": "Install to play"
   },
   "modal.open-in-app.benefit.install": {
     "defaultMessage": "Installer le contenu requis automatiquement"
@@ -3008,8 +2999,59 @@
   "multiselect.selection-actions.label": {
     "defaultMessage": "{count, number} selected"
   },
+  "notification.error-announcement.repeated": {
+    "defaultMessage": "{title}. {text} ({count, plural, one {# occurrence} other {# occurrences}})"
+  },
+  "notification.error-announcement.text-only": {
+    "defaultMessage": "{text}"
+  },
+  "notification.error-announcement.title-only": {
+    "defaultMessage": "{title}"
+  },
+  "notification.error-announcement.title-text": {
+    "defaultMessage": "{title}. {text}"
+  },
   "notification.error.title": {
     "defaultMessage": "Une erreur est survenue"
+  },
+  "modal.share.copied-link": {
+    "defaultMessage": "Link copied to clipboard"
+  },
+  "modal.share.copied-qr": {
+    "defaultMessage": "QR code copied to clipboard"
+  },
+  "modal.share.copied-text": {
+    "defaultMessage": "Text copied to clipboard"
+  },
+  "modal.share.copy-failed": {
+    "defaultMessage": "Copy failed"
+  },
+  "modal.share.copy-qr": {
+    "defaultMessage": "Copy QR code"
+  },
+  "modal.share.copy-text": {
+    "defaultMessage": "Copy text"
+  },
+  "modal.share.email": {
+    "defaultMessage": "Send as an email"
+  },
+  "modal.share.mastodon": {
+    "defaultMessage": "Share on Mastodon"
+  },
+  "modal.share.open-browser": {
+    "defaultMessage": "Open link in browser"
+  },
+  "modal.share.open-tab": {
+    "defaultMessage": "Open in new tab"
+  },
+  "modal.share.reddit": {
+    "defaultMessage": "Share on Reddit"
+  },
+  "modal.share.share": {
+    "defaultMessage": "Share"
+  },
+  "modal.share.twitter": {
+    "defaultMessage": "Share on X"
   },
   "notification.panel.copy": {
     "defaultMessage": "Copy to clipboard"
@@ -3089,26 +3131,26 @@
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "Copier le code dans le presse-papiers"
   },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "Client"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "Client et serveur"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "Client ou serveur"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "Serveur"
-  },
-  "omorphia.component.environment-indicator.label.type": {
-    "defaultMessage": "Un {type}"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "Non-supporté"
-  },
   "omorphia.component.loading-indicator.label": {
     "defaultMessage": "Loading"
+  },
+  "pagination.first-page": {
+    "defaultMessage": "First page"
+  },
+  "pagination.go-to-page": {
+    "defaultMessage": "Go to page"
+  },
+  "pagination.go-to-page.placeholder": {
+    "defaultMessage": "Page"
+  },
+  "pagination.jump-limit": {
+    "defaultMessage": "One jump covers up to {count, plural, one {# page} other {# pages}} ahead."
+  },
+  "pagination.last-page": {
+    "defaultMessage": "Last page"
+  },
+  "pagination.loading-page": {
+    "defaultMessage": "Loading page…"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -3173,8 +3215,23 @@
   "payment-method.visa": {
     "defaultMessage": "Visa"
   },
+  "project-card.date.created.tooltip": {
+    "defaultMessage": "Project created {date}"
+  },
+  "project-card.date.first-release.tooltip": {
+    "defaultMessage": "First release published {date}"
+  },
+  "project-card.date.project-modified.tooltip": {
+    "defaultMessage": "Project modified {date}"
+  },
+  "project-card.date.project-published.tooltip": {
+    "defaultMessage": "Project first published {date}"
+  },
   "project-card.date.published.tooltip": {
     "defaultMessage": "Publié {date}"
+  },
+  "project-card.date.release-updated.tooltip": {
+    "defaultMessage": "Latest release published {date}"
   },
   "project-card.date.updated.tooltip": {
     "defaultMessage": "Mis à jour {date}"
@@ -3758,6 +3815,9 @@
   "project.versions.filter.toggle-tooltip": {
     "defaultMessage": "Toggle filter for {filter}"
   },
+  "project.versions.no-matching-versions": {
+    "defaultMessage": "No versions match the selected filters."
+  },
   "project.versions.platform.modloader.short": {
     "defaultMessage": "ModLoader"
   },
@@ -3962,17 +4022,8 @@
   "search.server_content_type.vanilla": {
     "defaultMessage": "Vanilla"
   },
-  "servers.notice.dismiss": {
-    "defaultMessage": "Rejeter"
-  },
   "servers.notice.dismissable": {
     "defaultMessage": "Rejetable"
-  },
-  "servers.notice.heading.attention": {
-    "defaultMessage": "Attention"
-  },
-  "servers.notice.heading.info": {
-    "defaultMessage": "Information"
   },
   "servers.notice.level.critical.name": {
     "defaultMessage": "Critique"
@@ -4058,29 +4109,14 @@
   "settings.feature-flags.title": {
     "defaultMessage": "Feature flags"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "Langues standard"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "Résultats de recherche"
-  },
   "settings.language.description": {
     "defaultMessage": "Choisissez votre langue pour {platform}, traduite par des bénévoles <crowdin-link>sur Crowdin</crowdin-link>."
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "Rechercher une langue... "
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "{matches, plural, =0 {Aucune langue ne correspond} one {# langue correspond} other {# langues correspondent}} à votre recherche."
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "Aucune langue correspond à votre recherche."
-  },
   "settings.language.platform.app": {
     "defaultMessage": "l'appli"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "du site"
   },
   "settings.language.title": {
     "defaultMessage": "Langue"
@@ -4661,96 +4697,6 @@
   "tag.loader.waterfall": {
     "defaultMessage": "Waterfall"
   },
-  "time-frame-picker.apply": {
-    "defaultMessage": "Appliquer"
-  },
-  "time-frame-picker.cancel": {
-    "defaultMessage": "Annuler"
-  },
-  "time-frame-picker.clear-range": {
-    "defaultMessage": "Effacer"
-  },
-  "time-frame-picker.custom-range": {
-    "defaultMessage": "Plage de date fixe personnalisée..."
-  },
-  "time-frame-picker.decrease-amount": {
-    "defaultMessage": "Diminuer la durée"
-  },
-  "time-frame-picker.empty-range": {
-    "defaultMessage": "Aucune plage de dates sélectionnée."
-  },
-  "time-frame-picker.end-date": {
-    "defaultMessage": "Date de fin"
-  },
-  "time-frame-picker.increase-amount": {
-    "defaultMessage": "Augmenter la durée"
-  },
-  "time-frame-picker.last-timeframe": {
-    "defaultMessage": "Au cours des {amount} {unit, select, hours {{amount, plural, one {heure} other {heures}}} days {{amount, plural, one {jour} other {jours}}} weeks {{amount, plural, one {semaine} other {semaines}}} months {{amount, plural, one {mois} other {mois}}} other {jours}}"
-  },
-  "time-frame-picker.last-timeframe-prefix": {
-    "defaultMessage": "Au cours des derniers"
-  },
-  "time-frame-picker.option.all-time": {
-    "defaultMessage": "Toute période"
-  },
-  "time-frame-picker.option.last-14-days": {
-    "defaultMessage": "14 derniers jours"
-  },
-  "time-frame-picker.option.last-180-days": {
-    "defaultMessage": "180 derniers jours"
-  },
-  "time-frame-picker.option.last-30-days": {
-    "defaultMessage": "30 derniers jours"
-  },
-  "time-frame-picker.option.last-7-days": {
-    "defaultMessage": "7 derniers jours"
-  },
-  "time-frame-picker.option.last-90-days": {
-    "defaultMessage": "90 derniers jours"
-  },
-  "time-frame-picker.option.today": {
-    "defaultMessage": "Aujourd'hui"
-  },
-  "time-frame-picker.option.year-to-date": {
-    "defaultMessage": "Depuis le début de l’année"
-  },
-  "time-frame-picker.option.yesterday": {
-    "defaultMessage": "Hier"
-  },
-  "time-frame-picker.select-timeframe": {
-    "defaultMessage": "Sélectionner une période"
-  },
-  "time-frame-picker.selected-range": {
-    "defaultMessage": "Sélectionné"
-  },
-  "time-frame-picker.selecting-range": {
-    "defaultMessage": "Sélection en cours"
-  },
-  "time-frame-picker.start-date": {
-    "defaultMessage": "Date de début"
-  },
-  "time-frame-picker.timeframe-amount": {
-    "defaultMessage": "Durée de la période"
-  },
-  "time-frame-picker.timeframe-unit": {
-    "defaultMessage": "Unité de temps"
-  },
-  "time-frame-picker.unit.days": {
-    "defaultMessage": "jours"
-  },
-  "time-frame-picker.unit.hours": {
-    "defaultMessage": "heures"
-  },
-  "time-frame-picker.unit.months": {
-    "defaultMessage": "mois"
-  },
-  "time-frame-picker.unit.weeks": {
-    "defaultMessage": "semaines"
-  },
-  "ui.component.unsaved-changes-popup.body": {
-    "defaultMessage": "Vous avez des modifications non enregistrées."
-  },
   "ui.confirm-leave-modal.body": {
     "defaultMessage": "Vous avez des modifications non sauvegardées qui seront perdues si vous quittez cette page."
   },
@@ -4898,11 +4844,8 @@
   "ui.keybinding-modal.wheel-up": {
     "defaultMessage": "Wheel up"
   },
-  "ui.stacked-admonitions.alert-count": {
-    "defaultMessage": "{count, plural, one {# alerte} other {# alertes}}"
-  },
-  "ui.stacked-admonitions.dismiss-all": {
-    "defaultMessage": "Ignorer tout"
+  "ui.scroll-to-top.tooltip": {
+    "defaultMessage": "Scroll to top"
   },
   "version.content.name": {
     "defaultMessage": "Nom"
@@ -4985,6 +4928,9 @@
   "version.section.supplementary-resources": {
     "defaultMessage": "Ressources supplémentaires"
   },
+  "version.summary.view-version": {
+    "defaultMessage": "View version"
+  },
   "version.supplementary-resources.file": {
     "defaultMessage": "Fichier"
   },
@@ -4993,6 +4939,9 @@
   },
   "version.supplementary-resources.type": {
     "defaultMessage": "Type"
+  },
+  "version.uploaded-by": {
+    "defaultMessage": "Uploaded by"
   }
 }
 
