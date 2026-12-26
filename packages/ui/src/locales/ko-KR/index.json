@@ -47,17 +47,38 @@
   "badge.release": {
     "defaultMessage": "Release"
   },
+  "browse.clear-search": {
+    "defaultMessage": "Clear search"
+  },
   "browse.filter-results": {
     "defaultMessage": "검색 결과..."
   },
   "browse.no-results": {
     "defaultMessage": "검색 결과가 없습니다!"
   },
+  "browse.no-results.heading": {
+    "defaultMessage": "Nothing here yet"
+  },
   "browse.offline": {
     "defaultMessage": "현재 오프라인 상태입니다. Modrinth를 이용하려면 인터넷에 연결하세요!"
   },
+  "browse.offline.heading": {
+    "defaultMessage": "No connection"
+  },
+  "browse.retry": {
+    "defaultMessage": "Try again"
+  },
+  "browse.search.failed": {
+    "defaultMessage": "The search could not be completed. Check your connection or filters and try again."
+  },
   "browse.search.placeholder": {
     "defaultMessage": "{projectType} 검색..."
+  },
+  "browse.select-all-button.label": {
+    "defaultMessage": "Select all ({count})"
+  },
+  "browse.select-all-button.selecting": {
+    "defaultMessage": "Selecting {completed}/{total}"
   },
   "browse.selected-projects-floating-bar.aria-label": {
     "defaultMessage": "선택된 프로젝트"
@@ -95,11 +116,26 @@
   "browse.sort.downloads": {
     "defaultMessage": "Downloads"
   },
+  "browse.sort.first-release": {
+    "defaultMessage": "First release published"
+  },
   "browse.sort.followers": {
     "defaultMessage": "Followers"
   },
+  "browse.sort.latest-release": {
+    "defaultMessage": "Latest release published"
+  },
   "browse.sort.players": {
     "defaultMessage": "Players"
+  },
+  "browse.sort.project-created": {
+    "defaultMessage": "Project created"
+  },
+  "browse.sort.project-modified": {
+    "defaultMessage": "Project modified"
+  },
+  "browse.sort.project-published": {
+    "defaultMessage": "Project first published"
   },
   "browse.sort.relevance": {
     "defaultMessage": "Relevance"
@@ -137,6 +173,12 @@
   "button.close": {
     "defaultMessage": "닫기"
   },
+  "button.collapse": {
+    "defaultMessage": "Collapse"
+  },
+  "button.confirm": {
+    "defaultMessage": "Confirm"
+  },
   "button.continue": {
     "defaultMessage": "계속"
   },
@@ -164,6 +206,9 @@
   "button.disable": {
     "defaultMessage": "비활성화"
   },
+  "button.dismiss-notification": {
+    "defaultMessage": "Dismiss notification"
+  },
   "button.download": {
     "defaultMessage": "다운로드"
   },
@@ -175,6 +220,9 @@
   },
   "button.enable": {
     "defaultMessage": "활성화"
+  },
+  "button.expand": {
+    "defaultMessage": "Expand"
   },
   "button.extract": {
     "defaultMessage": "내보내기"
@@ -242,9 +290,6 @@
   "button.reset": {
     "defaultMessage": "초기화"
   },
-  "button.reset-server": {
-    "defaultMessage": "서버 초기화"
-  },
   "button.retry": {
     "defaultMessage": "재시도"
   },
@@ -296,6 +341,78 @@
   "collections.label.private": {
     "defaultMessage": "비공개"
   },
+  "color-picker.dialog-label": {
+    "defaultMessage": "Colour picker"
+  },
+  "color-picker.dye-presets": {
+    "defaultMessage": "Dye colours"
+  },
+  "color-picker.dye.black": {
+    "defaultMessage": "Black"
+  },
+  "color-picker.dye.blue": {
+    "defaultMessage": "Blue"
+  },
+  "color-picker.dye.brown": {
+    "defaultMessage": "Brown"
+  },
+  "color-picker.dye.cyan": {
+    "defaultMessage": "Cyan"
+  },
+  "color-picker.dye.gray": {
+    "defaultMessage": "Gray"
+  },
+  "color-picker.dye.green": {
+    "defaultMessage": "Green"
+  },
+  "color-picker.dye.light-blue": {
+    "defaultMessage": "Light blue"
+  },
+  "color-picker.dye.light-gray": {
+    "defaultMessage": "Light gray"
+  },
+  "color-picker.dye.lime": {
+    "defaultMessage": "Lime"
+  },
+  "color-picker.dye.magenta": {
+    "defaultMessage": "Magenta"
+  },
+  "color-picker.dye.orange": {
+    "defaultMessage": "Orange"
+  },
+  "color-picker.dye.pink": {
+    "defaultMessage": "Pink"
+  },
+  "color-picker.dye.purple": {
+    "defaultMessage": "Purple"
+  },
+  "color-picker.dye.red": {
+    "defaultMessage": "Red"
+  },
+  "color-picker.dye.white": {
+    "defaultMessage": "White"
+  },
+  "color-picker.dye.yellow": {
+    "defaultMessage": "Yellow"
+  },
+  "color-picker.hex": {
+    "defaultMessage": "Hex colour"
+  },
+  "color-picker.hue": {
+    "defaultMessage": "Hue"
+  },
+  "color-picker.open": {
+    "defaultMessage": "Choose colour"
+  },
+  "color-picker.recent-colors": {
+    "defaultMessage": "Recently used"
+  },
+  "color-picker.saturation-brightness": {
+    "defaultMessage": "Saturation and brightness"
+  },
+  "color-picker.saturation-brightness.value": {
+    "defaultMessage": "Saturation {saturation}%, brightness {brightness}%"
+  },
   "console.action.collapse": {
     "defaultMessage": "Collapse"
   },
@@ -304,12 +421,6 @@
   },
   "console.action.share": {
     "defaultMessage": "Share"
-  },
-  "console.command-completions.no-results": {
-    "defaultMessage": "No matching completions"
-  },
-  "console.command-completions.search": {
-    "defaultMessage": "Search command completions"
   },
   "console.command.disabled-placeholder": {
     "defaultMessage": "Command input disabled"
@@ -695,6 +806,12 @@
   "console.filter.warn": {
     "defaultMessage": "Warn"
   },
+  "console.log-viewport.scroll-to-bottom": {
+    "defaultMessage": "Scroll to bottom"
+  },
+  "console.log.export": {
+    "defaultMessage": "Save complete log"
+  },
   "console.log.toggle-wrap": {
     "defaultMessage": "Toggle line wrapping"
   },
@@ -724,6 +841,9 @@
   },
   "content-type.item.lowercase": {
     "defaultMessage": "{count, plural, one {개} other {개}}"
+  },
+  "content.actions.update-all": {
+    "defaultMessage": "Update all"
   },
   "content.card.dependency-badge": {
     "defaultMessage": "Dependency"
@@ -762,13 +882,16 @@
     "defaultMessage": "Update {count, plural, one {# project} other {# projects}}"
   },
   "content.confirm-deletion.admonition-body": {
-    "defaultMessage": "모드를 삭제하면 세계에 영구적인 영향을 미칠 수 있으며, 다시 로드할 때 콘텐츠가 누락되거나 예기치 않은 문제가 발생할 수 있습니다."
+    "defaultMessage": "Deleting {contentType, select, mod {a mod} resourcepack {a resource pack} shader {a shader} datapack {a data pack} other {content}} can permanently affect your world and may cause missing content or unexpected issues when it loads again."
   },
   "content.confirm-deletion.admonition-header": {
     "defaultMessage": "삭제 주의"
   },
   "content.confirm-deletion.delete-button": {
     "defaultMessage": "{itemType} {count, number}개 삭제"
+  },
+  "content.confirm-deletion.failed": {
+    "defaultMessage": "The selected content could not be deleted. Try again."
   },
   "content.confirm-deletion.header": {
     "defaultMessage": "{itemType} 삭제"
@@ -815,6 +938,9 @@
   "content.dependency-warning.delete-anyway-button": {
     "defaultMessage": "Delete anyway"
   },
+  "content.dependency-warning.delete-failed": {
+    "defaultMessage": "The selected content and dependencies could not be deleted. Try again."
+  },
   "content.dependency-warning.delete-many-anyway-button": {
     "defaultMessage": "Delete {count, number} {itemType} anyway"
   },
@@ -860,12 +986,6 @@
   "content.diff-modal.updated-count": {
     "defaultMessage": "{count}개 업데이트됨"
   },
-  "content.filter.client-only": {
-    "defaultMessage": "Client only"
-  },
-  "content.filter.client-only-description": {
-    "defaultMessage": "Includes client-only or singleplayer-only mods and mods that depend on them. These may be incompatible with dedicated servers."
-  },
   "content.filter.disabled": {
     "defaultMessage": "비활성화"
   },
@@ -908,6 +1028,9 @@
   "content.metadata-filter.external.linked": {
     "defaultMessage": "Online project"
   },
+  "content.metadata-filter.installed-source": {
+    "defaultMessage": "Installation source"
+  },
   "content.metadata-filter.loader": {
     "defaultMessage": "Loader"
   },
@@ -938,32 +1061,35 @@
   "content.metadata-filter.open-source.open": {
     "defaultMessage": "Open source"
   },
+  "content.metadata-filter.ownership": {
+    "defaultMessage": "Content ownership"
+  },
+  "content.metadata-filter.ownership.local-discovered": {
+    "defaultMessage": "Locally discovered"
+  },
+  "content.metadata-filter.ownership.pack-managed": {
+    "defaultMessage": "Pack managed"
+  },
+  "content.metadata-filter.ownership.user-added": {
+    "defaultMessage": "User added"
+  },
   "content.metadata-filter.search": {
     "defaultMessage": "Search..."
   },
   "content.metadata-filter.select-all": {
     "defaultMessage": "Select all"
   },
-  "content.metadata-filter.source": {
-    "defaultMessage": "Source"
-  },
   "content.metadata-filter.source.curseforge": {
     "defaultMessage": "CurseForge"
   },
-  "content.metadata-filter.source.imported-modpack": {
-    "defaultMessage": "Imported modpack"
+  "content.metadata-filter.source.mcarchive": {
+    "defaultMessage": "MCArchive"
   },
-  "content.metadata-filter.source.local": {
-    "defaultMessage": "Local"
+  "content.metadata-filter.source.modrinth": {
+    "defaultMessage": "Modrinth"
   },
-  "content.metadata-filter.source.modrinth-modpack": {
-    "defaultMessage": "Modrinth modpack"
-  },
-  "content.metadata-filter.source.server-project": {
-    "defaultMessage": "Server project"
-  },
-  "content.metadata-filter.source.shared-instance": {
-    "defaultMessage": "Shared instance"
+  "content.metadata-filter.source.planet-minecraft": {
+    "defaultMessage": "Planet Minecraft"
   },
   "content.metadata-filter.toggle": {
     "defaultMessage": "Filter"
@@ -976,6 +1102,12 @@
   },
   "content.page-layout.browse-content": {
     "defaultMessage": "콘텐츠 탐색"
+  },
+  "content.page-layout.dependency-disable-failed": {
+    "defaultMessage": "Dependent content could not be disabled. Retry to finish the deletion."
+  },
+  "content.page-layout.duplicate-status": {
+    "defaultMessage": "{visible} matching · All copies: {updates} updates · {disabled} disabled · {missing} missing · {installing} in progress"
   },
   "content.page-layout.empty.hint": {
     "defaultMessage": "{contentType}를 업로드하거나 탐색하여 시작"
@@ -994,6 +1126,9 @@
   },
   "content.page-layout.reset-view": {
     "defaultMessage": "Reset view"
+  },
+  "content.page-layout.scroll-to-top": {
+    "defaultMessage": "Scroll to top"
   },
   "content.page-layout.search-placeholder": {
     "defaultMessage": "{count, number}개의 {contentType} 검색..."
@@ -1042,6 +1177,9 @@
   },
   "content.page-layout.update-all": {
     "defaultMessage": "모두 업데이트"
+  },
+  "content.page-layout.update-duplicate-group": {
+    "defaultMessage": "Review updates for all {count, number} copies"
   },
   "content.page-layout.view-dependencies": {
     "defaultMessage": "View dependencies"
@@ -1112,9 +1250,6 @@
   "creation-flow.button.import-instances": {
     "defaultMessage": "인스턴스 {count, plural, other {#}}개 가져오기"
   },
-  "creation-flow.button.setup-server": {
-    "defaultMessage": "서버 설정"
-  },
   "creation-flow.modal.custom-setup.adjunct.checking-compatibility": {
     "defaultMessage": "Checking compatibility..."
   },
@@ -1158,7 +1293,7 @@
     "defaultMessage": "Game directory"
   },
   "creation-flow.modal.custom-setup.game-dir.managed": {
-    "defaultMessage": "Starlight directory"
+    "defaultMessage": "Axolotl directory"
   },
   "creation-flow.modal.custom-setup.game-version-type.alpha": {
     "defaultMessage": "April Fools"
@@ -1295,12 +1430,6 @@
   "creation-flow.title.import-instance": {
     "defaultMessage": "인스턴스 가져오기"
   },
-  "creation-flow.title.reset-server": {
-    "defaultMessage": "서버 초기화"
-  },
-  "creation-flow.title.set-up-server": {
-    "defaultMessage": "서버 설정"
-  },
   "drop.confirm.as-data-pack": {
     "defaultMessage": "Data Pack"
   },
@@ -1367,6 +1496,18 @@
   "drop.confirm.help": {
     "defaultMessage": "What can I drop?"
   },
+  "drop.confirm.minecraft-root.add": {
+    "defaultMessage": "Yes, add folder"
+  },
+  "drop.confirm.minecraft-root.import": {
+    "defaultMessage": "No, import instances"
+  },
+  "drop.confirm.minecraft-root.prompt": {
+    "defaultMessage": "This looks like a .minecraft folder. Would you like to add it directly to the launcher?"
+  },
+  "drop.confirm.minecraft-root.title": {
+    "defaultMessage": "Add .minecraft folder"
+  },
   "drop.confirm.not-this": {
     "defaultMessage": "Import this as something else"
   },
@@ -1390,6 +1531,9 @@
   },
   "drop.generic_install.title": {
     "defaultMessage": "Install {type}"
+  },
+  "drop.instance-import.title": {
+    "defaultMessage": "Import instances"
   },
   "drop.launcher_import.cancel": {
     "defaultMessage": "Cancel"
@@ -1421,12 +1565,6 @@
   "drop.symlink_method.confirm": {
     "defaultMessage": "Confirm"
   },
-  "drop.symlink_method.copy_desc": {
-    "defaultMessage": "Copy to Starlight directory"
-  },
-  "drop.symlink_method.copy_title": {
-    "defaultMessage": "Copy files"
-  },
   "drop.symlink_method.custom": {
     "defaultMessage": "Custom"
   },
@@ -1436,14 +1574,8 @@
   "drop.symlink_method.detecting": {
     "defaultMessage": "Detecting..."
   },
-  "drop.symlink_method.game-dir.isolated": {
-    "defaultMessage": "Version isolated"
-  },
-  "drop.symlink_method.game-dir.label": {
-    "defaultMessage": "Game directory"
-  },
-  "drop.symlink_method.game-dir.not-isolated": {
-    "defaultMessage": "Version shared (.minecraft/)"
+  "drop.symlink_method.estimate_unavailable": {
+    "defaultMessage": "The download estimate is unavailable. You can still import."
   },
   "drop.symlink_method.game_version": {
     "defaultMessage": "Game version"
@@ -1475,9 +1607,6 @@
   "drop.symlink_method.loader_version_unknown_tooltip": {
     "defaultMessage": "Loader version not detected. A custom version will be used."
   },
-  "drop.symlink_method.method": {
-    "defaultMessage": "Import method"
-  },
   "drop.symlink_method.missing": {
     "defaultMessage": "Missing"
   },
@@ -1493,11 +1622,11 @@
   "drop.symlink_method.plan_failed": {
     "defaultMessage": "Import estimate failed"
   },
-  "drop.symlink_method.requires_admin": {
-    "defaultMessage": "Administrator authorization (UAC) will be requested once when creating the link"
-  },
   "drop.symlink_method.reset_changes": {
     "defaultMessage": "Reset changes"
+  },
+  "drop.symlink_method.retry": {
+    "defaultMessage": "Retry"
   },
   "drop.symlink_method.runtime_root": {
     "defaultMessage": "Root"
@@ -1520,6 +1649,9 @@
   "drop.symlink_method.select_loader_version": {
     "defaultMessage": "Select loader version"
   },
+  "drop.symlink_method.skip_instance": {
+    "defaultMessage": "Skip this instance"
+  },
   "drop.symlink_method.stats": {
     "defaultMessage": "Estimate"
   },
@@ -1527,7 +1659,7 @@
     "defaultMessage": "Cache"
   },
   "drop.symlink_method.stats_cache_tooltip": {
-    "defaultMessage": "Starlight cache"
+    "defaultMessage": "Axolotl cache"
   },
   "drop.symlink_method.stats_files": {
     "defaultMessage": "{files} files"
@@ -1553,20 +1685,8 @@
   "drop.symlink_method.subtitle": {
     "defaultMessage": "Importing {n} instance(s)"
   },
-  "drop.symlink_method.symlink_desc": {
-    "defaultMessage": "Reference original location"
-  },
-  "drop.symlink_method.symlink_title": {
-    "defaultMessage": "Symbolic link"
-  },
-  "drop.symlink_method.title": {
-    "defaultMessage": "Choose import method"
-  },
   "drop.symlink_method.unrecognized": {
     "defaultMessage": "Unrecognized"
-  },
-  "drop.symlink_method.unsupported_warning": {
-    "defaultMessage": "Symbolic links are not supported on this system"
   },
   "external-project-license-status.no": {
     "defaultMessage": "아니오"
@@ -1772,6 +1892,9 @@
   "files.layout.extraction-started-title": {
     "defaultMessage": "내보내기 시작됨"
   },
+  "files.layout.no-matches": {
+    "defaultMessage": "No files match this view"
+  },
   "files.layout.selected-count": {
     "defaultMessage": "{count}개 선택됨"
   },
@@ -1808,9 +1931,6 @@
   "files.navbar.home": {
     "defaultMessage": "홈"
   },
-  "files.navbar.install-curseforge-pack": {
-    "defaultMessage": "CurseForge 팩 설치"
-  },
   "files.navbar.new-file": {
     "defaultMessage": "새 파일"
   },
@@ -1823,12 +1943,6 @@
   "files.navbar.share-log": {
     "defaultMessage": "Share log"
   },
-  "files.navbar.upload-from-zip": {
-    "defaultMessage": ".zip 파일에서 업로드"
-  },
-  "files.navbar.upload-from-zip-url": {
-    "defaultMessage": ".zip URL에서 업로드"
-  },
   "files.rename-modal.header": {
     "defaultMessage": "{name} 이름 변경"
   },
@@ -1840,6 +1954,9 @@
   },
   "files.row.parent-folder": {
     "defaultMessage": "Parent folder"
+  },
+  "files.select-view": {
+    "defaultMessage": "Select all files in this view"
   },
   "files.table-header.created": {
     "defaultMessage": "생성"
@@ -1873,60 +1990,6 @@
   },
   "files.validation.name-required": {
     "defaultMessage": "이름을 입력해야 합니다."
-  },
-  "files.zip-url-modal.cf-header": {
-    "defaultMessage": "CurseForge 모드팩 설치"
-  },
-  "files.zip-url-modal.cf-not-found-text": {
-    "defaultMessage": "해당 URL에서 CurseForge 모드팩을 찾을 수 없습니다."
-  },
-  "files.zip-url-modal.cf-not-found-title": {
-    "defaultMessage": "CurseForge 모드팩을 찾을 수 없음"
-  },
-  "files.zip-url-modal.enter-link": {
-    "defaultMessage": "링크 입력"
-  },
-  "files.zip-url-modal.error-cf-url": {
-    "defaultMessage": "URL은 CurseForge 모드팩 버전 URL이어야 합니다."
-  },
-  "files.zip-url-modal.error-url-invalid": {
-    "defaultMessage": "URL이 유효하지 않습니다."
-  },
-  "files.zip-url-modal.error-url-required": {
-    "defaultMessage": "URL을 입력해야 합니다."
-  },
-  "files.zip-url-modal.install-button": {
-    "defaultMessage": "설치"
-  },
-  "files.zip-url-modal.install-failed-title": {
-    "defaultMessage": "설치 실패"
-  },
-  "files.zip-url-modal.step-copy-description": {
-    "defaultMessage": "버전 페이지의 URL을 복사하여 아래에 붙여넣으세요."
-  },
-  "files.zip-url-modal.step-copy-title": {
-    "defaultMessage": "URL 복사"
-  },
-  "files.zip-url-modal.step-find-description": {
-    "defaultMessage": "CurseForge를 둘러보고 원하는 모드팩을 찾아보세요."
-  },
-  "files.zip-url-modal.step-find-title": {
-    "defaultMessage": "모드팩 찾기"
-  },
-  "files.zip-url-modal.step-select-description": {
-    "defaultMessage": "\"파일\" 탭으로 이동하여 설치할 버전을 선택하세요."
-  },
-  "files.zip-url-modal.step-select-title": {
-    "defaultMessage": "버전 선택"
-  },
-  "files.zip-url-modal.unknown-error": {
-    "defaultMessage": "알 수 없는 오류 발생"
-  },
-  "files.zip-url-modal.zip-description": {
-    "defaultMessage": ".zip 파일 다운로드 URL을 복사하여 붙여넣으세요."
-  },
-  "files.zip-url-modal.zip-header": {
-    "defaultMessage": "URL에서 .zip 파일 업로드"
   },
   "form.label.address-line": {
     "defaultMessage": "주소"
@@ -2048,17 +2111,71 @@
   "header.category.resolutions": {
     "defaultMessage": "해상도"
   },
-  "icon-select.edit": {
-    "defaultMessage": "아이콘 설정"
+  "image-crop.animated-preview": {
+    "defaultMessage": "Animated result preview"
   },
-  "icon-select.remove": {
-    "defaultMessage": "아이콘 제거"
+  "image-crop.apply": {
+    "defaultMessage": "Use image"
   },
-  "icon-select.replace": {
-    "defaultMessage": "아이콘 대체"
+  "image-crop.aspect-ratio": {
+    "defaultMessage": "Aspect ratio"
   },
-  "icon-select.select": {
-    "defaultMessage": "아이콘 선택"
+  "image-crop.auto-compress": {
+    "defaultMessage": "Auto-compress"
+  },
+  "image-crop.decode-error": {
+    "defaultMessage": "This image could not be opened. Choose a different image."
+  },
+  "image-crop.dimensions": {
+    "defaultMessage": "{width} × {height} px"
+  },
+  "image-crop.drag-hint": {
+    "defaultMessage": "Drag the image to reposition it."
+  },
+  "image-crop.export-error": {
+    "defaultMessage": "The cropped image could not be created. Try again."
+  },
+  "image-crop.help": {
+    "defaultMessage": "Drag the image to reposition it. Scroll over the workspace or use the zoom control to zoom."
+  },
+  "image-crop.keep-original": {
+    "defaultMessage": "Keep original"
+  },
+  "image-crop.loading": {
+    "defaultMessage": "Loading image…"
+  },
+  "image-crop.oversized-bytes": {
+    "defaultMessage": "The source is {size} MB; the usual limit is {limit} MB. Continuing may use a lot of memory."
+  },
+  "image-crop.oversized-keep-original-hint": {
+    "defaultMessage": "Keep original keeps the source resolution and frame rate; the animation may use more memory and CPU."
+  },
+  "image-crop.oversized-pixels": {
+    "defaultMessage": "The image is {width} × {height} pixels; the usual limit is {limit} megapixels. Continuing may use a lot of memory."
+  },
+  "image-crop.oversized-title": {
+    "defaultMessage": "This file is larger than the usual limit"
+  },
+  "image-crop.preview": {
+    "defaultMessage": "Result preview"
+  },
+  "image-crop.preview-label": {
+    "defaultMessage": "Cropped result preview, {width} by {height} pixels"
+  },
+  "image-crop.title": {
+    "defaultMessage": "Crop image"
+  },
+  "image-crop.too-large": {
+    "defaultMessage": "This image is too large to crop."
+  },
+  "image-crop.workspace": {
+    "defaultMessage": "Crop workspace"
+  },
+  "image-crop.zoom": {
+    "defaultMessage": "Zoom"
+  },
+  "image-crop.zoom-status": {
+    "defaultMessage": "Zoom {percent}%, {width} × {height} pixels"
   },
   "image-viewer.close": {
     "defaultMessage": "Close"
@@ -2336,6 +2453,9 @@
   "instance.confirm-repair.server-label": {
     "defaultMessage": "서버"
   },
+  "instance.files.studio.editor-loading": {
+    "defaultMessage": "Loading editor..."
+  },
   "instance.worlds.game_mode.adventure": {
     "defaultMessage": "모험 모드"
   },
@@ -2399,24 +2519,6 @@
   "instances.content-install.select-icon": {
     "defaultMessage": "아이콘 선택"
   },
-  "instances.modpack-content-modal.empty-description": {
-    "defaultMessage": "이 모드팩에는 추가 콘텐츠가 포함되어 있지 않습니다."
-  },
-  "instances.modpack-content-modal.empty-title": {
-    "defaultMessage": "콘텐츠를 찾을 수 없습니다"
-  },
-  "instances.modpack-content-modal.header": {
-    "defaultMessage": "모드팩 콘텐츠"
-  },
-  "instances.modpack-content-modal.loading": {
-    "defaultMessage": "콘텐츠 불러오는 중..."
-  },
-  "instances.modpack-content-modal.no-results": {
-    "defaultMessage": "검색 결과와 일치하는 프로젝트가 없습니다."
-  },
-  "instances.modpack-content-modal.search-placeholder": {
-    "defaultMessage": "Search {count, number} {count, plural, one {project} other {projects}}"
-  },
   "instances.updater-modal.badge.current": {
     "defaultMessage": "현재"
   },
@@ -2458,6 +2560,9 @@
   },
   "instances.updater-modal.loading-changelog": {
     "defaultMessage": "변경사항 불러오는 중..."
+  },
+  "instances.updater-modal.loading-more-versions": {
+    "defaultMessage": "Loading more versions…"
   },
   "instances.updater-modal.loading-versions": {
     "defaultMessage": "버전 불러오는 중..."
@@ -2840,149 +2945,35 @@
   "locale.zh-TW": {
     "defaultMessage": "중국어 (번체)"
   },
-  "markdown-editor.default-image-alt-text": {
-    "defaultMessage": "여기에 설명을 입력하세요"
+  "modal.confirm-action.failed": {
+    "defaultMessage": "The action could not be completed. Try again."
   },
-  "markdown-editor.error-label": {
-    "defaultMessage": "오류"
+  "modal.confirm.confirmation-placeholder": {
+    "defaultMessage": "Type here..."
   },
-  "markdown-editor.image-modal.description-field.description": {
-    "defaultMessage": "그림을 볼 수 없는 사람에게 설명하듯이, 그림을 자세히 묘사해 주세요."
+  "modal.confirm.confirmation-prompt": {
+    "defaultMessage": "To confirm you want to proceed, type <confirmation-text>{confirmationText}</confirmation-text> below:"
   },
-  "markdown-editor.image-modal.description-field.placeholder": {
-    "defaultMessage": "이미지 설명..."
+  "modal.confirm.no-title": {
+    "defaultMessage": "No title defined"
   },
-  "markdown-editor.image-modal.description-field.title": {
-    "defaultMessage": "설명 (대체 텍스트)"
+  "modal.confirm.proceed": {
+    "defaultMessage": "Proceed"
   },
-  "markdown-editor.image-modal.header": {
-    "defaultMessage": "이미지 삽입"
+  "modal.install-to-play.admonition-body": {
+    "defaultMessage": "This server requires modded content to play. Accept to install the needed files from Modrinth."
   },
-  "markdown-editor.image-modal.upload-mode.label": {
-    "defaultMessage": "이미지 출처"
+  "modal.install-to-play.admonition-header": {
+    "defaultMessage": "Shared server instance"
   },
-  "markdown-editor.image-modal.upload-mode.link": {
-    "defaultMessage": "링크"
+  "modal.install-to-play.shared-by": {
+    "defaultMessage": "<name>{name}</name> shared this instance with you today."
   },
-  "markdown-editor.image-modal.upload-mode.upload": {
-    "defaultMessage": "업로드"
+  "modal.install-to-play.shared-instance-label": {
+    "defaultMessage": "Shared instance"
   },
-  "markdown-editor.image-modal.upload.prompt": {
-    "defaultMessage": "파일을 끌어다 놓아 업로드하거나 클릭하여 파일 선택"
-  },
-  "markdown-editor.image-modal.url-field.placeholder": {
-    "defaultMessage": "이미지 URL 입력..."
-  },
-  "markdown-editor.insert-button": {
-    "defaultMessage": "삽입"
-  },
-  "markdown-editor.link-modal.header": {
-    "defaultMessage": "링크 삽입"
-  },
-  "markdown-editor.link-modal.label-field.placeholder": {
-    "defaultMessage": "라벨 입력..."
-  },
-  "markdown-editor.link-modal.label-field.title": {
-    "defaultMessage": "라벨"
-  },
-  "markdown-editor.link-modal.url-field.placeholder": {
-    "defaultMessage": "링크 URL 입력..."
-  },
-  "markdown-editor.markdown-formatting-support": {
-    "defaultMessage": "이 텍스트 에디터는 <markdown-link>마크다운 서식</markdown-link>을 지원합니다."
-  },
-  "markdown-editor.max-length.label": {
-    "defaultMessage": "최대 길이:"
-  },
-  "markdown-editor.max-length.unlimited": {
-    "defaultMessage": "제한 없음"
-  },
-  "markdown-editor.max-length.value": {
-    "defaultMessage": "{currentLength}/{maxLength}"
-  },
-  "markdown-editor.placeholder": {
-    "defaultMessage": "무언가 입력하세요..."
-  },
-  "markdown-editor.preview-label": {
-    "defaultMessage": "미리보기"
-  },
-  "markdown-editor.preview-toggle.label": {
-    "defaultMessage": "미리보기"
-  },
-  "markdown-editor.toolbar.bold": {
-    "defaultMessage": "굵게"
-  },
-  "markdown-editor.toolbar.bulleted-list": {
-    "defaultMessage": "기호 목록"
-  },
-  "markdown-editor.toolbar.code": {
-    "defaultMessage": "코드"
-  },
-  "markdown-editor.toolbar.heading-1": {
-    "defaultMessage": "제목 1"
-  },
-  "markdown-editor.toolbar.heading-2": {
-    "defaultMessage": "제목 2"
-  },
-  "markdown-editor.toolbar.heading-3": {
-    "defaultMessage": "제목 3"
-  },
-  "markdown-editor.toolbar.image": {
-    "defaultMessage": "이미지"
-  },
-  "markdown-editor.toolbar.italic": {
-    "defaultMessage": "기울이기"
-  },
-  "markdown-editor.toolbar.link": {
-    "defaultMessage": "링크"
-  },
-  "markdown-editor.toolbar.ordered-list": {
-    "defaultMessage": "숫자 목록"
-  },
-  "markdown-editor.toolbar.quote": {
-    "defaultMessage": "인용구"
-  },
-  "markdown-editor.toolbar.spoiler": {
-    "defaultMessage": "스포일러"
-  },
-  "markdown-editor.toolbar.strikethrough": {
-    "defaultMessage": "취소선"
-  },
-  "markdown-editor.toolbar.video": {
-    "defaultMessage": "동영상"
-  },
-  "markdown-editor.upload-error.no-file": {
-    "defaultMessage": "파일 없음"
-  },
-  "markdown-editor.upload-error.no-handler": {
-    "defaultMessage": "이미지 업로드 핸들러가 없음"
-  },
-  "markdown-editor.url-label": {
-    "defaultMessage": "URL"
-  },
-  "markdown-editor.url-validation-error.blocked-domain": {
-    "defaultMessage": "잘못된 URL입니다. 이 도메인은 허용되지 않습니다."
-  },
-  "markdown-editor.url-validation-error.malformed": {
-    "defaultMessage": "잘못된 URL입니다. URL 형식이 올바른지 확인하세요."
-  },
-  "markdown-editor.url-validation-error.unsupported-protocol": {
-    "defaultMessage": "지원되지 않는 프로토콜입니다. http 또는 https를 사용하세요."
-  },
-  "markdown-editor.video-embed.title": {
-    "defaultMessage": "YouTube 동영상 플레이어"
-  },
-  "markdown-editor.video-modal.header": {
-    "defaultMessage": "YouTube 동영상 삽입"
-  },
-  "markdown-editor.video-modal.url-field.description": {
-    "defaultMessage": "유효한 YouTube 동영상 링크를 입력하세요."
-  },
-  "markdown-editor.video-modal.url-field.placeholder": {
-    "defaultMessage": "YouTube 동영상 URL 입력"
-  },
-  "markdown-editor.video-modal.url-field.title": {
-    "defaultMessage": "YouTube 동영상 URL"
+  "modal.install-to-play.title": {
+    "defaultMessage": "Install to play"
   },
   "modal.open-in-app.benefit.install": {
     "defaultMessage": "필수 콘텐츠 자동 설치"
@@ -3008,8 +2999,59 @@
   "multiselect.selection-actions.label": {
     "defaultMessage": "{count, number} selected"
   },
+  "notification.error-announcement.repeated": {
+    "defaultMessage": "{title}. {text} ({count, plural, one {# occurrence} other {# occurrences}})"
+  },
+  "notification.error-announcement.text-only": {
+    "defaultMessage": "{text}"
+  },
+  "notification.error-announcement.title-only": {
+    "defaultMessage": "{title}"
+  },
+  "notification.error-announcement.title-text": {
+    "defaultMessage": "{title}. {text}"
+  },
   "notification.error.title": {
     "defaultMessage": "오류가 발생했습니다"
+  },
+  "modal.share.copied-link": {
+    "defaultMessage": "Link copied to clipboard"
+  },
+  "modal.share.copied-qr": {
+    "defaultMessage": "QR code copied to clipboard"
+  },
+  "modal.share.copied-text": {
+    "defaultMessage": "Text copied to clipboard"
+  },
+  "modal.share.copy-failed": {
+    "defaultMessage": "Copy failed"
+  },
+  "modal.share.copy-qr": {
+    "defaultMessage": "Copy QR code"
+  },
+  "modal.share.copy-text": {
+    "defaultMessage": "Copy text"
+  },
+  "modal.share.email": {
+    "defaultMessage": "Send as an email"
+  },
+  "modal.share.mastodon": {
+    "defaultMessage": "Share on Mastodon"
+  },
+  "modal.share.open-browser": {
+    "defaultMessage": "Open link in browser"
+  },
+  "modal.share.open-tab": {
+    "defaultMessage": "Open in new tab"
+  },
+  "modal.share.reddit": {
+    "defaultMessage": "Share on Reddit"
+  },
+  "modal.share.share": {
+    "defaultMessage": "Share"
+  },
+  "modal.share.twitter": {
+    "defaultMessage": "Share on X"
   },
   "notification.panel.copy": {
     "defaultMessage": "Copy to clipboard"
@@ -3089,26 +3131,26 @@
   "omorphia.component.copy.action.copy": {
     "defaultMessage": "클립보드에 코드 복사"
   },
-  "omorphia.component.environment-indicator.label.client": {
-    "defaultMessage": "클라이언트"
-  },
-  "omorphia.component.environment-indicator.label.client-and-server": {
-    "defaultMessage": "클라이언트 및 서버"
-  },
-  "omorphia.component.environment-indicator.label.client-or-server": {
-    "defaultMessage": "클라이언트 또는 서버"
-  },
-  "omorphia.component.environment-indicator.label.server": {
-    "defaultMessage": "서버"
-  },
-  "omorphia.component.environment-indicator.label.type": {
-    "defaultMessage": "{type}"
-  },
-  "omorphia.component.environment-indicator.label.unsupported": {
-    "defaultMessage": "지원되지 않음"
-  },
   "omorphia.component.loading-indicator.label": {
     "defaultMessage": "Loading"
+  },
+  "pagination.first-page": {
+    "defaultMessage": "First page"
+  },
+  "pagination.go-to-page": {
+    "defaultMessage": "Go to page"
+  },
+  "pagination.go-to-page.placeholder": {
+    "defaultMessage": "Page"
+  },
+  "pagination.jump-limit": {
+    "defaultMessage": "One jump covers up to {count, plural, one {# page} other {# pages}} ahead."
+  },
+  "pagination.last-page": {
+    "defaultMessage": "Last page"
+  },
+  "pagination.loading-page": {
+    "defaultMessage": "Loading page…"
   },
   "payment-method.amazon_pay": {
     "defaultMessage": "Amazon Pay"
@@ -3173,8 +3215,23 @@
   "payment-method.visa": {
     "defaultMessage": "Visa"
   },
+  "project-card.date.created.tooltip": {
+    "defaultMessage": "Project created {date}"
+  },
+  "project-card.date.first-release.tooltip": {
+    "defaultMessage": "First release published {date}"
+  },
+  "project-card.date.project-modified.tooltip": {
+    "defaultMessage": "Project modified {date}"
+  },
+  "project-card.date.project-published.tooltip": {
+    "defaultMessage": "Project first published {date}"
+  },
   "project-card.date.published.tooltip": {
     "defaultMessage": "{date}에 게시됨"
+  },
+  "project-card.date.release-updated.tooltip": {
+    "defaultMessage": "Latest release published {date}"
   },
   "project-card.date.updated.tooltip": {
     "defaultMessage": "{date}에 업데이트됨"
@@ -3758,6 +3815,9 @@
   "project.versions.filter.toggle-tooltip": {
     "defaultMessage": "Toggle filter for {filter}"
   },
+  "project.versions.no-matching-versions": {
+    "defaultMessage": "No versions match the selected filters."
+  },
   "project.versions.platform.modloader.short": {
     "defaultMessage": "ModLoader"
   },
@@ -3962,17 +4022,8 @@
   "search.server_content_type.vanilla": {
     "defaultMessage": "바닐라"
   },
-  "servers.notice.dismiss": {
-    "defaultMessage": "무시"
-  },
   "servers.notice.dismissable": {
     "defaultMessage": "무시 가능"
-  },
-  "servers.notice.heading.attention": {
-    "defaultMessage": "중요"
-  },
-  "servers.notice.heading.info": {
-    "defaultMessage": "정보"
   },
   "servers.notice.level.critical.name": {
     "defaultMessage": "중요"
@@ -4058,29 +4109,14 @@
   "settings.feature-flags.title": {
     "defaultMessage": "기능 플래그"
   },
-  "settings.language.categories.default": {
-    "defaultMessage": "기본 언어"
-  },
-  "settings.language.categories.search-result": {
-    "defaultMessage": "검색 결과"
-  },
   "settings.language.description": {
     "defaultMessage": "{platform}에서 사용할 언어를 선택해주세요. 번역은 자원 봉사자들이 <crowdin-link>Crowdin</crowdin-link>에서 기여합니다."
   },
   "settings.language.languages.search-field.placeholder": {
     "defaultMessage": "언어 검색..."
   },
-  "settings.language.languages.search-results-announcement": {
-    "defaultMessage": "검색어와 일치하는 언어가 {matches, plural, =0 {없습니다} other {#개 있습니다}}."
-  },
-  "settings.language.languages.search.no-results": {
-    "defaultMessage": "검색어와 일치하는 언어가 없습니다."
-  },
   "settings.language.platform.app": {
     "defaultMessage": "앱"
-  },
-  "settings.language.platform.site": {
-    "defaultMessage": "사이트"
   },
   "settings.language.title": {
     "defaultMessage": "언어"
@@ -4661,96 +4697,6 @@
   "tag.loader.waterfall": {
     "defaultMessage": "Waterfall"
   },
-  "time-frame-picker.apply": {
-    "defaultMessage": "Apply"
-  },
-  "time-frame-picker.cancel": {
-    "defaultMessage": "Cancel"
-  },
-  "time-frame-picker.clear-range": {
-    "defaultMessage": "Clear"
-  },
-  "time-frame-picker.custom-range": {
-    "defaultMessage": "사용자 지정 날짜 범위..."
-  },
-  "time-frame-picker.decrease-amount": {
-    "defaultMessage": "기간 단축"
-  },
-  "time-frame-picker.empty-range": {
-    "defaultMessage": "날짜 범위가 선택되지 않았습니다."
-  },
-  "time-frame-picker.end-date": {
-    "defaultMessage": "종료일"
-  },
-  "time-frame-picker.increase-amount": {
-    "defaultMessage": "기간 연장"
-  },
-  "time-frame-picker.last-timeframe": {
-    "defaultMessage": "최근 {amount} {unit, select, hours {{amount, plural, one {시간} other {시간}}} days {{amount, plural, one {일} other {일}}} weeks {{amount, plural, one {주} other {주}}} months {{amount, plural, one {개월} other {개월}}} other {일}}"
-  },
-  "time-frame-picker.last-timeframe-prefix": {
-    "defaultMessage": "최근"
-  },
-  "time-frame-picker.option.all-time": {
-    "defaultMessage": "전체 기간"
-  },
-  "time-frame-picker.option.last-14-days": {
-    "defaultMessage": "최근 14일"
-  },
-  "time-frame-picker.option.last-180-days": {
-    "defaultMessage": "최근 180일"
-  },
-  "time-frame-picker.option.last-30-days": {
-    "defaultMessage": "최근 30일"
-  },
-  "time-frame-picker.option.last-7-days": {
-    "defaultMessage": "최근 7일"
-  },
-  "time-frame-picker.option.last-90-days": {
-    "defaultMessage": "최근 90일"
-  },
-  "time-frame-picker.option.today": {
-    "defaultMessage": "오늘"
-  },
-  "time-frame-picker.option.year-to-date": {
-    "defaultMessage": "올해"
-  },
-  "time-frame-picker.option.yesterday": {
-    "defaultMessage": "어제"
-  },
-  "time-frame-picker.select-timeframe": {
-    "defaultMessage": "기간 선택"
-  },
-  "time-frame-picker.selected-range": {
-    "defaultMessage": "선택됨"
-  },
-  "time-frame-picker.selecting-range": {
-    "defaultMessage": "선택 날짜:"
-  },
-  "time-frame-picker.start-date": {
-    "defaultMessage": "시작일"
-  },
-  "time-frame-picker.timeframe-amount": {
-    "defaultMessage": "기간"
-  },
-  "time-frame-picker.timeframe-unit": {
-    "defaultMessage": "기간 단위"
-  },
-  "time-frame-picker.unit.days": {
-    "defaultMessage": "일"
-  },
-  "time-frame-picker.unit.hours": {
-    "defaultMessage": "시간"
-  },
-  "time-frame-picker.unit.months": {
-    "defaultMessage": "개월"
-  },
-  "time-frame-picker.unit.weeks": {
-    "defaultMessage": "주"
-  },
-  "ui.component.unsaved-changes-popup.body": {
-    "defaultMessage": "저장하지 않은 번경사항이 있습니다."
-  },
   "ui.confirm-leave-modal.body": {
     "defaultMessage": "저장하지 않은 변경 사항이 있습니다. 이 페이지를 떠나면 해당 내용이 사라집니다."
   },
@@ -4898,11 +4844,8 @@
   "ui.keybinding-modal.wheel-up": {
     "defaultMessage": "Wheel up"
   },
-  "ui.stacked-admonitions.alert-count": {
-    "defaultMessage": "{count, plural, one {# alert} other {# alerts}}"
-  },
-  "ui.stacked-admonitions.dismiss-all": {
-    "defaultMessage": "모두 닫기"
+  "ui.scroll-to-top.tooltip": {
+    "defaultMessage": "Scroll to top"
   },
   "version.content.name": {
     "defaultMessage": "Name"
@@ -4985,6 +4928,9 @@
   "version.section.supplementary-resources": {
     "defaultMessage": "Supplementary resources"
   },
+  "version.summary.view-version": {
+    "defaultMessage": "View version"
+  },
   "version.supplementary-resources.file": {
     "defaultMessage": "File"
   },
@@ -4993,6 +4939,9 @@
   },
   "version.supplementary-resources.type": {
     "defaultMessage": "Type"
+  },
+  "version.uploaded-by": {
+    "defaultMessage": "Uploaded by"
   }
 }
 
