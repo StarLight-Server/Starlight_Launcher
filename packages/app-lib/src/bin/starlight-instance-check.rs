@@ -71,7 +71,60 @@ async fn report(label: &str, path: &Path) {
     match inspect(path).await {
         Ok(Some(n)) => println!("  {label}    {n} 个实例"),
         Ok(None) => println!("  {label}    未识别到实例表"),
-        Err(_) => println!("  {label}    无法确认，请完全退出启动器后重试"),
+        Err(_) => println!("  {label}    无法确认，请核对离线备份后重试"),
+    }
+}
+
+// Count local configuration files only. Neither filenames nor JSON fields
+// belong in a support screenshot. Do not walk linked game directories.
+fn local_entry(path: &Path) -> io::Result<Option<fs::FileType>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(info) => info,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Ok(None);
+        }
+    }
+    Ok(Some(metadata.file_type()))
+}
+
+fn count_configs(profiles: &Path) -> io::Result<Option<usize>> {
+    if !local_entry(profiles)?.is_some_and(|kind| kind.is_dir()) {
+        return Ok(None);
+    }
+    let mut count = 0;
+    for entry in fs::read_dir(profiles)? {
+        let dir = entry?.path();
+        if local_entry(&dir)?.is_some_and(|kind| kind.is_dir())
+            && local_entry(&dir.join("axolotl_config.json"))?
+                .is_some_and(|kind| kind.is_file())
+        {
+            count += 1;
+        }
+    }
+    Ok(Some(count))
+}
+
+fn report_profiles(profiles: &Path) {
+    match count_configs(profiles) {
+        Ok(Some(count)) => {
+            println!(
+                "  profiles    {count} 个本地子目录含 axolotl_config.json"
+            );
+            println!("  只检查配置文件是否存在，未验证能否导入。未跟随链接。");
+        }
+        Ok(None) => {
+            println!("  未发现普通的 profiles 目录。自定义位置可单独拖入。")
+        }
+        Err(_) => println!("  无法确认 profiles 目录中的配置文件数量。"),
     }
 }
 
@@ -97,7 +150,6 @@ async fn scan(root: &Path) -> Result<()> {
         },
         Err(_) => "无法读取",
     };
-    println!("更新通道    {channel}");
     let mut found = false;
     for name in [
         "release/app.db",
@@ -108,9 +160,21 @@ async fn scan(root: &Path) -> Result<()> {
     ] {
         let file = root.join(name);
         if file.try_exists()? {
+            if !found {
+                println!("更新通道    {channel}");
+            }
             report(name, &file).await;
             found = true;
         }
+    }
+    if !found
+        && root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("profiles"))
+    {
+        report_profiles(root);
+        return Ok(());
     }
     if !found {
         println!(
@@ -143,6 +207,7 @@ async fn scan(root: &Path) -> Result<()> {
             report(&format!("{dir} 备份 #{}", i + 1), path).await;
         }
     }
+    report_profiles(&root.join("profiles"));
     Ok(())
 }
 
@@ -162,11 +227,13 @@ fn target() -> Option<PathBuf> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
     println!("星光启动器 · 实例索引检查");
-    println!("请先完全退出启动器。此工具只统计数量，不修改源文件。");
+    println!("旧版 Beta 已下载正式版、正在等待重启时，请先另存数据再退出。");
+    println!("请优先检查离线备份。此工具只统计数量，不修改源文件。");
     println!(
-        "默认检查安装版，可将旧数据目录、.Axolotl 文件夹或单个 .db 文件拖到本工具上。"
+        "默认检查安装版。可拖入旧数据目录、.Axolotl、profiles 或单个 .db 文件。"
     );
-    println!("备份按文件名排序。请勿上传数据库或用空库覆盖旧库。\n");
+    println!("备份按文件名排序。最新备份也可能为空，请检查早期备份。");
+    println!("请勿上传数据库或用空库覆盖旧库。\n");
     let ok = match target() {
         Some(path) => scan(&path).await.is_ok(),
         None => false,
@@ -189,6 +256,35 @@ async fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use sqlx::sqlite::SqliteJournalMode;
+
+    #[test]
+    fn counts_only_direct_local_folders_with_a_config_file() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = root.path().join("profiles");
+        assert_eq!(count_configs(&profiles).unwrap(), None);
+        fs::create_dir_all(profiles.join("未命名 存档/saves")).unwrap();
+        fs::create_dir_all(profiles.join("nested/extra")).unwrap();
+        fs::create_dir_all(profiles.join("invalid/axolotl_config.json"))
+            .unwrap();
+        fs::write(profiles.join("axolotl_config.json"), []).unwrap();
+        fs::write(profiles.join("nested/extra/axolotl_config.json"), [])
+            .unwrap();
+        assert_eq!(count_configs(&profiles).unwrap(), Some(0));
+
+        let candidate = profiles.join("未命名 存档/axolotl_config.json");
+        fs::write(&candidate, b"private content").unwrap();
+        #[cfg(windows)]
+        junction::create(profiles.join("未命名 存档"), profiles.join("link"))
+            .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            profiles.join("未命名 存档"),
+            profiles.join("link"),
+        )
+        .unwrap();
+        assert_eq!(count_configs(&profiles).unwrap(), Some(1));
+        assert_eq!(fs::read(&candidate).unwrap(), b"private content");
+    }
 
     #[tokio::test]
     async fn checks_committed_wal_rows_without_creating_source_sidecars() {
