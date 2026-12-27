@@ -112,9 +112,6 @@ jobs:
           - name: Windows x64
             runner: windows-2025
             args: --config tauri-release.conf.json --config tauri-modern.conf.json
-          - name: macOS universal
-            runner: macos-15
-            args: --target universal-apple-darwin --config tauri-release.conf.json
     runs-on: ${{ matrix.runner }}
     env:
       SQLX_OFFLINE: true
@@ -139,44 +136,6 @@ jobs:
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
 
       - uses: ./.github/actions/setup-desktop-native
-      - name: Restore Rust dependencies
-        if: runner.os == 'macOS'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: desktop-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Set up Rust compiler cache
-        if: runner.os == 'macOS'
-        id: sccache-setup
-        continue-on-error: true
-        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.18.0
-
-      - name: Check Rust compiler cache availability
-        id: sccache
-        if: steps.sccache-setup.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        env:
-          SCCACHE_GHA_ENABLED: 'true'
-        run: '"${SCCACHE_PATH}" "$(rustup which rustc)" -vV'
-
-      - name: Enable Rust compiler cache
-        if: steps.sccache.outcome == 'success'
-        shell: bash
-        run: |
-          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
-          echo 'SCCACHE_GHA_ENABLED=true' >> "$GITHUB_ENV"
-
-      - name: Report unavailable Rust compiler cache
-        if: steps.sccache-setup.outcome == 'failure' || steps.sccache.outcome == 'failure'
-        shell: bash
-        run: echo '::warning::Rust compiler cache is unavailable; this build will continue without compiler caching.'
-
-      - name: Add macOS universal targets
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -225,7 +184,6 @@ jobs:
         run: node scripts/axolotl/set-version.mjs "${{ github.ref_name }}"
 
       - name: Compile Linux and Windows applications with full LTO
-        if: runner.os != 'macOS'
         env:
           CARGO_BUILD_JOBS: '2'
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
@@ -238,10 +196,9 @@ jobs:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          TAURI_BUNDLER_DMG_IGNORE_CI: ${{ runner.os == 'macOS' && 'true' || '' }}
         with:
           projectPath: apps/app
-          tauriScript: ${{ runner.os == 'macOS' && 'pnpm tauri' || 'node ../../scripts/axolotl/bundle-prebuilt.mjs' }}
+          tauriScript: node ../../scripts/axolotl/bundle-prebuilt.mjs
           args: ${{ matrix.args }} --config tauri-updater.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: Starlight Launcher ${{ github.ref_name }}
@@ -373,15 +330,21 @@ jobs:
             throw "Binary not found at $appExe"
           }
 
-      - name: Show Rust compiler cache statistics
-        if: always() && steps.sccache.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: '"${SCCACHE_PATH}" --show-stats'
+  macos:
+    name: macOS universal
+    needs: preflight
+    uses: ./.github/workflows/macos-release.yml
+    with:
+      tag: ${{ github.ref_name }}
+      commit: ${{ github.sha }}
+    secrets:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   verify-and-publish:
     name: Verify and publish
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-24.04
     concurrency:
       group: skin-site-${{ github.ref_name }}

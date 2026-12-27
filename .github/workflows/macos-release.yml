@@ -1,0 +1,198 @@
+name: Build and sign macOS universal
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+    secrets:
+      CURSEFORGE_API_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: true
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  SQLX_OFFLINE: 'true'
+  CARGO_PROFILE_RELEASE_LTO: 'true'
+
+jobs:
+  resources:
+    name: Prepare shared Java and skin editor resources
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify the tagged source
+        id: source
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/axolotl/prepare-build-resources.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-resources
+          path: target/build-resources/
+          overwrite: true
+          retention-days: 7
+          include-hidden-files: true
+          if-no-files-found: error
+
+  compile:
+    name: Compile macOS (${{ matrix.target }})
+    needs: resources
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: aarch64-apple-darwin
+            jobs: '2'
+          - runner: macos-26-intel
+            target: x86_64-apple-darwin
+            jobs: '4'
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      AXOLOTL_BUILD_RESOURCES: ${{ github.workspace }}/target/build-resources
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resources.outputs.commit }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Use the repository toolchain on a native runner
+        run: |
+          set -euo pipefail
+          toolchain="$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)"
+          [[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt
+          rustup target add "$TARGET" --toolchain "$toolchain"
+          rustc -vV | grep -Fx "host: $TARGET"
+          # Keep room for full LTO and swap on the hosted runner.
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            active="$(rustup show active-toolchain | cut -d' ' -f1)"
+            rustup default "$active"
+            while read -r installed _; do
+              if [[ -n "$installed" && "$installed" != "$active" ]]; then
+                rustup toolchain uninstall "$installed"
+              fi
+            done < <(rustup toolchain list)
+          fi
+          df -h .
+      - uses: ./.github/actions/setup-desktop-native
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-resources
+          path: target/build-resources
+      - run: node scripts/axolotl/set-version.mjs "$RELEASE_TAG"
+      - name: Compile the native application with full LTO
+        env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: node scripts/axolotl/build-desktop.mjs --profile release --target "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/Starlight Launcher
+            target/${{ matrix.target }}/release/axolotl-build.json
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  package:
+    name: Package macOS universal
+    needs: [resources, compile]
+    runs-on: macos-26-intel
+    permissions:
+      contents: write
+    env:
+      AXOLOTL_BUILD_RESOURCES: ${{ github.workspace }}/target/build-resources
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ needs.resources.outputs.commit }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: rustup show active-toolchain
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-resources
+          path: target/build-resources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-aarch64-apple-darwin
+          path: target/macos-input/aarch64-apple-darwin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-x86_64-apple-darwin
+          path: target/macos-input/x86_64-apple-darwin
+      - run: node scripts/axolotl/set-version.mjs "$RELEASE_TAG"
+      - name: Validate both builds, merge architectures and sign the updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/axolotl/package-macos-universal.mjs
+      - name: Stage the universal disk image and signed updater
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bundle=target/universal-apple-darwin/release/bundle
+          dmgs=("$bundle"/dmg/*.dmg)
+          updates=("$bundle"/macos/*.app.tar.gz)
+          if [[ ${#dmgs[@]} != 1 || ${#updates[@]} != 1 ]]; then
+            echo '::error::Expected exactly one macOS disk image and one universal updater.'
+            exit 1
+          fi
+          if [[ ! -s "${dmgs[0]}" || ! -s "${updates[0]}" || ! -s "${updates[0]}.sig" ]]; then
+            echo '::error::Missing or empty macOS package or updater signature.'
+            exit 1
+          fi
+          out="$RUNNER_TEMP/macos-assets"
+          mkdir -p "$out"
+          cp "${dmgs[0]}" "$out/Starlight.Launcher_${RELEASE_TAG#v}_universal.dmg"
+          cp "${updates[0]}" "$out/Starlight.Launcher_universal.app.tar.gz"
+          cp "${updates[0]}.sig" "$out/Starlight.Launcher_universal.app.tar.gz.sig"
+          shasum -a 256 "$out"/*
+      - name: Upload only the macOS assets to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/macos-assets/*
