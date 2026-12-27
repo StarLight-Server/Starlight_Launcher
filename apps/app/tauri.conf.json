@@ -24,11 +24,7 @@
       "icons/AxolotlAssets.car"
     ],
     "windows": {
-      "allowDowngrades": true,
-      "nsis": {
-        "installMode": "currentUser",
-        "installerHooks": "./nsis/hooks.nsi"
-      }
+      "allowDowngrades": true
     },
     "longDescription": "",
     "macOS": {

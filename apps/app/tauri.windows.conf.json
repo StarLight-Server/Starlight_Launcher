@@ -1,4 +1,7 @@
 {
+  "build": {
+    "beforeBuildCommand": "pnpm turbo run build --filter=@modrinth/app-frontend && node ../../scripts/axolotl/build-desktop.mjs --installer-only"
+  },
   "bundle": {
     "targets": ["nsis"],
     "resources": {
@@ -10,6 +13,8 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "template": "./nsis/installer.nsi",
+        "installerHooks": "./nsis/native-hooks.nsi",
         "languages": ["SimpChinese", "English"]
       }
     }
