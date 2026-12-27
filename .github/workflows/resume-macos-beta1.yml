@@ -20,7 +20,7 @@ env:
 jobs:
   preflight:
     name: Release preflight
-    if: github.event.created && github.repository == 'StarLight-Server/Starlight_Launcher'
+    if: github.ref == 'refs/heads/codex/resume-macos-1.1.0-beta1' && github.repository == 'StarLight-Server/Starlight_Launcher'
     runs-on: ubuntu-24.04
     env:
       SQLX_OFFLINE: true
@@ -100,17 +100,107 @@ jobs:
               ($files["Axolotl_Launcher_1.1.0-beta1_x64_nsis-setup.exe.sig"] | startswith("sha256:") and . != "sha256:2d919f0e88450def2574b408f524b9aa3a88dc8d7e6bc37fa6e71d3391980c66") and
               ([.assets[].name | select(endswith(".dmg") or contains("_universal.app.tar.gz") or endswith("latest.json"))] | length == 0)'
 
+      - name: Verify artifacts from both original native builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          run_id=52117179266
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
+            jq -e '.head_sha == "18db826d9fe892ed76d9ee1401aee1f3b35be43e" and .status == "completed" and .conclusion != "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/1/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion == "success") | .id] as $ok |
+              ([161153397250,161153886142,161154408199,161154408198] - $ok | length == 0)'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" |
+            jq -e '[.artifacts[] | select(.expired == false)] |
+              (length == 3) and
+              ((map({key: .name, value: .digest}) | from_entries) == {
+                "macos-aarch64-apple-darwin": "sha256:6885fa2ad70dac138e8464ce1cff1d9d2007c2579fb5fffea6688d03b9ba7fb9",
+                "macos-x86_64-apple-darwin": "sha256:cc8ca3fd41e76a65f99363697e3bcb6a6ca6dbb03c5c36166ffad20bd9915fa3",
+                "macos-resources": "sha256:ecebdd305288bc4392fe2209255efcb72b78cd0d24a719e6446a96d3aafe01e3"
+              })'
+
   macos:
-    name: macOS universal
+    name: Package macOS universal
     needs: preflight
-    uses: ./.github/workflows/macos-release.yml
-    with:
-      tag: v1.1.0-beta1
-      commit: 6b055e14814e0b434161a6eec236a895904d6be7
-    secrets:
-      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SQLX_OFFLINE: 'true'
+      CARGO_PROFILE_RELEASE_LTO: 'true'
+      AXOLOTL_BUILD_RESOURCES: ${{ github.workspace }}/target/build-resources
+      TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 6b055e14814e0b434161a6eec236a895904d6be7
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: rustup show active-toolchain
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52117179266
+          digest-mismatch: error
+          name: macos-resources
+          path: target/build-resources
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52117179266
+          digest-mismatch: error
+          name: macos-aarch64-apple-darwin
+          path: target/macos-input/aarch64-apple-darwin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52117179266
+          digest-mismatch: error
+          name: macos-x86_64-apple-darwin
+          path: target/macos-input/x86_64-apple-darwin
+      - run: node scripts/axolotl/set-version.mjs "$RELEASE_TAG"
+      - name: Validate both builds, merge architectures and sign the updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/axolotl/package-macos-universal.mjs
+      - name: Stage the universal disk image and signed updater
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bundle=target/universal-apple-darwin/release/bundle
+          dmgs=("$bundle"/dmg/*.dmg)
+          updates=("$bundle"/macos/*.app.tar.gz)
+          if [[ ${#dmgs[@]} != 1 || ${#updates[@]} != 1 ]]; then
+            echo '::error::Expected exactly one macOS disk image and one universal updater.'
+            exit 1
+          fi
+          if [[ ! -s "${dmgs[0]}" || ! -s "${updates[0]}" || ! -s "${updates[0]}.sig" ]]; then
+            echo '::error::Missing or empty macOS package or updater signature.'
+            exit 1
+          fi
+          out="$RUNNER_TEMP/macos-assets"
+          mkdir -p "$out"
+          cp "${dmgs[0]}" "$out/Starlight.Launcher_${RELEASE_TAG#v}_universal.dmg"
+          cp "${updates[0]}" "$out/Starlight.Launcher_universal.app.tar.gz"
+          cp "${updates[0]}.sig" "$out/Starlight.Launcher_universal.app.tar.gz.sig"
+          shasum -a 256 "$out"/*
+      - name: Upload only the macOS assets to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/macos-assets/*
 
   verify-and-publish:
     name: Verify and publish
