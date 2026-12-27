@@ -188,6 +188,39 @@ jobs:
 
       - uses: ./.github/actions/replace-gradle-mirror
 
+      - name: Reserve Linux ARM64 swap for full LTO
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          available=$(df --output=avail -B1 "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }')
+          required=$((14 * 1024 * 1024 * 1024))
+          if [ "$available" -lt "$required" ]; then
+            echo 'Insufficient disk space for ARM64 release swap' >&2
+            exit 1
+          fi
+          swap_file="$RUNNER_TEMP/axolotl-release.swap"
+          sudo fallocate -l 12G "$swap_file"
+          sudo chmod 600 "$swap_file"
+          sudo mkswap "$swap_file"
+          sudo swapon "$swap_file"
+      - name: Reserve Windows pagefile for full LTO
+        if: runner.os == 'Windows'
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 12GB
+          maximum-size: 24GB
+          disk-root: 'D:'
+      - name: Verify Windows pagefile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pagefiles = Get-CimInstance Win32_PageFileUsage
+          $pagefiles | Format-Table Name, AllocatedBaseSize, CurrentUsage, PeakUsage
+          $releasePagefile = $pagefiles | Where-Object { $_.Name -eq 'D:\pagefile.sys' }
+          if (!$releasePagefile -or $releasePagefile.AllocatedBaseSize -lt 12288) {
+            throw 'Windows release requires an active pagefile of at least 12 GB on D:'
+          }
+
       - name: Set release version
         run: node scripts/axolotl/set-version.mjs "${{ github.ref_name }}"
 
