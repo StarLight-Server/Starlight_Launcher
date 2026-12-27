@@ -64,7 +64,10 @@ export function version() {
 export function requireProfile(profile) {
     if (!['release', 'ci'].includes(profile))
         throw new Error(`Unsupported build profile: ${profile}`)
-    if (profile === 'release' && process.env.CARGO_PROFILE_RELEASE_LTO !== 'true') {
+    const thinTrial =
+        process.env.GITHUB_REF === 'refs/heads/codex/test-thinlto-1.1.0-beta1' &&
+        process.env.CARGO_PROFILE_RELEASE_LTO === 'thin'
+    if (profile === 'release' && process.env.CARGO_PROFILE_RELEASE_LTO !== 'true' && !thinTrial) {
         throw new Error('Published builds require CARGO_PROFILE_RELEASE_LTO=true (fat LTO)')
     }
 }

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Starlight LTO comparison
+
+on:
+  push:
+    branches: ['codex/test-thinlto-1.1.0-beta1']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.platform }} / ${{ matrix.lto == 'true' && 'fat' || 'thin' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x64
+            runner: ubuntu-24.04
+            lto: 'thin'
+          - platform: Linux arm64
+            runner: ubuntu-24.04-arm
+            lto: 'thin'
+          - platform: Windows x64
+            runner: windows-2025
+            lto: 'thin'
+          - platform: Linux x64
+            runner: ubuntu-24.04
+            lto: 'true'
+          - platform: Linux arm64
+            runner: ubuntu-24.04-arm
+            lto: 'true'
+          - platform: Windows x64
+            runner: windows-2025
+            lto: 'true'
+    env:
+      SQLX_OFFLINE: 'true'
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - uses: ./.github/actions/setup-desktop-native
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get -o Acquire::ForceIPv4=true update && sudo apt-get -o Acquire::ForceIPv4=true install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Blockbench skin editor dependencies
+        run: npm ci
+        working-directory: third-party/blockbench
+
+      - uses: ./.github/actions/replace-gradle-mirror
+
+      - name: Reserve Linux swap for both LTO modes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Prefer a dedicated temporary disk. Keep room for Cargo and Tauri on the workspace volume.
+          available_gib() {
+            df --output=avail -B1 "$1" | awk 'NR == 2 { print int($1 / 1073741824) }'
+          }
+          swap_dir="$RUNNER_TEMP"
+          capacity=$(($(available_gib "$swap_dir") - 8))
+          if mountpoint -q /mnt; then
+            scratch=$(($(available_gib /mnt) - 2))
+            if (( scratch > capacity )); then
+              swap_dir=/mnt
+              capacity=$scratch
+            fi
+          fi
+          if (( capacity < 4 )); then
+            df -h "$swap_dir"
+            echo 'Insufficient disk space for Linux release swap' >&2
+            exit 1
+          fi
+          swap_gib=$((capacity < 12 ? capacity : 12))
+          swap_file=$(sudo mktemp "$swap_dir/starlight-release.swap.XXXXXXXX")
+          sudo fallocate -l "${swap_gib}G" "$swap_file"
+          sudo mkswap "$swap_file"
+          sudo swapon "$swap_file"
+          free -h
+
+      - name: Reserve Windows pagefile for both LTO modes
+        if: runner.os == 'Windows'
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
+        with:
+          minimum-size: 12GB
+          maximum-size: 24GB
+          disk-root: 'D:'
+      - name: Verify Windows pagefile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pagefiles = Get-CimInstance Win32_PageFileUsage
+          $pagefiles | Format-Table Name, AllocatedBaseSize, CurrentUsage, PeakUsage
+          $releasePagefile = $pagefiles | Where-Object { $_.Name -eq 'D:\pagefile.sys' }
+          if (!$releasePagefile -or $releasePagefile.AllocatedBaseSize -lt 12288) {
+            throw 'Windows release requires an active pagefile of at least 12 GB on D:'
+          }
+
+      - name: Compile desktop application without signing
+        id: build
+        run: node scripts/axolotl/compare-lto.mjs build
+
+      - name: 'Compile report ${{ steps.build.outputs.report }}'
+        if: always()
+        shell: bash
+        run: echo 'The report is in the job summary.'
+
+      - name: Package unsigned desktop installers locally
+        id: bundle
+        run: node scripts/axolotl/compare-lto.mjs bundle
+
+      - name: 'Package report ${{ steps.bundle.outputs.report }}'
+        if: always() && steps.bundle.outcome != 'skipped'
+        shell: bash
+        run: echo 'No installer is published or uploaded.'
