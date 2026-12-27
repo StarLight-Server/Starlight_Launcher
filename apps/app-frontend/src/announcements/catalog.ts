@@ -33,6 +33,25 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.7',
+		version: '1.0.7',
+		publishedAt: '2026-12-27',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.7',
+			'zh-CN': 'Starlight Launcher 1.0.7',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'You can now sign out of your StarLight account from the sidebar. Your saved Minecraft accounts, instances and worlds stay on this device.',
+					'zh-CN':
+						'在侧栏「用户信息」中点击「退出登录」即可退出 StarLight 账号。已保存的 Minecraft 账号、实例和存档都会保留。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.6',
 		version: '1.0.6',
 		publishedAt: '2026-12-26',

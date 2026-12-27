@@ -210,62 +210,81 @@ jobs:
           updaterJsonPreferNsis: true
           retryAttempts: 2
 
-      - name: Publish Windows distribution variants
+      - name: Stage Windows installers
         if: runner.os == 'Windows'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        id: windows_installers
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}" -replace '^v', ''
-          $appName = (Get-Content apps/app/tauri.conf.json -Raw | ConvertFrom-Json).mainBinaryName
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
           $outDir = "target/release/bundle/nsis"
-          $buildDir = "target/portable-build"
           $publishDir = Join-Path $env:RUNNER_TEMP "windows-assets"
-
           New-Item -ItemType Directory -Force -Path $publishDir | Out-Null
 
-          $modernInstallers = @(Get-ChildItem $outDir -Filter '*-setup.exe' -File)
-          if ($modernInstallers.Count -ne 1) {
-            throw "Expected one modern installer, found $($modernInstallers.Count)"
+          # Tauri reuses the same setup filename for both variants.
+          $modern = @(Get-ChildItem $outDir -Filter '*-setup.exe' -File)
+          if ($modern.Count -ne 1) {
+            throw "Expected one modern NSIS installer, found $($modern.Count)"
           }
-
-          $modernName = "Axolotl_Launcher_${version}_x64_modern-setup.exe"
-          $modernPath = Join-Path $publishDir $modernName
-          Copy-Item -Force $modernInstallers[0].FullName $modernPath
-          gh release upload "${{ github.ref_name }}" $modernPath --clobber
-
-          $modernSignature = "$($modernInstallers[0].FullName).sig"
-          if (Test-Path $modernSignature) {
-            $modernSignaturePath = "$modernPath.sig"
-            Copy-Item -Force $modernSignature $modernSignaturePath
-            gh release upload "${{ github.ref_name }}" $modernSignaturePath --clobber
-            gh release delete-asset "${{ github.ref_name }}" "$($modernInstallers[0].Name).sig" --yes
-          }
-          gh release delete-asset "${{ github.ref_name }}" $modernInstallers[0].Name --yes
+          $modernPath = Join-Path $publishDir "Axolotl_Launcher_${version}_x64_modern-setup.exe"
+          Move-Item -LiteralPath $modern[0].FullName -Destination $modernPath
+          Move-Item -LiteralPath "$($modern[0].FullName).sig" -Destination "$modernPath.sig"
 
           pnpm --filter @modrinth/app tauri bundle --config tauri-release.conf.json --config tauri-native.conf.json
           if ($LASTEXITCODE -ne 0) {
             throw "Native NSIS bundling failed with exit code $LASTEXITCODE"
           }
 
-          $nativeInstallers = @(Get-ChildItem $outDir -Filter '*-setup.exe' -File)
-          if ($nativeInstallers.Count -ne 1) {
-            throw "Expected one native NSIS installer, found $($nativeInstallers.Count)"
+          $native = @(Get-ChildItem $outDir -Filter '*-setup.exe' -File)
+          if ($native.Count -ne 1) {
+            throw "Expected one native NSIS installer, found $($native.Count)"
+          }
+          $nativePath = Join-Path $publishDir "Axolotl_Launcher_${version}_x64_nsis-setup.exe"
+          Move-Item -LiteralPath $native[0].FullName -Destination $nativePath
+          "modern=$modernPath" >> $env:GITHUB_OUTPUT
+          "native=$nativePath" >> $env:GITHUB_OUTPUT
+
+      - name: Sign the standalone native Windows installer
+        if: runner.os == 'Windows'
+        env:
+          NATIVE_INSTALLER: ${{ steps.windows_installers.outputs.native }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          node apps/app/node_modules/@tauri-apps/cli/tauri.js signer sign "$env:NATIVE_INSTALLER" > $null
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native installer signing failed with exit code $LASTEXITCODE"
           }
 
-          $nativeName = "Axolotl_Launcher_${version}_x64_nsis-setup.exe"
-          $nativePath = Join-Path $publishDir $nativeName
-          Copy-Item -Force $nativeInstallers[0].FullName $nativePath
-          gh release upload "${{ github.ref_name }}" $nativePath --clobber
+      - name: Verify Windows installer signatures
+        if: runner.os == 'Windows'
+        env:
+          CARGO_BUILD_JOBS: '2'
+          MODERN_INSTALLER: ${{ steps.windows_installers.outputs.modern }}
+          NATIVE_INSTALLER: ${{ steps.windows_installers.outputs.native }}
+        shell: pwsh
+        run: |
+          $key = (Get-Content apps/app/tauri-release.conf.json -Raw | ConvertFrom-Json).plugins.updater.pubkey
+          cargo run --locked --release --package axolotl-installer-ui --example verify_installer_signatures -- "$key" "$env:MODERN_INSTALLER" "$env:NATIVE_INSTALLER"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows installer signature verification failed with exit code $LASTEXITCODE"
+          }
 
-          $nativeSignature = "$($nativeInstallers[0].FullName).sig"
-          if (Test-Path $nativeSignature) {
-            $nativeSignaturePath = "$nativePath.sig"
-            Copy-Item -Force $nativeSignature $nativeSignaturePath
-            gh release upload "${{ github.ref_name }}" $nativeSignaturePath --clobber
+      - name: Publish Windows distribution variants
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODERN_INSTALLER: ${{ steps.windows_installers.outputs.modern }}
+          NATIVE_INSTALLER: ${{ steps.windows_installers.outputs.native }}
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          $appName = (Get-Content apps/app/tauri.conf.json -Raw | ConvertFrom-Json).mainBinaryName
+          $buildDir = "target/portable-build"
+          $publishDir = Join-Path $env:RUNNER_TEMP "windows-assets"
+          gh release upload "$env:GITHUB_REF_NAME" "$env:MODERN_INSTALLER" "$env:MODERN_INSTALLER.sig" "$env:NATIVE_INSTALLER" "$env:NATIVE_INSTALLER.sig" --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows installer upload failed with exit code $LASTEXITCODE"
           }
 
           # Reuse the binary already built by tauri-action
@@ -293,7 +312,7 @@ jobs:
             Write-Output "Created portable zip: $zipPath"
 
             # Upload portable zip (for manual download only)
-            gh release upload "${{ github.ref_name }}" "$zipPath" --clobber
+            gh release upload "$env:GITHUB_REF_NAME" "$zipPath" --clobber
           } else {
             throw "Binary not found at $appExe"
           }
@@ -426,6 +445,11 @@ jobs:
             release-check/release.json \
             "${GITHUB_REF_NAME}"
 
+      # The stable hotfix can be tagged from a different branch than main.
+      - name: Export website announcements from the release tag
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: node scripts/axolotl/create-website-release-catalog.mjs release-check/catalog.json
+
       - name: Check out website branch
         if: ${{ !contains(github.ref_name, '-') }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -441,8 +465,7 @@ jobs:
           node scripts/axolotl/create-website-release-metadata.mjs \
             release-check/release.json \
             apps/website/releases/latest.json
-          node scripts/axolotl/create-website-release-catalog.mjs \
-            apps/website/releases/catalog.json
+          cp release-check/catalog.json apps/website/releases/catalog.json
 
           git config user.name "Axolotl Release Bot"
           git config user.email "release@axolotl.local"

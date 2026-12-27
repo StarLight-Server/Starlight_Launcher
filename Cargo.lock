@@ -406,6 +406,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "embed-resource",
+ "minisign-verify",
  "native-dialog",
  "serde",
  "serde_json",
@@ -6841,7 +6842,7 @@ dependencies = [
 
 [[package]]
 name = "theseus"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "ariadne",
  "async-minecraft-ping",
@@ -6945,7 +6946,7 @@ dependencies = [
 
 [[package]]
 name = "theseus_gui"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "ashpd",
  "async_zip",
