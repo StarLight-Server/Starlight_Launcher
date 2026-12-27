@@ -475,6 +475,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "embed-resource",
+ "minisign-verify",
  "native-dialog",
  "serde",
  "serde_json",

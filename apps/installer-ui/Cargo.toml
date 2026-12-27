@@ -12,6 +12,10 @@ publish = false
 # Used in build.rs to embed the Windows installer icon.
 ignored = ["embed-resource"]
 
+[dev-dependencies]
+base64.workspace = true
+minisign-verify = "0.2.5"
+
 [build-dependencies]
 embed-resource = "3.0.11"
 
