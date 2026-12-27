@@ -1,0 +1,110 @@
+name: Repair beta1 native installer signature
+
+on:
+  push:
+    branches: [codex/repair-v1.1.0-beta1-native-signature]
+
+permissions:
+  contents: write
+
+# Serialize against this tag's existing verify-and-publish job.
+concurrency:
+  group: skin-site-v1.1.0-beta1
+  cancel-in-progress: false
+
+jobs:
+  sign-pinned-native-installer:
+    if: github.repository == 'StarLight-Server/Starlight_Launcher' && github.event.created && github.ref == 'refs/heads/codex/repair-v1.1.0-beta1-native-signature'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TAG: v1.1.0-beta1
+      TAG_OBJECT: c095e658aabda3f0655976aaeedb282cbcff4dde
+      NATIVE: Axolotl_Launcher_1.1.0-beta1_x64_nsis-setup.exe
+      NATIVE_SHA: db402e438a8bf376dd8b2e6d6204aefc527efe243e409b802aece60b98396eba
+      MODERN: Axolotl_Launcher_1.1.0-beta1_x64_modern-setup.exe
+      MODERN_SHA: 4cb3c636b214365b80537ba1ef00dd407cea0cbad5517f1e6979846f8ff00d07
+      DUPLICATE_SHA: 2d919f0e88450def2574b408f524b9aa3a88dc8d7e6bc37fa6e71d3391980c66
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 6b055e14814e0b434161a6eec236a895904d6be7
+          persist-credentials: false
+      - name: Check the exact tag, both installers and their duplicated signature
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')" = "$TAG_OBJECT"
+          gh release view "$TAG" --json tagName,isDraft
+          mkdir original
+          gh release download "$TAG" --dir original -p "$NATIVE" -p "$NATIVE.sig" -p "$MODERN" -p "$MODERN.sig"
+          cd original
+          printf '%s  %s\n' "$NATIVE_SHA" "$NATIVE" "$MODERN_SHA" "$MODERN" "$DUPLICATE_SHA" "$NATIVE.sig" "$DUPLICATE_SHA" "$MODERN.sig" | sha256sum --check -
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .nvmrc
+      - name: Prepare locked Tauri signer and matching Minisign verifier
+        run: |
+          set -euo pipefail
+          pnpm --filter @modrinth/app install --frozen-lockfile --ignore-scripts
+          jq -r '.plugins.updater.pubkey' apps/app/tauri-release.conf.json | base64 -d > "$RUNNER_TEMP/launcher.pub"
+          cd "$RUNNER_TEMP"
+          mkdir -p verify/src
+          cd verify
+          printf '%s\n' '[package]' 'name="verify"' 'version="0.0.1"' 'edition="2021"' '[dependencies]' 'minisign-verify="=0.2.5"' > Cargo.toml
+          cat > src/main.rs <<'RS'
+          use minisign_verify::{PublicKey, Signature};
+          use std::{fs, path::Path};
+          fn main() -> Result<(), Box<dyn std::error::Error>> {
+              let args: Vec<_> = std::env::args_os().collect();
+              let public = PublicKey::from_file(Path::new(&args[1]))?;
+              let signature = Signature::from_file(Path::new(&args[2]))?;
+              public.verify(&fs::read(&args[3])?, &signature, true)?;
+              println!("Verified {:?}", args[3]);
+              Ok(())
+          }
+          RS
+          cargo +stable generate-lockfile
+          grep -Fxq 'checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"' Cargo.lock
+          cargo +stable build --locked --release
+      - name: Verify the modern signature and reproduce the native mismatch
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/verify/target/release/verify"
+          base64 -d "original/$MODERN.sig" > "$RUNNER_TEMP/modern.sig"
+          "$check" "$RUNNER_TEMP/launcher.pub" "$RUNNER_TEMP/modern.sig" "original/$MODERN"
+          if "$check" "$RUNNER_TEMP/launcher.pub" "$RUNNER_TEMP/modern.sig" "original/$NATIVE"; then
+            echo 'Signature is already valid, stopping without changes'
+            exit 1
+          fi
+          mkdir repaired
+          cp "original/$NATIVE" "repaired/$NATIVE"
+      - name: Sign only the fixed native installer digest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$NATIVE_SHA" "repaired/$NATIVE" | sha256sum --check -
+          node apps/app/node_modules/@tauri-apps/cli/tauri.js signer sign "repaired/$NATIVE" >/dev/null
+      - name: Verify the signature before replacing just the one sidecar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/verify/target/release/verify"
+          base64 -d "repaired/$NATIVE.sig" > "$RUNNER_TEMP/repaired.sig"
+          "$check" "$RUNNER_TEMP/launcher.pub" "$RUNNER_TEMP/repaired.sig" "original/$NATIVE"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')" = "$TAG_OBJECT"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$TAG" --arg name "$NATIVE" --arg file "sha256:$NATIVE_SHA" --arg stale "sha256:$DUPLICATE_SHA" '
+            .[] | select(.tag_name == $tag) |
+            [.assets[] | select(.name == $name) | .digest] == [$file] and
+            [.assets[] | select(.name == ($name + ".sig")) | .digest] == [$stale]'
+          gh release upload "$TAG" "repaired/$NATIVE.sig" --clobber
+          gh release download "$TAG" -p "$NATIVE.sig" -p "$MODERN.sig" --dir published
+          cmp "repaired/$NATIVE.sig" "published/$NATIVE.sig"
+          cmp "original/$MODERN.sig" "published/$MODERN.sig"
+          sha256sum "published/$NATIVE.sig"
+          gh release view "$TAG" --json tagName,isDraft
