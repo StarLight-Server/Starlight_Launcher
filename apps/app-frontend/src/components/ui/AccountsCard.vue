@@ -1,16 +1,27 @@
 <template>
-	<div v-if="skinSiteUser" class="flex items-center gap-3 mt-2 p-3 rounded-xl bg-button-bg">
-		<Avatar :src="axolotlLogo" size="36px" />
-		<div class="flex min-w-0 flex-col">
+	<div
+		v-if="skinSiteUser || skinSiteStatus === 'error'"
+		class="mt-2 flex items-center gap-2 rounded-xl bg-button-bg p-3"
+	>
+		<Avatar v-if="skinSiteUser" :src="axolotlLogo" size="36px" />
+		<div v-if="skinSiteUser" class="flex min-w-0 flex-1 flex-col">
 			<span class="truncate font-semibold text-contrast">{{ skinSiteUser.username }}</span>
 			<span class="text-secondary text-xs">{{ formatMessage(messages.skinSiteSignedIn) }}</span>
 		</div>
+		<p v-else class="m-0 min-w-0 flex-1 text-sm text-secondary">
+			{{ formatMessage(messages.skinSiteSyncError) }}
+		</p>
+		<button
+			type="button"
+			class="button-base flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border-0 bg-transparent px-2 py-1.5 text-xs font-semibold text-secondary hover:bg-button-hover hover:text-contrast"
+			@click="signOutOfStarLight"
+		>
+			<LogOutIcon class="size-4" aria-hidden="true" />
+			{{ formatMessage(messages.skinSiteSignOut) }}
+		</button>
 	</div>
 	<p v-else-if="skinSiteStatus === 'checking'" class="text-sm text-secondary">
 		{{ formatMessage(messages.skinSiteChecking) }}
-	</p>
-	<p v-else-if="skinSiteStatus === 'error'" class="text-sm text-secondary">
-		{{ formatMessage(messages.skinSiteSyncError) }}
 	</p>
 	<div
 		v-if="skinSiteUser"
@@ -251,6 +262,7 @@
 import {
 	CopyIcon,
 	LogInIcon,
+	LogOutIcon,
 	PlusIcon,
 	RadioButtonCheckedIcon,
 	RadioButtonIcon,
@@ -279,6 +291,7 @@ import {
 	requestSkinSitePlayers,
 	selectedSkinSitePlayerId,
 	selectSkinSitePlayer,
+	signOutSkinSite,
 	skinSitePlayers,
 	skinSitePlayersStatus,
 	skinSiteStatus,
@@ -294,6 +307,7 @@ import {
 	users,
 } from '@/helpers/auth'
 import { process_listener } from '@/helpers/events'
+import { clearHostedSession } from '@/helpers/hosted-packs'
 import { authenticateInstancePlayer } from '@/helpers/instance-player'
 import { minecraftLoginMessages } from '@/helpers/minecraft-login-messages'
 import { getPlayerHeadUrl } from '@/helpers/rendering/batch-skin-renderer.ts'
@@ -315,6 +329,12 @@ async function goToSkinSiteLogin() {
 function onSkinSiteSignedIn() {
 	void requestSkinSitePlayers().catch(() => {})
 }
+
+async function signOutOfStarLight() {
+	signOutSkinSite()
+	await clearHostedSession().catch(handleError)
+}
+
 const refreshingNetwork = ref(false)
 
 /**
@@ -782,6 +802,10 @@ onUnmounted(() => {
 })
 
 const messages = defineMessages({
+	skinSiteSignOut: {
+		id: 'minecraft-account.skin-site.sign-out',
+		defaultMessage: 'Sign out',
+	},
 	skinSiteSignedIn: {
 		id: 'minecraft-account.skin-site.signed-in',
 		defaultMessage: 'Signed in to StarLight Skin Site',

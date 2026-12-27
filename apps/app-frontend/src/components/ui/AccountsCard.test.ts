@@ -14,7 +14,7 @@ const { parse, compileScript } = require('vue/compiler-sfc')
 const componentUrl = new URL('./AccountsCard.vue', import.meta.url).href
 const stubs: Record<string, string> = {
 	'@tauri-apps/plugin-http': `export const fetch=(...args)=>globalThis.accountTestFetch(...args)`,
-	'@modrinth/assets': `export const CopyIcon={}, LogInIcon={}, PlusIcon={}, RadioButtonCheckedIcon={}, RadioButtonIcon={}, RefreshCwIcon={}, SpinnerIcon={}, TrashIcon={}`,
+	'@modrinth/assets': `export const CopyIcon={}, LogInIcon={}, LogOutIcon={}, PlusIcon={}, RadioButtonCheckedIcon={}, RadioButtonIcon={}, RefreshCwIcon={}, SpinnerIcon={}, TrashIcon={}`,
 	'@modrinth/ui': `export const Accordion={}, Avatar={}, ButtonStyled={}; export const defineMessages=x=>x; export const injectNotificationManager=()=>({handleError:()=>{}}); export const useVIntl=()=>({formatMessage:x=>x.defaultMessage})`,
 	'@tanstack/vue-query': `export const useQueryClient=()=>({refetchQueries:async()=>{}})`,
 	'@tauri-apps/api/event': `export const listen=async()=>()=>{}`,
@@ -58,7 +58,9 @@ const { default: AccountsCard } = await import(componentUrl)
 const {
 	resetSkinSiteSession,
 	signInSkinSite,
-	signOutSkinSite,
+	skinSiteStatus,
+	skinSiteUser,
+	skinSitePlayers,
 	selectedSkinSitePlayerId,
 	SKIN_SITE_ORIGIN,
 } = await import('../../composables/skin-site-session.ts')
@@ -76,6 +78,7 @@ type CardState = {
 	selectedAccount: TestAccount | undefined
 	setAccount: (account: TestAccount) => Promise<void>
 	setSkinSitePlayer: (id: string) => Promise<void>
+	signOutOfStarLight: () => Promise<void>
 	getAccountAvatarUrl: (account: TestAccount) => string | undefined
 }
 const renderer = createRenderer<TestNode, TestNode>({
@@ -106,6 +109,7 @@ async function fixture(hasOfficial = true, officialId = 'official', linkedMojang
 	let selected: string | undefined = hasOfficial ? officialId : undefined
 	let rejectLogin = false
 	let loginCalls = 0
+	let hostedSessionCleared = false
 	const storage = new Map<string, string>()
 	Object.defineProperty(globalThis, 'localStorage', {
 		configurable: true,
@@ -138,6 +142,10 @@ async function fixture(hasOfficial = true, officialId = 'official', linkedMojang
 		value: {
 			__TAURI_INTERNALS__: {
 				async invoke(command: string, args: Record<string, unknown>) {
+					if (command === 'plugin:install|hosted_set_session') {
+						hostedSessionCleared = args.token === null
+						return
+					}
 					if (command === 'plugin:auth|get_default_user') return selected
 					if (command === 'plugin:auth|get_users') return stored
 					if (command === 'plugin:auth|login_skin_site_player') {
@@ -179,8 +187,8 @@ async function fixture(hasOfficial = true, officialId = 'official', linkedMojang
 			await signInSkinSite({ username: 'Owner', password: 'password', clientId: 'test' })
 			await flush()
 		},
-		signOut() {
-			signOutSkinSite()
+		get hostedSessionCleared() {
+			return hostedSessionCleared
 		},
 		failLogin(value: boolean) {
 			rejectLogin = value
@@ -266,8 +274,14 @@ test('signing out removes unregistered choices while keeping saved accounts', as
 		await view.state.setAccount(
 			view.state.accounts.find((account) => account.profile.id === firstId)!,
 		)
-		view.signOut()
+		await view.state.signOutOfStarLight()
 		await flush()
+		assert.equal(skinSiteStatus.value, 'signed-out')
+		assert.equal(skinSiteUser.value, null)
+		assert.deepEqual(skinSitePlayers.value, [])
+		assert.equal(selectedSkinSitePlayerId.value, null)
+		assert.equal(localStorage.getItem('starlight-skin-site-token'), null)
+		assert.equal(view.hostedSessionCleared, true)
 		assert.deepEqual(
 			view.state.accounts.map((account) => account.profile.id),
 			[firstId, 'official'],

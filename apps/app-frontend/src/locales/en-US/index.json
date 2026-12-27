@@ -14795,6 +14795,9 @@
   "minecraft-account.skin-site.players.retry": {
     "message": "Retry"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "Sign out"
+  },
   "minecraft-account.skin-site.signed-in": {
     "message": "Signed in to StarLight Skin Site"
   },

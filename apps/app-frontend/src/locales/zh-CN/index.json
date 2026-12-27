@@ -827,6 +827,9 @@
   "app.home.luck.out-of": {
     "message": "满分 100"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "退出登录"
+  },
   "minecraft-account.skin-site.signed-in": {
     "message": "已登录 StarLight皮肤站"
   },

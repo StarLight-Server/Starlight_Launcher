@@ -161,6 +161,9 @@
   "app.home.luck.out-of": {
     "message": "滿分 100"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "登出"
+  },
   "minecraft-account.skin-site.signed-in": {
     "message": "已登入 StarLight皮膚站"
   },
