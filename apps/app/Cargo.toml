@@ -38,16 +38,15 @@ launcher-observability = { workspace = true }
 launcher-observability-mcp = { workspace = true }
 launcher-tools = { workspace = true }
 libc = { workspace = true }
-minisign-verify = { workspace = true }
 native-dialog = { workspace = true }
 notify = { workspace = true }
 paste = { workspace = true }
 quartz_nbt = { workspace = true, features = ["serde"] }
 regex = { workspace = true }
+semver = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serde_with = { workspace = true }
-semver = { workspace = true }
 sha2 = { workspace = true }
 tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
@@ -74,13 +73,7 @@ zip = { workspace = true }
 
 [dependencies.tauri]
 workspace = true
-features = [
-  "devtools",
-  "macos-private-api",
-  "protocol-asset",
-  "tray-icon",
-  "unstable"
-]
+features = ["devtools", "macos-private-api", "protocol-asset", "tray-icon", "unstable"]
 
 [dev-dependencies]
 png = { workspace = true }
