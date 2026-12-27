@@ -1,0 +1,278 @@
+name: Resume Starlight v1.1.0-beta1 macOS release
+
+on:
+  push:
+    branches: [codex/resume-macos-1.1.0-beta1]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: axolotl-release-refs/tags/v1.1.0-beta1
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: v1.1.0-beta1
+  TAG_OBJECT: c095e658aabda3f0655976aaeedb282cbcff4dde
+  RELEASE_COMMIT: 6b055e14814e0b434161a6eec236a895904d6be7
+
+jobs:
+  preflight:
+    name: Release preflight
+    if: github.event.created && github.repository == 'StarLight-Server/Starlight_Launcher'
+    runs-on: ubuntu-24.04
+    env:
+      SQLX_OFFLINE: true
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 6b055e14814e0b434161a6eec236a895904d6be7
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Verify required release history
+        run: |
+          for baseline in v1.0.2-beta17 v1.0.2-beta18 v1.0.3-beta1; do
+            if ! git merge-base --is-ancestor "$baseline" HEAD; then
+              echo "::error::Release history is missing $baseline. Merge the complete release history before publishing."
+              exit 1
+            fi
+          done
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run release guardrails
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/axolotl/check-migrations.mjs --release
+          node scripts/axolotl/brand-guard.mjs
+          node scripts/axolotl/i18n-check.mjs
+          node --test scripts/axolotl/publish-skin-site.test.mjs
+          cargo fmt --all --check
+
+      - name: Check updater signing configuration
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            echo '::error::Configure TAURI_SIGNING_PRIVATE_KEY with the private key matching apps/app/tauri-release.conf.json before publishing updates.'
+            exit 1
+          fi
+
+      - name: Confirm the original release jobs and draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$TAG_OBJECT"
+          node scripts/axolotl/create-release-notes.mjs "$RELEASE_TAG" "$RUNNER_TEMP/notes.md"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52075885471" |
+            jq -e --arg sha "$RELEASE_COMMIT" '.head_sha == $sha and .status == "completed" and .conclusion != "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52075885471/attempts/1/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion == "success") | .id] as $ok |
+              ([161021055657,161021414060,161021414030,161021414048] - $ok | length == 0) and
+              any(.jobs[]; .id == 161021414037 and .status == "completed" and .conclusion != "success")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/161089478469" |
+            jq -e '.conclusion == "success" and .run_id == 52097190235'
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag and .draft) |
+              (.assets | map({key: .name, value: .digest}) | from_entries) as $files |
+              ($files["Axolotl_Launcher_1.1.0-beta1_x64_modern-setup.exe"] == "sha256:4cb3c636b214365b80537ba1ef00dd407cea0cbad5517f1e6979846f8ff00d07") and
+              ($files["Axolotl_Launcher_1.1.0-beta1_x64_nsis-setup.exe"] == "sha256:db402e438a8bf376dd8b2e6d6204aefc527efe243e409b802aece60b98396eba") and
+              ($files["Axolotl_Launcher_1.1.0-beta1_x64_modern-setup.exe.sig"] == "sha256:2d919f0e88450def2574b408f524b9aa3a88dc8d7e6bc37fa6e71d3391980c66") and
+              ($files["Axolotl_Launcher_1.1.0-beta1_x64_nsis-setup.exe.sig"] | startswith("sha256:") and . != "sha256:2d919f0e88450def2574b408f524b9aa3a88dc8d7e6bc37fa6e71d3391980c66") and
+              ([.assets[].name | select(endswith(".dmg") or contains("_universal.app.tar.gz") or endswith("latest.json"))] | length == 0)'
+
+  macos:
+    name: macOS universal
+    needs: preflight
+    uses: ./.github/workflows/macos-release.yml
+    with:
+      tag: v1.1.0-beta1
+      commit: 6b055e14814e0b434161a6eec236a895904d6be7
+    secrets:
+      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  verify-and-publish:
+    name: Verify and publish
+    needs: macos
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: skin-site-v1.1.0-beta1
+      cancel-in-progress: false
+    env:
+      UPDATE_SERVER_URL: ${{ secrets.UPDATE_SERVER_URL }}
+      UPDATE_SERVER_WEBHOOK_SECRET: ${{ secrets.UPDATE_SERVER_WEBHOOK_SECRET }}
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+      CNB_REPO_URL_HTTPS: ${{ secrets.CNB_REPO_URL_HTTPS }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          ref: 6b055e14814e0b434161a6eec236a895904d6be7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download updater signatures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "${RELEASE_TAG}" --pattern '*.sig' --dir release-check/signatures
+
+      - name: Check all five signed platform entries before making the draft public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$TAG_OBJECT"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag and .draft)' > release-check/draft.json
+          node scripts/axolotl/create-update-manifest.mjs release-check/draft.json release-check/signatures "$RELEASE_TAG" release-check/draft-latest.json
+          node scripts/axolotl/verify-update-manifest.mjs release-check/draft-latest.json "$RELEASE_TAG"
+
+      # Publish the draft release before generating the updater manifest. While
+      # the release is a draft GitHub reports asset URLs as
+      # `.../releases/download/untagged-<hash>/...`; only after publishing does
+      # the manifest point at the stable `.../releases/download/<tag>/...` path.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${RELEASE_TAG}" == *-* ]]; then
+            gh release edit "${RELEASE_TAG}" --draft=false --prerelease
+          else
+            gh release edit "${RELEASE_TAG}" --draft=false --latest
+          fi
+
+      - name: Download release metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          release_id="$(
+            gh api "repos/${GITHUB_REPOSITORY}/releases" \
+              --paginate \
+              --jq ".[] | select(.tag_name == \"${RELEASE_TAG}\") | .id"
+          )"
+          if [[ -z "$release_id" ]]; then
+            echo "Release ${RELEASE_TAG} was not found"
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" > release-check/release.json
+
+      - name: Generate update manifest
+        run: node scripts/axolotl/create-update-manifest.mjs release-check/release.json release-check/signatures "${RELEASE_TAG}" release-check/latest.json
+
+      - name: Verify update manifest
+        run: node scripts/axolotl/verify-update-manifest.mjs release-check/latest.json "${RELEASE_TAG}"
+
+      - name: Upload update manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${RELEASE_TAG}" release-check/latest.json --clobber
+
+      - name: Build Update Server artifact catalog
+        run: |
+          node scripts/axolotl/create-update-server-catalog.mjs \
+            release-check/release.json \
+            "${RELEASE_TAG}" \
+            release-check/update-server-catalog.json
+          node scripts/axolotl/create-update-server-catalog.test.mjs
+
+      - name: Build complete skin-site update package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          bundle_root="release-check/skin-site-update"
+          bundle_name="Starlight_Launcher_${version}_skin-site-update.zip"
+
+          mkdir -p "${bundle_root}/files"
+          gh release download "${RELEASE_TAG}" --dir "${bundle_root}/files"
+          find "${bundle_root}/files" -maxdepth 1 -type f \
+            \( -name 'latest.json' -o -name '*_skin-site-update.zip' \) -delete
+
+          cp release-check/latest.json "${bundle_root}/latest.json"
+          cp release-check/update-server-catalog.json "${bundle_root}/update-server-catalog.json"
+          cp release-check/release.json "${bundle_root}/release.json"
+
+          (
+            cd "${bundle_root}"
+            zip -r -0 "../${bundle_name}" latest.json update-server-catalog.json release.json files
+          )
+          gh release upload "${RELEASE_TAG}" "release-check/${bundle_name}" --clobber
+
+      - name: Publish to skin site
+        env:
+          SKIN_SITE_TOKEN: ${{ secrets.SKIN_SITE_CI_UPLOAD_TOKEN }}
+          SKIN_SITE_URL: ${{ vars.SKIN_SITE_URL || 'https://skin.starlight.cool' }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          bundle="release-check/Starlight_Launcher_${version}_skin-site-update.zip"
+          node scripts/axolotl/publish-skin-site.mjs "${bundle}" "${RELEASE_TAG}"
+
+      - name: Notify Update Server to publish release assets
+        if: ${{ env.UPDATE_SERVER_URL != '' && env.UPDATE_SERVER_WEBHOOK_SECRET != '' }}
+        env:
+          UPDATE_SERVER_URL: ${{ secrets.UPDATE_SERVER_URL }}
+          UPDATE_SERVER_WEBHOOK_SECRET: ${{ secrets.UPDATE_SERVER_WEBHOOK_SECRET }}
+          UPDATE_SERVER_FORCE_UPDATE: 'false'
+        run: |
+          node scripts/axolotl/publish-update-server.mjs \
+            release-check/update-server-catalog.json \
+            release-check/release.json \
+            "${RELEASE_TAG}"
+
+      - name: Mirror published release to CNB
+        if: ${{ env.CNB_TOKEN != '' && env.CNB_REPO_URL_HTTPS != '' }}
+        env:
+          CNB_REPO_URL_HTTPS: ${{ secrets.CNB_REPO_URL_HTTPS }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_TOKEN_USER_NAME: ${{ secrets.CNB_TOKEN_USER_NAME }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_BASE_URL: https://api.github.com/repos/${{ github.repository }}
+          GITHUB_RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download
+        run: |
+          set -euo pipefail
+          if [[ -z "${CNB_TOKEN:-}" ]]; then
+            echo "CNB_TOKEN is not configured"
+            exit 1
+          fi
+
+          cnb_url="${CNB_REPO_URL_HTTPS:-https://cnb.cool/axlmc/Axolotl.git}"
+          token_user="${CNB_TOKEN_USER_NAME:-cnb}"
+          auth="$(printf '%s:%s' "$token_user" "$CNB_TOKEN" | base64 -w0)"
+          git_cnb() {
+            git -c "http.extraHeader=Authorization: Basic $auth" "$@"
+          }
+
+          git fetch origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          git_cnb push --force "$cnb_url" \
+            "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+
+          node scripts/axolotl/cnb-release.mjs finalize "${RELEASE_TAG}" cnb-release/final
+          node scripts/axolotl/verify-update-manifest.mjs \
+            cnb-release/final/latest.json "${RELEASE_TAG}" cnb
