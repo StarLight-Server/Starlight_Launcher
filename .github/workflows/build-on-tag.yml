@@ -98,22 +98,23 @@ jobs:
     name: Build (${{ matrix.name }})
     needs: preflight
     strategy:
-      fail-fast: true
+      # Keep successful uploads in the draft when one platform needs a retry.
+      fail-fast: false
       max-parallel: 4
       matrix:
         include:
           - name: Linux x64
             runner: ubuntu-24.04
-            args: --config tauri-release.conf.json --config tauri-updater.conf.json
+            args: --config tauri-release.conf.json
           - name: Linux arm64
             runner: ubuntu-24.04-arm
-            args: --config tauri-release.conf.json --config tauri-updater.conf.json
+            args: --config tauri-release.conf.json
           - name: Windows x64
             runner: windows-2025
-            args: --config tauri-release.conf.json --config tauri-modern.conf.json --config tauri-updater.conf.json
+            args: --config tauri-release.conf.json --config tauri-modern.conf.json
           - name: macOS universal
             runner: macos-15
-            args: --target universal-apple-darwin --config tauri-release.conf.json --config tauri-updater.conf.json
+            args: --target universal-apple-darwin --config tauri-release.conf.json
     runs-on: ${{ matrix.runner }}
     env:
       SQLX_OFFLINE: true
@@ -139,11 +140,13 @@ jobs:
 
       - uses: ./.github/actions/setup-desktop-native
       - name: Restore Rust dependencies
+        if: runner.os == 'macOS'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop-${{ runner.os }}-${{ runner.arch }}
 
       - name: Set up Rust compiler cache
+        if: runner.os == 'macOS'
         id: sccache-setup
         continue-on-error: true
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -188,43 +191,47 @@ jobs:
 
       - uses: ./.github/actions/replace-gradle-mirror
 
-      - name: Reserve Linux ARM64 swap for full LTO
-        if: matrix.runner == 'ubuntu-24.04-arm'
+      - name: Reserve Linux swap for full LTO
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          available=$(df --output=avail -B1 "$RUNNER_TEMP" | awk 'NR == 2 { print $1 }')
-          required=$((14 * 1024 * 1024 * 1024))
-          if [ "$available" -lt "$required" ]; then
-            echo 'Insufficient disk space for ARM64 release swap' >&2
+          set -euo pipefail
+          # Prefer a dedicated temporary disk. Keep room for Cargo and Tauri on the workspace volume.
+          available_gib() {
+            df --output=avail -B1 "$1" | awk 'NR == 2 { print int($1 / 1073741824) }'
+          }
+          swap_dir="$RUNNER_TEMP"
+          capacity=$(($(available_gib "$swap_dir") - 8))
+          if mountpoint -q /mnt; then
+            scratch=$(($(available_gib /mnt) - 2))
+            if (( scratch > capacity )); then
+              swap_dir=/mnt
+              capacity=$scratch
+            fi
+          fi
+          if (( capacity < 4 )); then
+            df -h "$swap_dir"
+            echo 'Insufficient disk space for Linux release swap' >&2
             exit 1
           fi
-          swap_file="$RUNNER_TEMP/axolotl-release.swap"
-          sudo fallocate -l 12G "$swap_file"
-          sudo chmod 600 "$swap_file"
+          swap_gib=$((capacity < 12 ? capacity : 12))
+          swap_file=$(sudo mktemp "$swap_dir/starlight-release.swap.XXXXXXXX")
+          sudo fallocate -l "${swap_gib}G" "$swap_file"
           sudo mkswap "$swap_file"
           sudo swapon "$swap_file"
-      - name: Reserve Windows pagefile for full LTO
-        if: runner.os == 'Windows'
-        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc # v1.5
-        with:
-          minimum-size: 12GB
-          maximum-size: 24GB
-          disk-root: 'D:'
-      - name: Verify Windows pagefile
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $pagefiles = Get-CimInstance Win32_PageFileUsage
-          $pagefiles | Format-Table Name, AllocatedBaseSize, CurrentUsage, PeakUsage
-          $releasePagefile = $pagefiles | Where-Object { $_.Name -eq 'D:\pagefile.sys' }
-          if (!$releasePagefile -or $releasePagefile.AllocatedBaseSize -lt 12288) {
-            throw 'Windows release requires an active pagefile of at least 12 GB on D:'
-          }
+          free -h
 
       - name: Set release version
         run: node scripts/axolotl/set-version.mjs "${{ github.ref_name }}"
 
-      - name: Build and upload release assets
+      - name: Compile Linux and Windows applications with full LTO
+        if: runner.os != 'macOS'
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: pnpm --filter @modrinth/app tauri build --no-bundle ${{ matrix.args }}
+
+      - name: Package and upload release assets
         uses: tauri-apps/tauri-action@1ddc7b49b13c3038297360482fcb3e058764d7c9 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -234,8 +241,8 @@ jobs:
           TAURI_BUNDLER_DMG_IGNORE_CI: ${{ runner.os == 'macOS' && 'true' || '' }}
         with:
           projectPath: apps/app
-          tauriScript: pnpm tauri
-          args: ${{ matrix.args }}
+          tauriScript: ${{ runner.os == 'macOS' && 'pnpm tauri' || 'node ../../scripts/axolotl/bundle-prebuilt.mjs' }}
+          args: ${{ matrix.args }} --config tauri-updater.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: Starlight Launcher ${{ github.ref_name }}
           releaseDraft: true
