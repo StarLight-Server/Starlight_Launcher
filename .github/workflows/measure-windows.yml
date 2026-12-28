@@ -1,0 +1,163 @@
+name: Measure Windows CI
+
+on:
+  push:
+    branches: [codex/measure-launcher-builds]
+    paths: ['.github/workflows/measure-windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      SQLX_OFFLINE: true
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: ./.github/actions/setup-desktop-native
+      - name: Restore Rust dependencies
+        if: runner.os != 'Windows'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: desktop-${{ runner.os }}-${{ runner.arch }}
+      - name: Set up Rust compiler cache
+        if: runner.os != 'Windows'
+        id: sccache-setup
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.18.0
+      - name: Check Rust compiler cache availability
+        id: sccache
+        if: steps.sccache-setup.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+        run: '"${SCCACHE_PATH}" "$(rustup which rustc)" -vV'
+      - name: Enable Rust compiler cache
+        if: steps.sccache.outcome == 'success'
+        shell: bash
+        run: |
+          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
+          echo 'SCCACHE_GHA_ENABLED=true' >> "$GITHUB_ENV"
+      - name: Report unavailable Rust compiler cache
+        if: steps.sccache-setup.outcome == 'failure' || steps.sccache.outcome == 'failure'
+        shell: bash
+        run: echo '::warning::Rust compiler cache is unavailable; this build will continue without compiler caching.'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Install Blockbench skin editor dependencies
+        run: npm ci
+        working-directory: third-party/blockbench
+      - uses: ./.github/actions/replace-gradle-mirror
+      - run: pnpm --filter @modrinth/app-frontend build
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Test version metadata writes
+        run: cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib writing_version_info_creates_missing_parent_directory
+      - name: Check storage, hosted instances and upgrades in isolated processes
+        if: runner.os == 'Linux'
+        env:
+          RUST_MIN_STACK: '67108864'
+        run: |
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib curseforge
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib derived_db
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::db::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::db_backup::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::documents
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::store::tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib scheduler::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib install::critical_section
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib moves_derived_records_out_of_the_app_database
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib starlight_106_import_preserves_profiles_instance_settings_and_source
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib api::pack::hosted::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::playtime_clock
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::l0_separation_tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::stopped_detector_tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib store::tests::secrets
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib marks_whose_account_secrets_were_moved
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib content_refresh
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib remove_instance
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib resources
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --test java_build_cache
+      - run: cargo check --package theseus_gui --features updater
+      # The two NSIS installers ship the same updater-enabled executable.
+      # Also type-check the default local build without the updater.
+      - name: Check default Windows application
+        if: runner.os == 'Windows'
+        run: cargo check --locked --package theseus_gui
+      - name: Compile Windows application with full LTO
+        if: runner.os == 'Windows'
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+        run: pnpm --filter @modrinth/app tauri build --no-bundle --config tauri-release.conf.json --config tauri-modern.conf.json
+      - name: Record compiled Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = (Get-Content apps/app/tauri.conf.json -Raw | ConvertFrom-Json).mainBinaryName
+          $binary = "target/release/$name.exe"
+          "WINDOWS_BINARY=$binary" >> $env:GITHUB_ENV
+          "WINDOWS_BINARY_SHA256=$((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
+      - name: Build modern Windows installer
+        if: runner.os == 'Windows'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+        run: node scripts/axolotl/bundle-prebuilt.mjs build --config tauri-release.conf.json --config tauri-modern.conf.json
+      - name: Verify modern Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1 -or !$installers[0].Length) {
+            throw "Expected one nonempty modern NSIS installer, found $($installers.Count)"
+          }
+          Write-Output "Built modern installer: $($installers[0].Name)"
+          "MODERN_SHA256=$((Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
+          # Both variants use the same output name. Require a fresh native installer.
+          Move-Item -LiteralPath $installers[0].FullName -Destination $env:RUNNER_TEMP
+      - name: Build native NSIS Windows installer
+        if: runner.os == 'Windows'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+        # Exercise the default Windows template and native hooks without recompiling.
+        run: node scripts/axolotl/bundle-prebuilt.mjs build
+      - name: Verify native NSIS Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1 -or !$installers[0].Length) {
+            throw "Expected one nonempty native NSIS installer, found $($installers.Count)"
+          }
+          if ((Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash -eq $env:MODERN_SHA256) {
+            throw 'Native and modern installers must be different'
+          }
+          if ((Get-FileHash -LiteralPath $env:WINDOWS_BINARY -Algorithm SHA256).Hash -ne $env:WINDOWS_BINARY_SHA256) {
+            throw 'Packaging modified the compiled Windows application'
+          }
+          Write-Output "Built native NSIS installer: $($installers[0].Name)"
+      - name: Show Rust compiler cache statistics
+        if: always() && steps.sccache.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: '"${SCCACHE_PATH}" --show-stats'

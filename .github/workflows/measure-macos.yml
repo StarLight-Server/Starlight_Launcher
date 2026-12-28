@@ -1,0 +1,163 @@
+name: Measure macOS full LTO
+
+on:
+  push:
+    branches: [codex/measure-launcher-builds]
+    paths: ['.github/workflows/measure-macos.yml']
+
+permissions:
+  contents: read
+
+env:
+  SQLX_OFFLINE: 'true'
+  CARGO_PROFILE_RELEASE_LTO: 'true'
+
+jobs:
+  resources:
+    name: Prepare shared Java and skin editor resources
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/axolotl/prepare-build-resources.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-resources
+          path: target/build-resources/
+          overwrite: true
+          retention-days: 1
+          include-hidden-files: true
+          if-no-files-found: error
+
+  compile:
+    name: Compile ${{ matrix.target }} on ${{ matrix.runner }}
+    needs: resources
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            target: aarch64-apple-darwin
+            host: aarch64-apple-darwin
+            jobs: '2'
+          - runner: macos-26-intel
+            target: aarch64-apple-darwin
+            host: x86_64-apple-darwin
+            jobs: '4'
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      BUILD_HOST: ${{ matrix.host }}
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      AXOLOTL_BUILD_RESOURCES: ${{ github.workspace }}/target/build-resources
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Use the repository toolchain and ensure the intended host and target
+        run: |
+          set -euo pipefail
+          toolchain="$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)"
+          [[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt
+          rustup target add "$TARGET" --toolchain "$toolchain"
+          rustc -vV | grep -Fx "host: $BUILD_HOST"
+          rustup target list --installed | grep -Fx "$TARGET"
+          # Keep room for full LTO and swap on the hosted runner.
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            active="$(rustup show active-toolchain | cut -d' ' -f1)"
+            rustup default "$active"
+            while read -r installed _; do
+              if [[ -n "$installed" && "$installed" != "$active" ]]; then
+                rustup toolchain uninstall "$installed"
+              fi
+            done < <(rustup toolchain list)
+          fi
+          df -h .
+      - uses: ./.github/actions/setup-desktop-native
+      - name: Restore only third-party dependencies for the experiment
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: deps
+        with:
+          shared-key: starlight-measure-v1-${{ matrix.target }}
+          cache-bin: false
+          cache-workspace-crates: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-resources
+          path: target/build-resources
+      - name: Verify clean checkout and compiler inputs
+        run: |
+          set -euo pipefail
+          sysctl hw.memsize hw.ncpu
+          test ! -e "target/$TARGET/release/Starlight Launcher"
+          node scripts/axolotl/set-version.mjs "$(node -p "require('./apps/app-frontend/package.json').version")"
+          cat > "$RUNNER_TEMP/measure-rustc" <<'SCRIPT'
+          #!/bin/bash
+          set -eu
+          if [[ "${2:-}" == "--crate-name" ]]; then
+            case "$3" in
+              theseus_gui|theseus) date +%s > "$RUNNER_TEMP/$3.begin" ;;
+            esac
+          fi
+          exec "$@"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/measure-rustc"
+          echo "RUSTC_WRAPPER=$RUNNER_TEMP/measure-rustc" >> "$GITHUB_ENV"
+      - name: Full LTO with dependency cache hit = ${{ steps.deps.outputs.cache-hit }}
+        id: build
+        run: |
+          set -euo pipefail
+          date +%s > "$RUNNER_TEMP/build.begin"
+          node scripts/axolotl/build-desktop.mjs --profile release --target "$TARGET"
+          date +%s > "$RUNNER_TEMP/build.end"
+      - name: Check the ARM64 binary, linked libraries and build manifest
+        id: verify
+        if: always() && steps.build.outcome != 'skipped'
+        run: |
+          set -euo pipefail
+          sysctl vm.swapusage
+          df -h .
+          if [[ -s "$RUNNER_TEMP/theseus_gui.begin" && -s "$RUNNER_TEMP/build.end" ]]; then
+            start=$(cat "$RUNNER_TEMP/build.begin")
+            application=$(cat "$RUNNER_TEMP/theseus_gui.begin")
+            end=$(cat "$RUNNER_TEMP/build.end")
+            echo "before=$(( application - start ))" >> "$GITHUB_OUTPUT"
+            echo "final=$(( end - application ))" >> "$GITHUB_OUTPUT"
+          fi
+          cd "target/$TARGET/release"
+          binary="Starlight Launcher"
+          test -s "$binary"
+          test "$(lipo -archs "$binary")" = arm64
+          lipo "$binary" -verify_arch arm64
+          vtool -show-build "$binary"
+          otool -L "$binary"
+          node -e '
+            const meta = require("./axolotl-build.json")
+            const hash = require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync("Starlight Launcher")).digest("hex")
+            if (meta.profile !== "release" || meta.target !== process.env.TARGET || meta.commit !== process.env.GITHUB_SHA || meta.binarySha256 !== hash) throw Error("Invalid manifest")
+            console.log(meta)
+          '
+          echo "size=$(stat -f '%z' "$binary")" >> "$GITHUB_OUTPUT"
+          echo "minos=$(vtool -show-build "$binary" | awk '/minos/ {print $2; exit}')" >> "$GITHUB_OUTPUT"
+      - name: 'Before GUI ${{ steps.verify.outputs.before }}s, final GUI ${{ steps.verify.outputs.final }}s, ${{ steps.verify.outputs.size }} bytes, macOS ${{ steps.verify.outputs.minos }}'
+        run: |
+          set -euo pipefail
+          cargo clean --release --target "$TARGET" -p theseus_gui -p theseus
+          cd "target/$TARGET/release"
+          rm -f 'Starlight Launcher' axolotl-build.json
+          test ! -e 'Starlight Launcher'
+          du -sh .
