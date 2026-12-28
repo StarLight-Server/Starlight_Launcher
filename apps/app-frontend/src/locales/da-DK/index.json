@@ -684,7 +684,7 @@
     "message": "Monospace font"
   },
   "app.appearance-settings.fonts.mono-font-description": {
-    "message": "Used for logs, the server console, and other monospace content."
+    "message": "Used for logs and other monospace content."
   },
   "app.appearance-settings.fonts.mono-preview-sample": {
     "message": "[12:34:56] [Server thread/INFO]: Preparing spawn area: 43%"
@@ -3329,9 +3329,6 @@
   "app.home.servers.add": {
     "message": "Add a server"
   },
-  "app.home.servers.change-local-server": {
-    "message": "Change linked local server"
-  },
   "app.home.servers.empty": {
     "message": "Favorite a server and it will be pinned here."
   },
@@ -3340,30 +3337,6 @@
   },
   "app.home.servers.join": {
     "message": "Join server"
-  },
-  "app.home.servers.link-local-server": {
-    "message": "Link to a local server"
-  },
-  "app.home.servers.link-picker.description": {
-    "message": "Launching this server from Home will start the chosen local server first and wait until it is ready."
-  },
-  "app.home.servers.link-picker.empty": {
-    "message": "No local servers yet. Create one first, then link it here."
-  },
-  "app.home.servers.link-picker.select": {
-    "message": "Link {name}"
-  },
-  "app.home.servers.link-picker.title": {
-    "message": "Link a local server"
-  },
-  "app.home.servers.linked-toast": {
-    "message": "Linked to the local server “{name}”"
-  },
-  "app.home.servers.local": {
-    "message": "Local"
-  },
-  "app.home.servers.local-server-not-ready": {
-    "message": "The linked local server did not start in time. Check its console and try again."
   },
   "app.home.servers.more-options": {
     "message": "More options"
@@ -3376,12 +3349,6 @@
   },
   "app.home.servers.players-online": {
     "message": "{online}/{max} online"
-  },
-  "app.home.servers.unlink-local-server": {
-    "message": "Unlink local server"
-  },
-  "app.home.servers.unlinked-toast": {
-    "message": "Unlinked the local server"
   },
   "app.home.shortcut.kind.instance": {
     "message": "Instance"
@@ -13361,309 +13328,6 @@
   "app.modpack-install.version": {
     "message": "Version"
   },
-  "app.multiplayer.back": {
-    "message": "Back"
-  },
-  "app.multiplayer.binary-not-found": {
-    "message": "Terracotta binary not found. Please download it and place it at:"
-  },
-  "app.multiplayer.check-network": {
-    "message": "Check your network connection"
-  },
-  "app.multiplayer.connecting": {
-    "message": "Connecting..."
-  },
-  "app.multiplayer.copy-room-code": {
-    "message": "Copy room code"
-  },
-  "app.multiplayer.disconnect": {
-    "message": "Disconnect"
-  },
-  "app.multiplayer.download-progress": {
-    "message": "Download progress"
-  },
-  "app.multiplayer.download-terracotta": {
-    "message": "Download Terracotta"
-  },
-  "app.multiplayer.error.install": {
-    "message": "Installation error"
-  },
-  "app.multiplayer.error.network": {
-    "message": "Network error"
-  },
-  "app.multiplayer.error.os": {
-    "message": "System error"
-  },
-  "app.multiplayer.error.terracotta": {
-    "message": "Terracotta error"
-  },
-  "app.multiplayer.error.unknown": {
-    "message": "Unknown error"
-  },
-  "app.multiplayer.export-error-report": {
-    "message": "Export error report"
-  },
-  "app.multiplayer.extracting": {
-    "message": "Extracting..."
-  },
-  "app.multiplayer.guest-label": {
-    "message": "Guest"
-  },
-  "app.multiplayer.hongshi.cached": {
-    "message": " (cached)"
-  },
-  "app.multiplayer.hongshi.cancel": {
-    "message": "Cancel"
-  },
-  "app.multiplayer.hongshi.closed": {
-    "message": "The RedStone Online 2.1 room has closed. Create a new room to receive a new address."
-  },
-  "app.multiplayer.hongshi.create": {
-    "message": "Create public room"
-  },
-  "app.multiplayer.hongshi.creating": {
-    "message": "Creating tunnel..."
-  },
-  "app.multiplayer.hongshi.detected-port": {
-    "message": "{instance} — port {port}"
-  },
-  "app.multiplayer.hongshi.error.invalid-port": {
-    "message": "Enter a local port between 1 and 65535."
-  },
-  "app.multiplayer.hongshi.error.kernel-exit": {
-    "message": "The RedStone Online 2.1 kernel stopped unexpectedly. Create a new room or open the logs."
-  },
-  "app.multiplayer.hongshi.error.kernel-output": {
-    "message": "The RedStone Online 2.1 kernel returned an invalid address or output. Open the logs for details."
-  },
-  "app.multiplayer.hongshi.error.kernel-start": {
-    "message": "The RedStone Online 2.1 kernel could not start a room. Try again or open the logs."
-  },
-  "app.multiplayer.hongshi.error.node-list": {
-    "message": "Could not load relay nodes. Check your connection and refresh the list."
-  },
-  "app.multiplayer.hongshi.error.node-unavailable": {
-    "message": "No relay could create a room. Refresh the nodes or choose another relay."
-  },
-  "app.multiplayer.hongshi.error.unknown": {
-    "message": "Could not create the RedStone Online 2.1 room. Try again or open the logs."
-  },
-  "app.multiplayer.hongshi.local-port": {
-    "message": "Local Minecraft port"
-  },
-  "app.multiplayer.hongshi.manual-port": {
-    "message": "Enter port manually"
-  },
-  "app.multiplayer.hongshi.no-nodes": {
-    "message": "No relay nodes are listed. Refresh the list or enter a custom relay address."
-  },
-  "app.multiplayer.hongshi.node": {
-    "message": "Relay node"
-  },
-  "app.multiplayer.hongshi.node-auto": {
-    "message": "Auto — lowest latency"
-  },
-  "app.multiplayer.hongshi.node-custom": {
-    "message": "Custom relay"
-  },
-  "app.multiplayer.hongshi.node-label": {
-    "message": "{name} — {latency} ms{cached}"
-  },
-  "app.multiplayer.hongshi.open-logs": {
-    "message": "Open RedStone Online 2.1 logs"
-  },
-  "app.multiplayer.hongshi.port-changed": {
-    "message": "Minecraft opened a different LAN port. Restart the tunnel before sharing it."
-  },
-  "app.multiplayer.hongshi.port-hint": {
-    "message": "Open a world to LAN. Starlight will detect the port automatically; external games can use a manual port."
-  },
-  "app.multiplayer.hongshi.public-address": {
-    "message": "Public address"
-  },
-  "app.multiplayer.hongshi.public-address-hint": {
-    "message": "Friends can enter this address directly in Minecraft. They do not need RedStone Online 2.1."
-  },
-  "app.multiplayer.hongshi.refresh-nodes": {
-    "message": "Refresh nodes"
-  },
-  "app.multiplayer.hongshi.relay-address": {
-    "message": "Relay address"
-  },
-  "app.multiplayer.hongshi.restart": {
-    "message": "Restart tunnel"
-  },
-  "app.multiplayer.hongshi.selecting-node": {
-    "message": "Selecting the best relay node..."
-  },
-  "app.multiplayer.hongshi.unreachable": {
-    "message": "unreachable"
-  },
-  "app.multiplayer.hongshi.unsupported": {
-    "message": "RedStone Online 2.1 is not available for this operating system or architecture."
-  },
-  "app.multiplayer.host": {
-    "message": "Host"
-  },
-  "app.multiplayer.host-description": {
-    "message": "Create a virtual LAN room so friends can connect directly to your game."
-  },
-  "app.multiplayer.host-label": {
-    "message": "Host"
-  },
-  "app.multiplayer.installing": {
-    "message": "Installing..."
-  },
-  "app.multiplayer.join": {
-    "message": "Join"
-  },
-  "app.multiplayer.join-description": {
-    "message": "Enter a room code to join a friend's virtual LAN room."
-  },
-  "app.multiplayer.join-room": {
-    "message": "Join room"
-  },
-  "app.multiplayer.lan-hint": {
-    "message": "Open your Minecraft world, then press Esc → Open to LAN → choose a port. Terracotta will detect it automatically."
-  },
-  "app.multiplayer.loading": {
-    "message": "Initializing..."
-  },
-  "app.multiplayer.no-players": {
-    "message": "No players in room"
-  },
-  "app.multiplayer.not-running": {
-    "message": "Multiplayer service is not running. Start hosting or join a room to begin."
-  },
-  "app.multiplayer.not-running-title": {
-    "message": "Start a multiplayer session"
-  },
-  "app.multiplayer.platform-info": {
-    "message": "Current platform: {platform}"
-  },
-  "app.multiplayer.player-name": {
-    "message": "Player name"
-  },
-  "app.multiplayer.players": {
-    "message": "Players"
-  },
-  "app.multiplayer.players-in-room": {
-    "message": "{count} player(s) in room"
-  },
-  "app.multiplayer.powered-by-terracotta": {
-    "message": "Powered by Terracotta"
-  },
-  "app.multiplayer.provider.hongshi": {
-    "message": "RedStone Online 2.1"
-  },
-  "app.multiplayer.provider.terracotta": {
-    "message": "Terracotta"
-  },
-  "app.multiplayer.retry": {
-    "message": "Retry"
-  },
-  "app.multiplayer.room-code": {
-    "message": "Room code"
-  },
-  "app.multiplayer.room-code-invalid": {
-    "message": "Enter a room code in the format U/XXXX-XXXX-XXXX-XXXX."
-  },
-  "app.multiplayer.room-code-placeholder": {
-    "message": "e.g. U/ABCD-EFGH-IJKL-MNOP"
-  },
-  "app.multiplayer.server-address": {
-    "message": "Backup connection address"
-  },
-  "app.multiplayer.share-code": {
-    "message": "Share this code with friends to let them join:"
-  },
-  "app.multiplayer.start-description": {
-    "message": "Start the multiplayer service to host games or join friends' rooms."
-  },
-  "app.multiplayer.start-hosting": {
-    "message": "Start hosting"
-  },
-  "app.multiplayer.start-terracotta": {
-    "message": "Start Terracotta"
-  },
-  "app.multiplayer.status.downloading": {
-    "message": "Downloading..."
-  },
-  "app.multiplayer.status.error": {
-    "message": "Error"
-  },
-  "app.multiplayer.status.fatal": {
-    "message": "Fatal error"
-  },
-  "app.multiplayer.status.guest-connecting": {
-    "message": "Joining room..."
-  },
-  "app.multiplayer.status.guest-ready": {
-    "message": "Connected to room"
-  },
-  "app.multiplayer.status.guest-starting": {
-    "message": "Connecting as guest..."
-  },
-  "app.multiplayer.status.host-ready": {
-    "message": "Room ready"
-  },
-  "app.multiplayer.status.host-scanning": {
-    "message": "Creating room..."
-  },
-  "app.multiplayer.status.host-starting": {
-    "message": "Starting host..."
-  },
-  "app.multiplayer.status.idle": {
-    "message": "Not connected"
-  },
-  "app.multiplayer.status.starting": {
-    "message": "Starting..."
-  },
-  "app.multiplayer.status.waiting": {
-    "message": "Waiting..."
-  },
-  "app.multiplayer.switch-warning": {
-    "message": "Switching services will disconnect the current multiplayer session. Continue?"
-  },
-  "app.multiplayer.tab.rooms": {
-    "message": "Rooms"
-  },
-  "app.multiplayer.tab.servers": {
-    "message": "Servers"
-  },
-  "app.multiplayer.terracotta.public-node-invalid": {
-    "message": "Invalid node URI: {node}. Use http, https, tcp, tls, udp, ws, or wss."
-  },
-  "app.multiplayer.terracotta.public-nodes": {
-    "message": "Terracotta public nodes"
-  },
-  "app.multiplayer.terracotta.public-nodes-description": {
-    "message": "Enter one node URI per line. Changes apply the next time you host or join a room. Leave empty to use only Terracotta defaults."
-  },
-  "app.multiplayer.terracotta.public-nodes-placeholder": {
-    "message": "wss://center.node.1tmc.top"
-  },
-  "app.multiplayer.terracotta.public-nodes-saved": {
-    "message": "Terracotta public nodes saved"
-  },
-  "app.multiplayer.terracotta.save-public-nodes": {
-    "message": "Save nodes"
-  },
-  "app.multiplayer.terracotta.update": {
-    "message": "Update Terracotta"
-  },
-  "app.multiplayer.terracotta.update-available": {
-    "message": "Terracotta {version} is ready to install."
-  },
-  "app.multiplayer.title": {
-    "message": "Multiplayer"
-  },
-  "app.multiplayer.unknown-player-role": {
-    "message": "Unknown role"
-  },
-  "app.multiplayer.verifying": {
-    "message": "Verifying..."
-  },
   "app.navigation.create-instance": {
     "message": "Create new instance"
   },
@@ -13687,9 +13351,6 @@
   },
   "app.navigation.library": {
     "message": "Library"
-  },
-  "app.navigation.multiplayer": {
-    "message": "Multiplayer"
   },
   "app.navigation.screenshots": {
     "message": "Screenshots"
@@ -14063,30 +13724,6 @@
   "app.page-path.copy": {
     "message": "Copy page path"
   },
-  "app.privacy-consent.continue": {
-    "message": "Save and continue"
-  },
-  "app.privacy-consent.discord-rpc": {
-    "message": "Discord Rich Presence"
-  },
-  "app.privacy-consent.discord-rpc-description": {
-    "message": "Shows your current launcher or game activity in Discord when Discord is running."
-  },
-  "app.privacy-consent.intro": {
-    "message": "Choose whether to display your launcher activity in Discord."
-  },
-  "app.privacy-consent.privacy-policy": {
-    "message": "Read the privacy policy"
-  },
-  "app.privacy-consent.telemetry": {
-    "message": "Allow anonymous telemetry"
-  },
-  "app.privacy-consent.telemetry-description": {
-    "message": "Helps count opted-in installations and daily active users. Full Minecraft logs and account credentials are never uploaded."
-  },
-  "app.privacy-consent.title": {
-    "message": "Privacy & security"
-  },
   "app.privileged-consent.acknowledge": {
     "message": "I understand the risks and want to enable privileged link actions"
   },
@@ -14183,18 +13820,6 @@
   "app.project.mcarchive.versions": {
     "message": "Versions"
   },
-  "app.project.modpack-server.created-description": {
-    "message": "{name} is ready. Configure and start it in Multiplayer."
-  },
-  "app.project.modpack-server.created-title": {
-    "message": "Server created"
-  },
-  "app.project.modpack-server.open": {
-    "message": "Open server"
-  },
-  "app.project.modpack-server.start": {
-    "message": "Start server"
-  },
   "app.project.open-in-mcmod": {
     "message": "Open in MC Mod"
   },
@@ -14260,9 +13885,6 @@
   },
   "app.project.versions.already-installed": {
     "message": "Already installed"
-  },
-  "app.project.versions.start-server": {
-    "message": "Create server"
   },
   "app.recovery.records-unavailable": {
     "message": "{count, plural, one {# recovery record could not be read} other {# recovery records could not be read}}. The launcher kept the original files. Check that your previous and current data directories are available."
@@ -15287,638 +14909,8 @@
   "app.server.search-instance": {
     "message": "Search for an instance"
   },
-  "app.servers.action.continue-download": {
-    "message": "Continue download"
-  },
-  "app.servers.action.open-folder": {
-    "message": "Open folder"
-  },
-  "app.servers.action.retry-download": {
-    "message": "Retry download"
-  },
-  "app.servers.action.share": {
-    "message": "Share online"
-  },
-  "app.servers.action.start": {
-    "message": "Start"
-  },
   "app.servers.action.stop": {
     "message": "Stop"
-  },
-  "app.servers.action.stopping": {
-    "message": "Stopping..."
-  },
-  "app.servers.action.terminate": {
-    "message": "Terminate"
-  },
-  "app.servers.card.manage": {
-    "message": "Manage {name}"
-  },
-  "app.servers.card.port": {
-    "message": "Port {port}"
-  },
-  "app.servers.card.type": {
-    "message": "{type} · {version}"
-  },
-  "app.servers.console.logs": {
-    "message": "Logs"
-  },
-  "app.servers.console.not-running": {
-    "message": "The server is not running"
-  },
-  "app.servers.console.terminal": {
-    "message": "Terminal"
-  },
-  "app.servers.count": {
-    "message": "{count, plural, =0 {No servers yet} one {# server} other {# servers}}"
-  },
-  "app.servers.create.title": {
-    "message": "Create server"
-  },
-  "app.servers.detail.back": {
-    "message": "Servers"
-  },
-  "app.servers.detail.console": {
-    "message": "Console"
-  },
-  "app.servers.detail.files": {
-    "message": "Files"
-  },
-  "app.servers.detail.not-found": {
-    "message": "This server no longer exists."
-  },
-  "app.servers.detail.settings": {
-    "message": "Settings"
-  },
-  "app.servers.empty.description": {
-    "message": "Create a server to play with friends, right from the launcher."
-  },
-  "app.servers.empty.heading": {
-    "message": "No servers yet"
-  },
-  "app.servers.eula.continue": {
-    "message": "Continue"
-  },
-  "app.servers.eula.decline": {
-    "message": "Cancel"
-  },
-  "app.servers.eula.description": {
-    "message": "By continuing, you agree to the Minecraft End User License Agreement (EULA). Please review the agreement below before proceeding."
-  },
-  "app.servers.eula.title": {
-    "message": "Minecraft EULA"
-  },
-  "app.servers.files.busy-tooltip": {
-    "message": "Stop the server to modify files"
-  },
-  "app.servers.files.open-studio": {
-    "message": "Open Studio"
-  },
-  "app.servers.files.save-as": {
-    "message": "Save as..."
-  },
-  "app.servers.files.studio-running-title": {
-    "message": "Stop the server before opening Studio"
-  },
-  "app.servers.icon.change": {
-    "message": "Change icon"
-  },
-  "app.servers.icon.edit": {
-    "message": "Edit icon"
-  },
-  "app.servers.icon.remove": {
-    "message": "Remove icon"
-  },
-  "app.servers.icon.select": {
-    "message": "Select icon"
-  },
-  "app.servers.load-failed": {
-    "message": "Failed to load servers"
-  },
-  "app.servers.loading": {
-    "message": "Loading servers..."
-  },
-  "app.servers.management.clear-search": {
-    "message": "Clear search"
-  },
-  "app.servers.management.heading": {
-    "message": "Your servers"
-  },
-  "app.servers.management.no-matches": {
-    "message": "No matching servers"
-  },
-  "app.servers.management.search": {
-    "message": "Search by name, loader or version"
-  },
-  "app.servers.modpack.background-hint": {
-    "message": "You can close this window — the download continues in the background."
-  },
-  "app.servers.modpack.current-file": {
-    "message": "Now installing {file}"
-  },
-  "app.servers.modpack.done": {
-    "message": "Installation complete"
-  },
-  "app.servers.modpack.download-in-background": {
-    "message": "Download in background"
-  },
-  "app.servers.modpack.downloading": {
-    "message": "Downloading modpack files..."
-  },
-  "app.servers.modpack.first-run-crashed": {
-    "message": "The server crashed during its first start. Check that your selected Java version is compatible, then try again."
-  },
-  "app.servers.modpack.preparing": {
-    "message": "Preparing server..."
-  },
-  "app.servers.modpack.unsupported-loader-description": {
-    "message": "This modpack uses {loader}, but Starlight can only start modpack servers with vanilla, Fabric, or Quilt. Support for {loader} is coming soon."
-  },
-  "app.servers.modpack.unsupported-loader-title": {
-    "message": "{loader} servers are not supported yet"
-  },
-  "app.servers.online-mode-warning.body": {
-    "message": "“{server}” has online-mode enabled, but the account you are using (“{account}”) is an offline account. The server will refuse the connection. Start anyway?"
-  },
-  "app.servers.online-mode-warning.cancel": {
-    "message": "Cancel"
-  },
-  "app.servers.online-mode-warning.confirm": {
-    "message": "Start anyway"
-  },
-  "app.servers.online-mode-warning.title": {
-    "message": "This server requires a premium account"
-  },
-  "app.servers.port.change": {
-    "message": "Change port"
-  },
-  "app.servers.port.conflict-description": {
-    "message": "{process} is currently occupying this port, so the server cannot start. Change the server port, or force quit the process below."
-  },
-  "app.servers.port.conflict-title": {
-    "message": "Port {port} is already in use"
-  },
-  "app.servers.port.force-quit": {
-    "message": "Force quit process"
-  },
-  "app.servers.port.force-quit-failed": {
-    "message": "Failed to quit the process occupying the port"
-  },
-  "app.servers.port.recheck": {
-    "message": "Recheck"
-  },
-  "app.servers.port.unknown-process": {
-    "message": "Unknown process (PID {pid})"
-  },
-  "app.servers.properties.field.accepts-transfers": {
-    "message": "Accept player transfers"
-  },
-  "app.servers.properties.field.allow-end": {
-    "message": "Allow the End"
-  },
-  "app.servers.properties.field.allow-flight": {
-    "message": "Allow flight"
-  },
-  "app.servers.properties.field.allow-nether": {
-    "message": "Allow the Nether"
-  },
-  "app.servers.properties.field.announce-player-achievements": {
-    "message": "Announce player achievements"
-  },
-  "app.servers.properties.field.broadcast-console-to-ops": {
-    "message": "Broadcast console to operators"
-  },
-  "app.servers.properties.field.broadcast-rcon-to-ops": {
-    "message": "Broadcast RCON to operators"
-  },
-  "app.servers.properties.field.bug-report-link": {
-    "message": "Bug report link"
-  },
-  "app.servers.properties.field.chat-spam-threshold-seconds": {
-    "message": "Chat spam threshold (seconds)"
-  },
-  "app.servers.properties.field.command-spam-threshold-seconds": {
-    "message": "Command spam threshold (seconds)"
-  },
-  "app.servers.properties.field.difficulty": {
-    "message": "Difficulty"
-  },
-  "app.servers.properties.field.enable-code-of-conduct": {
-    "message": "Enable code of conduct"
-  },
-  "app.servers.properties.field.enable-command-block": {
-    "message": "Enable command blocks"
-  },
-  "app.servers.properties.field.enable-jmx-monitoring": {
-    "message": "Enable JMX monitoring"
-  },
-  "app.servers.properties.field.enable-lan": {
-    "message": "Enable LAN"
-  },
-  "app.servers.properties.field.enable-query": {
-    "message": "Enable query"
-  },
-  "app.servers.properties.field.enable-rcon": {
-    "message": "Enable RCON"
-  },
-  "app.servers.properties.field.enable-status": {
-    "message": "Enable status"
-  },
-  "app.servers.properties.field.enforce-secure-profile": {
-    "message": "Enforce secure profile"
-  },
-  "app.servers.properties.field.enforce-whitelist": {
-    "message": "Enforce whitelist"
-  },
-  "app.servers.properties.field.entity-broadcast-range-percentage": {
-    "message": "Entity broadcast range percentage"
-  },
-  "app.servers.properties.field.force-gamemode": {
-    "message": "Force game mode"
-  },
-  "app.servers.properties.field.function-permission-level": {
-    "message": "Function permission level"
-  },
-  "app.servers.properties.field.gamemode": {
-    "message": "Game mode"
-  },
-  "app.servers.properties.field.generate-structures": {
-    "message": "Generate structures"
-  },
-  "app.servers.properties.field.generator-settings": {
-    "message": "Generator settings"
-  },
-  "app.servers.properties.field.hardcore": {
-    "message": "Hardcore"
-  },
-  "app.servers.properties.field.hide-online-players": {
-    "message": "Hide online players"
-  },
-  "app.servers.properties.field.initial-disabled-packs": {
-    "message": "Initial disabled packs"
-  },
-  "app.servers.properties.field.initial-enabled-packs": {
-    "message": "Initial enabled packs"
-  },
-  "app.servers.properties.field.level-name": {
-    "message": "Level name"
-  },
-  "app.servers.properties.field.level-seed": {
-    "message": "Level seed"
-  },
-  "app.servers.properties.field.level-type": {
-    "message": "Level type"
-  },
-  "app.servers.properties.field.log-ips": {
-    "message": "Log IP addresses"
-  },
-  "app.servers.properties.field.management-server-allowed-origins": {
-    "message": "Management server allowed origins"
-  },
-  "app.servers.properties.field.management-server-enabled": {
-    "message": "Enable management server"
-  },
-  "app.servers.properties.field.management-server-host": {
-    "message": "Management server host"
-  },
-  "app.servers.properties.field.management-server-port": {
-    "message": "Management server port"
-  },
-  "app.servers.properties.field.management-server-secret": {
-    "message": "Management server secret"
-  },
-  "app.servers.properties.field.management-server-tls-enabled": {
-    "message": "Enable management server TLS"
-  },
-  "app.servers.properties.field.management-server-tls-keystore": {
-    "message": "Management server TLS keystore"
-  },
-  "app.servers.properties.field.management-server-tls-keystore-password": {
-    "message": "Management server TLS keystore password"
-  },
-  "app.servers.properties.field.max-chained-neighbor-updates": {
-    "message": "Max chained neighbor updates"
-  },
-  "app.servers.properties.field.max-players": {
-    "message": "Max players"
-  },
-  "app.servers.properties.field.max-tick-time": {
-    "message": "Max tick time"
-  },
-  "app.servers.properties.field.max-world-size": {
-    "message": "Max world size"
-  },
-  "app.servers.properties.field.motd": {
-    "message": "Message of the day (MOTD)"
-  },
-  "app.servers.properties.field.network-compression-threshold": {
-    "message": "Network compression threshold"
-  },
-  "app.servers.properties.field.online-mode": {
-    "message": "Online mode"
-  },
-  "app.servers.properties.field.op-permission-level": {
-    "message": "OP permission level"
-  },
-  "app.servers.properties.field.pause-when-empty-seconds": {
-    "message": "Pause when empty (seconds)"
-  },
-  "app.servers.properties.field.player-idle-timeout": {
-    "message": "Player idle timeout"
-  },
-  "app.servers.properties.field.prevent-proxy-connections": {
-    "message": "Prevent proxy connections"
-  },
-  "app.servers.properties.field.pvp": {
-    "message": "Player versus player (PvP)"
-  },
-  "app.servers.properties.field.query.port": {
-    "message": "Query port"
-  },
-  "app.servers.properties.field.rate-limit": {
-    "message": "Rate limit"
-  },
-  "app.servers.properties.field.rcon.password": {
-    "message": "RCON password"
-  },
-  "app.servers.properties.field.rcon.port": {
-    "message": "RCON port"
-  },
-  "app.servers.properties.field.region-file-compression": {
-    "message": "Region file compression"
-  },
-  "app.servers.properties.field.require-resource-pack": {
-    "message": "Require resource pack"
-  },
-  "app.servers.properties.field.resource-pack": {
-    "message": "Resource pack"
-  },
-  "app.servers.properties.field.resource-pack-id": {
-    "message": "Resource pack ID"
-  },
-  "app.servers.properties.field.resource-pack-prompt": {
-    "message": "Resource pack prompt"
-  },
-  "app.servers.properties.field.resource-pack-sha1": {
-    "message": "Resource pack SHA-1"
-  },
-  "app.servers.properties.field.server-ip": {
-    "message": "Server IP"
-  },
-  "app.servers.properties.field.server-port": {
-    "message": "Server port"
-  },
-  "app.servers.properties.field.simulation-distance": {
-    "message": "Simulation distance"
-  },
-  "app.servers.properties.field.spawn-animals": {
-    "message": "Spawn animals"
-  },
-  "app.servers.properties.field.spawn-monsters": {
-    "message": "Spawn monsters"
-  },
-  "app.servers.properties.field.spawn-npcs": {
-    "message": "Spawn NPCs"
-  },
-  "app.servers.properties.field.spawn-protection": {
-    "message": "Spawn protection"
-  },
-  "app.servers.properties.field.status-heartbeat-interval": {
-    "message": "Status heartbeat interval"
-  },
-  "app.servers.properties.field.sync-chunk-writes": {
-    "message": "Sync chunk writes"
-  },
-  "app.servers.properties.field.text-filtering-config": {
-    "message": "Text filtering config"
-  },
-  "app.servers.properties.field.text-filtering-version": {
-    "message": "Text filtering version"
-  },
-  "app.servers.properties.field.use-native-transport": {
-    "message": "Use native transport"
-  },
-  "app.servers.properties.field.view-distance": {
-    "message": "View distance"
-  },
-  "app.servers.properties.field.white-list": {
-    "message": "Whitelist"
-  },
-  "app.servers.properties.load-failed": {
-    "message": "Failed to load the server configuration."
-  },
-  "app.servers.properties.missing": {
-    "message": "Start the server once to generate this file."
-  },
-  "app.servers.properties.mode.form": {
-    "message": "Form"
-  },
-  "app.servers.properties.mode.text": {
-    "message": "Text"
-  },
-  "app.servers.properties.section.advanced": {
-    "message": "Advanced"
-  },
-  "app.servers.properties.section.content": {
-    "message": "Content"
-  },
-  "app.servers.properties.section.gameplay": {
-    "message": "Gameplay"
-  },
-  "app.servers.properties.section.network": {
-    "message": "Network & Security"
-  },
-  "app.servers.properties.section.others": {
-    "message": "Other"
-  },
-  "app.servers.properties.section.world": {
-    "message": "World"
-  },
-  "app.servers.properties.title": {
-    "message": "Server properties"
-  },
-  "app.servers.refresh": {
-    "message": "Refresh"
-  },
-  "app.servers.settings.cancel": {
-    "message": "Cancel"
-  },
-  "app.servers.settings.config": {
-    "message": "Configuration"
-  },
-  "app.servers.settings.delete": {
-    "message": "Delete server"
-  },
-  "app.servers.settings.delete-confirm": {
-    "message": "Delete {name} and all of its files? This cannot be undone."
-  },
-  "app.servers.settings.delete-hint": {
-    "message": "Permanently remove this server and all of its files."
-  },
-  "app.servers.settings.delete-proceed": {
-    "message": "Delete"
-  },
-  "app.servers.settings.general": {
-    "message": "General"
-  },
-  "app.servers.settings.icon": {
-    "message": "Icon"
-  },
-  "app.servers.settings.java": {
-    "message": "Java"
-  },
-  "app.servers.settings.jvm-args": {
-    "message": "JVM arguments"
-  },
-  "app.servers.settings.jvm-args-hint": {
-    "message": "Space-separated arguments, e.g. -XX:+UseG1GC"
-  },
-  "app.servers.settings.memory": {
-    "message": "Memory"
-  },
-  "app.servers.settings.memory-mb": {
-    "message": "Memory (MB)"
-  },
-  "app.servers.settings.name": {
-    "message": "Server name"
-  },
-  "app.servers.settings.pin-home": {
-    "message": "Pin to Home"
-  },
-  "app.servers.settings.pre-launch-hook-hint": {
-    "message": "Runs in the server directory before the server starts. A non-zero exit code cancels the start."
-  },
-  "app.servers.settings.running-hint": {
-    "message": "Your changes will take effect the next time the server starts."
-  },
-  "app.servers.settings.running-title": {
-    "message": "Server is running"
-  },
-  "app.servers.settings.save": {
-    "message": "Save changes"
-  },
-  "app.servers.settings.saved": {
-    "message": "Server settings saved"
-  },
-  "app.servers.settings.stop-command": {
-    "message": "Stop command"
-  },
-  "app.servers.settings.stop-command-hint": {
-    "message": "Defaults to stop. Enter ^C to send Ctrl+C. Saved changes apply immediately."
-  },
-  "app.servers.status.crashed": {
-    "message": "Crashed"
-  },
-  "app.servers.status.download-failed": {
-    "message": "Download failed"
-  },
-  "app.servers.status.download-interrupted": {
-    "message": "Download interrupted"
-  },
-  "app.servers.status.downloading": {
-    "message": "Downloading"
-  },
-  "app.servers.status.eula-pending": {
-    "message": "EULA pending"
-  },
-  "app.servers.status.not-running": {
-    "message": "Not running"
-  },
-  "app.servers.status.running": {
-    "message": "Running"
-  },
-  "app.servers.status.starting": {
-    "message": "Starting"
-  },
-  "app.servers.type.fabric": {
-    "message": "Fabric"
-  },
-  "app.servers.type.forge": {
-    "message": "Forge"
-  },
-  "app.servers.type.neoforge": {
-    "message": "NeoForge"
-  },
-  "app.servers.type.paper": {
-    "message": "Paper"
-  },
-  "app.servers.type.vanilla": {
-    "message": "Vanilla"
-  },
-  "app.servers.wizard.background-hint": {
-    "message": "You can close this window — the download continues in the background."
-  },
-  "app.servers.wizard.configure-title": {
-    "message": "Configure"
-  },
-  "app.servers.wizard.done": {
-    "message": "Server ready"
-  },
-  "app.servers.wizard.download-in-background": {
-    "message": "Download in background"
-  },
-  "app.servers.wizard.downloading": {
-    "message": "Downloading server files..."
-  },
-  "app.servers.wizard.eula-wait": {
-    "message": "Waiting for EULA confirmation"
-  },
-  "app.servers.wizard.failed": {
-    "message": "Setup failed"
-  },
-  "app.servers.wizard.finish": {
-    "message": "Finish"
-  },
-  "app.servers.wizard.first-run": {
-    "message": "Running first start..."
-  },
-  "app.servers.wizard.game-version": {
-    "message": "Game version"
-  },
-  "app.servers.wizard.install-title": {
-    "message": "Install"
-  },
-  "app.servers.wizard.java-too-old": {
-    "message": "Java {selected} cannot run this game version; Java {required} or newer is required."
-  },
-  "app.servers.wizard.loader-version": {
-    "message": "Loader version"
-  },
-  "app.servers.wizard.loading-versions": {
-    "message": "Loading versions…"
-  },
-  "app.servers.wizard.log": {
-    "message": "Output"
-  },
-  "app.servers.wizard.memory-value": {
-    "message": "{value} MB"
-  },
-  "app.servers.wizard.name": {
-    "message": "Server name"
-  },
-  "app.servers.wizard.name-placeholder": {
-    "message": "Survival server"
-  },
-  "app.servers.wizard.next": {
-    "message": "Next"
-  },
-  "app.servers.wizard.no-loader-versions": {
-    "message": "No loader versions are available for this game version."
-  },
-  "app.servers.wizard.retry": {
-    "message": "Retry"
-  },
-  "app.servers.wizard.setup-title": {
-    "message": "Setup"
-  },
-  "app.servers.wizard.show-snapshots": {
-    "message": "Show snapshots"
-  },
-  "app.servers.wizard.type-heading": {
-    "message": "Choose a server core"
-  },
-  "app.servers.wizard.type-title": {
-    "message": "Server type"
   },
   "app.settings.about.afdian": {
     "message": "Support on Afdian"
@@ -16022,9 +15014,6 @@
   "app.settings.about.game.title": {
     "message": "Axolotl merge"
   },
-  "app.settings.about.join-discord": {
-    "message": "Join Discord"
-  },
   "app.settings.about.license-attribution": {
     "message": "License & attribution"
   },
@@ -16036,9 +15025,6 @@
   },
   "app.settings.about.preview-minecraft-crash-modal": {
     "message": "Preview Minecraft crash window"
-  },
-  "app.settings.about.preview-privacy-consent-modal": {
-    "message": "Preview privacy & security modal"
   },
   "app.settings.about.product-title": {
     "message": "About {productName}"
@@ -17918,12 +16904,6 @@
   "app.settings.privacy.data-handling": {
     "message": "Telemetry uses a random installation identifier and sends only a daily activity signal. Turning telemetry off clears pending data immediately."
   },
-  "app.settings.privacy.discord-rpc": {
-    "message": "Discord Rich Presence"
-  },
-  "app.settings.privacy.discord-rpc-description": {
-    "message": "Show your current launcher or game activity in Discord."
-  },
   "app.settings.privacy.external-scheme": {
     "message": "Allow external links"
   },
@@ -18384,7 +17364,7 @@
     "message": "Close"
   },
   "app.settings.storage.components": {
-    "message": "Multiplayer components"
+    "message": "Legacy components"
   },
   "app.settings.storage.contentStore": {
     "message": "Shared content files"
@@ -18984,7 +17964,7 @@
     "message": "Network tests"
   },
   "app.settings.tabs.network-multiplayer": {
-    "message": "Network & multiplayer"
+    "message": "Authentication & proxy"
   },
   "app.settings.tabs.privacy-data": {
     "message": "Privacy & data sharing"
@@ -19174,12 +18154,6 @@
   },
   "app.shortcut-settings.nav-library-description": {
     "message": "Jump to your library."
-  },
-  "app.shortcut-settings.nav-multiplayer": {
-    "message": "Multiplayer"
-  },
-  "app.shortcut-settings.nav-multiplayer-description": {
-    "message": "Jump to multiplayer."
   },
   "app.shortcut-settings.nav-settings": {
     "message": "Settings"
@@ -19604,11 +18578,20 @@
   "app.skin-site.admin.launcher.confirm-delete": {
     "message": "Permanently delete launcher {version} and all its installation files from the server? This version will no longer be available for download or rollback. Installed launchers will not be affected."
   },
+  "app.skin-site.admin.launcher.confirm-disable-force": {
+    "message": "Cancel forced updates for version {version}?"
+  },
+  "app.skin-site.admin.launcher.confirm-force": {
+    "message": "Force updates to version {version} when it is active?"
+  },
   "app.skin-site.admin.launcher.delete": {
     "message": "Delete release"
   },
   "app.skin-site.admin.launcher.deleted": {
     "message": "Release and its installation files deleted."
+  },
+  "app.skin-site.admin.launcher.disable-force": {
+    "message": "Cancel forced update"
   },
   "app.skin-site.admin.launcher.empty": {
     "message": "No releases uploaded yet."
@@ -19618,6 +18601,9 @@
   },
   "app.skin-site.admin.launcher.force-flag": {
     "message": "Force update"
+  },
+  "app.skin-site.admin.launcher.force-saved": {
+    "message": "Update policy saved for {version}."
   },
   "app.skin-site.admin.launcher.force-update": {
     "message": "Forced"
@@ -22230,7 +21216,7 @@
     "message": "Venligst log ind"
   },
   "app.skins.skin-site-account.description": {
-    "message": "Select a skin below and apply it directly to {player}."
+    "message": "Manage textures for {player}. Painting stays local until you apply it."
   },
   "app.skins.skin-site-account.empty-description": {
     "message": "This skin site account does not have an available player profile yet."
@@ -22258,6 +21244,81 @@
   },
   "app.skins.skin-site-account.title": {
     "message": "StarLight skin site player"
+  },
+  "app.skins.starlight.again": {
+    "message": "Retry"
+  },
+  "app.skins.starlight.apply": {
+    "message": "Apply to {player}"
+  },
+  "app.skins.starlight.brush": {
+    "message": "Brush"
+  },
+  "app.skins.starlight.classic": {
+    "message": "Classic"
+  },
+  "app.skins.starlight.color": {
+    "message": "Brush color"
+  },
+  "app.skins.starlight.empty": {
+    "message": "Not equipped"
+  },
+  "app.skins.starlight.equipped": {
+    "message": "Equipped"
+  },
+  "app.skins.starlight.erase": {
+    "message": "Eraser"
+  },
+  "app.skins.starlight.export-png": {
+    "message": "Save PNG"
+  },
+  "app.skins.starlight.failed": {
+    "message": "Could not load this skin."
+  },
+  "app.skins.starlight.hint": {
+    "message": "Draw on the texture and rotate the model to check your work."
+  },
+  "app.skins.starlight.import-png": {
+    "message": "Import PNG"
+  },
+  "app.skins.starlight.leave": {
+    "message": "Leave and discard unapplied StarLight skins?"
+  },
+  "app.skins.starlight.manage": {
+    "message": "Textures"
+  },
+  "app.skins.starlight.paint": {
+    "message": "Paint skin"
+  },
+  "app.skins.starlight.pick": {
+    "message": "Pick color"
+  },
+  "app.skins.starlight.preview": {
+    "message": "Preview · Not applied"
+  },
+  "app.skins.starlight.read-only": {
+    "message": "This player is read-only."
+  },
+  "app.skins.starlight.redo": {
+    "message": "Redo"
+  },
+  "app.skins.starlight.remove-confirm": {
+    "message": "Remove {texture} from {player}?"
+  },
+  "app.skins.starlight.reset": {
+    "message": "Reset"
+  },
+  "app.skins.starlight.slim": {
+    "message": "Slim"
+  },
+  "app.skins.starlight.template": {
+    "message": "No skin set. Previewing a starter skin."
+  },
+  "app.skins.starlight.title": {
+    "message": "StarLight skins"
+  },
+  "app.skins.starlight.undo": {
+    "message": "Undo"
   },
   "app.skins.tabs.default": {
     "message": "Official skins"
