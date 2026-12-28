@@ -25,9 +25,6 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             settings_import_scan,
             settings_import,
             settings_export,
-            privacy_get,
-            privacy_set,
-            discord_rpc_set,
             cancel_directory_change,
             proxy_get,
             proxy_set,
@@ -46,8 +43,9 @@ pub(crate) fn log_level_for_channel(channel: &str, log_level: &str) -> String {
     }
 }
 
+const NETWORK_TEST_CONCURRENCY: u32 = 4;
 static NETWORK_TEST_SLOTS: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(2);
+    tokio::sync::Semaphore::const_new(NETWORK_TEST_CONCURRENCY as usize);
 
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
@@ -63,7 +61,12 @@ pub async fn network_test(
         biased;
         _ = cancellation.cancelled() => Ok(None),
         result = async {
-            let _permit = NETWORK_TEST_SLOTS.acquire().await.map_err(|_| {
+            // Reserve the full bandwidth sample even across a stop and immediate restart.
+            let slots = match target {
+                theseus::NetworkTestTarget::ModrinthCdn => NETWORK_TEST_CONCURRENCY,
+                _ => 1,
+            };
+            let _permit = NETWORK_TEST_SLOTS.acquire_many(slots).await.map_err(|_| {
                 std::io::Error::other("Network diagnostics are unavailable")
             })?;
             Ok(Some(theseus::test_network_connection(target, mode).await?))
@@ -385,24 +388,6 @@ mod tests {
         assert_eq!(log_level_for_channel("release", "info"), "info");
         assert_eq!(log_level_for_channel("release", "trace"), "trace");
     }
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-pub async fn privacy_get() -> Result<PrivacySettings> {
-    Ok(settings::get_privacy().await?)
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-pub async fn privacy_set(privacy: PrivacySettings) -> Result<PrivacySettings> {
-    Ok(settings::set_privacy(privacy).await?)
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-pub async fn discord_rpc_set(enabled: bool) -> Result<PrivacySettings> {
-    Ok(settings::set_discord_rpc(enabled).await?)
 }
 
 #[tracing::instrument(skip_all, level = "info")]

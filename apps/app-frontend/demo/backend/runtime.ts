@@ -31,7 +31,6 @@ export const runtimeHandlers: Handlers = {
     }),
     'plugin:settings|proxy_get': () => ({ mode: 'none', url: '', username: '', password: '' }),
     'plugin:system-accent|system_accent_color': ignore,
-    set_discord_activity: ignore,
     set_transparent_window_frame: ignore,
     'plugin:window|set_decorations': ignore,
     'plugin:window|set_effects': ignore,

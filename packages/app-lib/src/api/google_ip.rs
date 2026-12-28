@@ -156,13 +156,13 @@ pub async fn ip_pool_size() -> usize {
         );
         let _ = start_refresh().await;
     } else if stale {
-        tracing::info!(
+        tracing::debug!(
             size,
             "Google Translate IP cache is stale; starting background refresh"
         );
         let _ = start_refresh().await;
     } else {
-        tracing::info!(size, "Google Translate IP cache loaded from database");
+        tracing::debug!(size, "Google Translate IP cache loaded from database");
     }
     size
 }
@@ -221,7 +221,7 @@ pub async fn preload() {
     let derived = &state.derived;
     let candidates = load_cache(derived).await;
     let stale = cache_is_stale(derived).await;
-    tracing::info!(
+    tracing::debug!(
         cached = candidates.len(),
         "Preloading Google Translate IP pool"
     );
@@ -233,7 +233,7 @@ pub async fn preload() {
         return;
     }
     if stale {
-        tracing::info!(
+        tracing::debug!(
             "Google Translate IP cache stale during preload; starting background refresh"
         );
         let _ = start_refresh().await;
@@ -247,7 +247,7 @@ pub async fn preload() {
             tracing::debug!(ip = %ip, "Cached Google Translate IP failed preload verification");
             continue;
         };
-        tracing::info!(
+        tracing::debug!(
             ip = %ip,
             latency_ms,
             "Cached Google Translate IP verified during preload"
@@ -292,7 +292,7 @@ async fn refreshed_client() -> crate::Result<Client> {
 }
 
 fn client_for(ip: IpAddr, proxy: &ProxyConfig) -> Client {
-    tracing::info!(ip = %ip, "Pinning Google Translate requests to IP");
+    tracing::debug!(ip = %ip, "Pinning Google Translate requests to IP");
     let builder = crate::util::http::client_builder()
         .resolve(GOOGLE_TRANSLATE_HOST, SocketAddr::new(ip, 443))
         .timeout(Duration::from_secs(20))
@@ -344,7 +344,7 @@ async fn scan_batched(ips: &[IpAddr]) -> Vec<GoogleTranslateIp> {
         let end = (offset + SCAN_BATCH_SIZE).min(ips.len());
         let batch = &ips[offset..end];
         let found = current_pool_size().await;
-        tracing::info!(
+        tracing::debug!(
             start = offset + 1,
             end,
             total = ips.len(),
@@ -360,7 +360,7 @@ async fn scan_batched(ips: &[IpAddr]) -> Vec<GoogleTranslateIp> {
                 continue;
             };
             let size = insert_candidate(ip, latency_ms).await;
-            tracing::info!(
+            tracing::debug!(
                 ip = %ip,
                 latency_ms,
                 size,
@@ -378,7 +378,7 @@ async fn scan_batched(ips: &[IpAddr]) -> Vec<GoogleTranslateIp> {
         offset = end;
     }
     let candidates = current_candidates().await;
-    tracing::info!(
+    tracing::debug!(
         candidates = candidates.len(),
         "Google Translate IP scan complete"
     );
@@ -452,7 +452,7 @@ where
     while offset < ips.len() && candidates.len() < TOP_IPS {
         let end = (offset + SCAN_BATCH_SIZE).min(ips.len());
         let batch = &ips[offset..end];
-        tracing::info!(
+        tracing::debug!(
             start = offset + 1,
             end,
             total = ips.len(),
@@ -476,7 +476,7 @@ where
         candidates = rank_candidates(candidates);
         offset = end;
     }
-    tracing::info!(
+    tracing::debug!(
         candidates = candidates.len(),
         "Google Translate IP scan complete"
     );
@@ -526,7 +526,7 @@ async fn probe(ip: IpAddr) -> Option<u64> {
 
 async fn download_ip_list() -> crate::Result<Vec<IpAddr>> {
     let proxy = State::get().await?.proxy_config().await.unwrap_or_default();
-    tracing::info!(url = IP_LIST_URL, "Downloading Google Translate IP list");
+    tracing::debug!(url = IP_LIST_URL, "Downloading Google Translate IP list");
     let builder = crate::util::http::client_builder()
         .timeout(DOWNLOAD_TIMEOUT)
         .user_agent(crate::launcher_user_agent());
@@ -555,7 +555,7 @@ async fn download_ip_list() -> crate::Result<Vec<IpAddr>> {
     }
     let text = response.text().await?;
     let ips = parse_ip_list(&text);
-    tracing::info!(
+    tracing::debug!(
         bytes = text.len(),
         ips = ips.len(),
         "Google Translate IP list downloaded"
@@ -571,7 +571,7 @@ async fn download_ip_list() -> crate::Result<Vec<IpAddr>> {
 }
 
 async fn refresh_in_background() {
-    tracing::info!("Starting background Google Translate IP refresh");
+    tracing::debug!("Starting background Google Translate IP refresh");
     let result: crate::Result<()> = async {
         let ips = download_ip_list().await?;
         let candidates = scan_batched(&ips).await;
@@ -594,7 +594,7 @@ async fn refresh_in_background() {
     if let Err(error) = result {
         tracing::warn!(%error, "Background Google Translate IP refresh failed");
     } else {
-        tracing::info!("Google Translate IP cache refreshed");
+        tracing::debug!("Google Translate IP cache refreshed");
     }
 }
 
@@ -676,7 +676,7 @@ async fn save_cache(
             GoogleTranslateIpCache::set_all(handle, &records).await
         })
         .await?;
-    tracing::info!(
+    tracing::debug!(
         count = candidates.len(),
         "Google Translate IP cache saved to database"
     );

@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn wire_catalog_preserves_the_reviewed_contract() {
         let tools = definitions();
-        assert_eq!(tools.len(), 268);
+        assert_eq!(tools.len(), 237);
         let bytes = serde_json::to_vec(&tools).unwrap();
         // FNV-1a of the reviewed catalog: names, order, descriptions,
         // argument schemas and annotations. Update only for intentional API changes.
@@ -122,7 +122,7 @@ mod tests {
             bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
                 (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
             });
-        assert_eq!(fingerprint, 0x63f159752146e64b);
+        assert_eq!(fingerprint, 0xa553c087ed48943a);
     }
 
     #[test]

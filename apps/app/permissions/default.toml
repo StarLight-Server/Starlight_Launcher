@@ -16,7 +16,6 @@ permissions = [
   "allow-get-update-preferences",
   "allow-set-update-preferences",
   "allow-backup-app-db-for-update",
-  "allow-set-discord-activity",
   "allow-is-dev",
   "allow-is-portable-mode",
   "allow-are-updates-enabled",

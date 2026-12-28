@@ -50,15 +50,10 @@ async fn quiet() -> Result<(), ToolError> {
             .await
             .map_err(business_error)?
             .is_empty()
-        || theseus::servers::list()
-            .await
-            .map_err(business_error)?
-            .iter()
-            .any(|s| s.running || s.starting || s.stopping)
     {
         return Err(ToolError::new(
             "launcher_busy",
-            "Finish game/server processes, installation and backup jobs before exiting or restarting",
+            "Finish game processes, installation and backup jobs before exiting or restarting",
         ));
     }
     Ok(())

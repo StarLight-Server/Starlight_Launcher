@@ -80,16 +80,6 @@ export function resolveOpenRoute(path: string, query?: string | null) {
         }
         return null
     }
-    if (path.startsWith('/multiplayer')) {
-        if (
-            path === '/multiplayer/servers' ||
-            path === '/multiplayer/rooms' ||
-            path.startsWith('/multiplayer/servers/')
-        ) {
-            return route(path, query)
-        }
-        return null
-    }
     if (path.startsWith('/lab')) {
         const tail = path.slice('/lab'.length)
         if (tail === '' || [...LAB_TOOLS].some((tool) => tail === `/${tool}`)) {

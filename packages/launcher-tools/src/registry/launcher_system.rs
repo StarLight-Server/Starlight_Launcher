@@ -71,7 +71,7 @@ pub(super) fn entries() -> Vec<Entry> {
         ),
         entry(
             "launcher_restart",
-            "Request native launcher restart/exit after a short response grace period. Full access. Refuses active install/backup operations; game/server processes checked before scheduling. Existing queued update may install during exit. Connection will close; success means request scheduled, not proof of restarted process. No forced exit.",
+            "Request native launcher restart/exit after a short response grace period. Full access. Refuses active install/backup operations; game processes checked before scheduling. Existing queued update may install during exit. Connection will close; success means request scheduled, not proof of restarted process. No forced exit.",
             FullAccess,
             false,
             false,
@@ -80,7 +80,7 @@ pub(super) fn entries() -> Vec<Entry> {
         ),
         entry(
             "launcher_exit",
-            "Request native launcher restart/exit after a short response grace period. Full access. Refuses active install/backup operations; game/server processes checked before scheduling. Existing queued update may install during exit. Connection will close; success means request scheduled, not proof of restarted process. No forced exit.",
+            "Request native launcher restart/exit after a short response grace period. Full access. Refuses active install/backup operations; game processes checked before scheduling. Existing queued update may install during exit. Connection will close; success means request scheduled, not proof of restarted process. No forced exit.",
             FullAccess,
             false,
             false,
@@ -102,7 +102,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "reveal": {"type": "boolean"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "reveal": {"type": "boolean"}}),
             &["target_kind", "target_id", "path", "reveal"],
         ),
         entry(

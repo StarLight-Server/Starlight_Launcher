@@ -43,7 +43,8 @@ const LOG_BUFFER_CAPACITY: usize = 10_000;
 const LOG_BUFFER_BYTE_CAPACITY: usize = 4 * 1024 * 1024;
 const MAX_LIVE_LOG_LINE_BYTES: usize = 64 * 1024;
 const MAX_PERSISTED_LOG_LINE_BYTES: usize = 256 * 1024;
-const LOG_TRUNCATION_MARKER: &str = " … [log output truncated by Axolotl] … ";
+const LOG_TRUNCATION_MARKER: &str =
+    " … [log output truncated by Starlight Launcher] … ";
 const PROCESS_INITIALIZATION_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(15);
 
@@ -342,7 +343,7 @@ pub fn remove_log_buffer(instance_id: &str) {
     LOG_BUFFERS.remove(instance_id);
 }
 
-/// Drops buffered logs for every instance or dedicated server that no longer
+/// Drops buffered logs for every instance that no longer
 /// has a running process.
 pub(crate) fn remove_inactive_log_buffers(active_log_ids: &[String]) {
     let active: std::collections::HashSet<&str> =
@@ -431,6 +432,7 @@ impl ProcessManager {
         };
 
         let metadata = process.metadata.clone();
+        tracing::info!(pid = metadata.pid, "Minecraft process started");
 
         if !logs_folder.exists() {
             tokio::fs::create_dir_all(&logs_folder)
@@ -454,7 +456,8 @@ impl ProcessManager {
             let now = chrono::Local::now();
             writeln!(
                 log_file,
-                "# Minecraft launcher log started at {}",
+                "# Starlight Launcher {} - Minecraft log started at {}",
+                env!("CARGO_PKG_VERSION"),
                 now.format("%Y-%m-%d %H:%M:%S")
             )
             .map_err(|e| IOError::with_path(e, &log_path))?;
@@ -468,14 +471,10 @@ impl ProcessManager {
 
             let instance_id = metadata.instance_id.clone();
             let instance_path = metadata.instance_path.clone();
-            let instance_name = metadata.instance_name.clone();
-            let process_id = metadata.uuid.to_string();
             process.output_tasks.push(tokio::spawn(async move {
                 Process::process_output(
                     &instance_id,
                     &instance_path,
-                    &instance_name,
-                    &process_id,
                     ProcessOutputReader::Stdout(stdout),
                     log_path_clone,
                     xml_logging,
@@ -489,14 +488,10 @@ impl ProcessManager {
 
             let instance_id = metadata.instance_id.clone();
             let instance_path = metadata.instance_path.clone();
-            let instance_name = metadata.instance_name.clone();
-            let process_id = metadata.uuid.to_string();
             process.output_tasks.push(tokio::spawn(async move {
                 Process::process_output(
                     &instance_id,
                     &instance_path,
-                    &instance_name,
-                    &process_id,
                     ProcessOutputReader::Stderr(stderr),
                     log_path_clone,
                     xml_logging,
@@ -774,8 +769,6 @@ impl Process {
     async fn process_output(
         instance_id: &str,
         _instance_path: &str,
-        instance_name: &str,
-        process_id: &str,
         reader: ProcessOutputReader,
         log_path: PathBuf,
         xml_logging: bool,
@@ -933,13 +926,6 @@ impl Process {
                                             .as_deref()
                                             .unwrap_or("")
                                             .trim();
-                                        crate::api::multiplayer::observe_minecraft_log(
-                                        instance_id,
-                                        instance_name,
-                                        process_id,
-                                        message,
-                                    )
-                                    .await;
                                         if let Err(e) = Self::maybe_handle_server_join_logging(
                                             instance_id,
                                             &timestamp,
@@ -1011,13 +997,6 @@ impl Process {
                         tracing::warn!("Failed to write to log file: {}", e);
                     }
                     Self::emit_legacy_log(instance_id, line.trim_ascii_end());
-                    crate::api::multiplayer::observe_minecraft_log(
-                        instance_id,
-                        instance_name,
-                        process_id,
-                        line.trim_ascii_end(),
-                    )
-                    .await;
                     if let Err(e) = Self::maybe_handle_old_server_join_logging(
                         instance_id,
                         line.trim_ascii_end(),
@@ -1409,7 +1388,6 @@ impl Process {
                 }
             }
         }
-        crate::api::multiplayer::minecraft_process_finished(&instance_id).await;
 
         // Now fully complete- record the last stretch of playtime
         if let Some(tick) = final_playtime {
@@ -1490,8 +1468,6 @@ impl Process {
                 );
             }
         });
-
-        let _ = state.discord_rpc.clear_to_default(true).await;
 
         if mc_exit_status.success() {
             // We do not wait on the post exist command to finish running! We let it spawn + run on its own.
@@ -1727,7 +1703,7 @@ mod post_upgrade_tests {
 
         assert!(truncated.is_char_boundary(truncated.len()));
         assert!(truncated.len() <= MAX_LIVE_LOG_LINE_BYTES);
-        assert!(truncated.contains("truncated by Axolotl"));
+        assert!(truncated.contains("truncated by Starlight Launcher"));
         assert!(truncated.starts_with("prefix"));
         assert!(truncated.ends_with("suffix"));
     }
@@ -1744,7 +1720,7 @@ mod post_upgrade_tests {
 
         assert!(content.len() <= MAX_PERSISTED_LOG_LINE_BYTES);
         assert_eq!(content.len(), length_after_overflow);
-        assert!(content.contains("truncated by Axolotl"));
+        assert!(content.contains("truncated by Starlight Launcher"));
     }
 
     #[tokio::test]
@@ -1762,7 +1738,7 @@ mod post_upgrade_tests {
             .unwrap()
             .unwrap();
 
-        assert!(first.contains("truncated by Axolotl"));
+        assert!(first.contains("truncated by Starlight Launcher"));
         assert!(first.len() <= MAX_PERSISTED_LOG_LINE_BYTES);
         assert_eq!(second, "next\n");
     }
@@ -2155,18 +2131,6 @@ mod l0_separation_tests {
         absent(detector(), "tokio::spawn");
         // The call, not the `reconcile_instance_id` local.
         present(reaction(), "synced_options::reconcile_instance(");
-    }
-
-    #[test]
-    fn l0_does_not_call_discord_rpc() {
-        absent(detector(), "discord_rpc");
-        present(reaction(), "discord_rpc.clear_to_default");
-    }
-
-    #[test]
-    fn l0_multiplayer_notify_is_dispatched() {
-        absent(detector(), "minecraft_process_finished");
-        present(reaction(), "minecraft_process_finished");
     }
 
     #[test]

@@ -252,7 +252,7 @@ impl LauncherLogArchive {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let archive = tempfile::Builder::new()
-            .prefix(".axolotl-log-export-")
+            .prefix(".starlight-log-export-")
             .tempfile_in(directory)?;
         let (file, temporary_path) = archive.into_parts();
 

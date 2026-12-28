@@ -124,7 +124,7 @@ fn set_high_performance_gpu_preference(
     }
 
     key.set_value(executable.as_ref(), &REGISTRY_VALUE)?;
-    tracing::info!(%executable, "Set high-performance GPU preference");
+    tracing::debug!(%executable, "Set high-performance GPU preference");
 
     Ok(())
 }
@@ -461,7 +461,7 @@ async fn download_mojmaps_for_processor(
         tokio::fs::create_dir_all(parent).await?;
     }
     io::write(&output, bytes).await?;
-    tracing::info!(
+    tracing::debug!(
         processor = %processor.jar,
         output = %output.display(),
         "Downloaded Mojang mappings through the launcher HTTP client"
@@ -1720,7 +1720,7 @@ async fn install_minecraft_with_local_source(
                 )
                 .await
                 {
-                    tracing::info!(
+                    tracing::debug!(
                         processor = %processor.jar,
                         index,
                         duration_ms = processor_started.elapsed().as_millis(),
@@ -1846,7 +1846,7 @@ async fn install_minecraft_with_local_source(
                     )
                     .as_error());
                 }
-                tracing::info!(
+                tracing::debug!(
                     processor = %processor.jar,
                     index,
                     duration_ms = processor_started.elapsed().as_millis(),
@@ -2632,7 +2632,7 @@ pub async fn launch_minecraft(
         resolved_java_args.extend(pcl.extra_jvm_args());
     }
     if let Some(gc_intent) = gc_intent {
-        tracing::info!(
+        tracing::debug!(
             java = %java_version.path,
             "Verifying GC arguments against the selected JVM",
         );
@@ -3432,10 +3432,12 @@ pub async fn launch_minecraft(
     )
     .await?;
 
-    let _ = state
-        .discord_rpc
-        .set_activity(&format!("Playing {}", instance.name), true)
-        .await;
+    tracing::info!(
+        minecraft = %content_set.game_version,
+        java = %java_version.version,
+        memory_mb = effective_memory.maximum,
+        "Launching Minecraft"
+    );
 
     // The launcher log must land where the game and log browser read it. The
     // resolved directory is PCL's PathIndie equivalent for direct links.

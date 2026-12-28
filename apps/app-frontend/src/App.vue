@@ -85,14 +85,12 @@ import InstanceIconPickerModal from '@/components/ui/modal/InstanceIconPickerMod
 import MissingJavaModal from '@/components/ui/modal/MissingJavaModal.vue'
 import ModpackAlreadyInstalledModal from '@/components/ui/modal/ModpackAlreadyInstalledModal.vue'
 import ModpackInstallModal from '@/components/ui/modal/ModpackInstallModal.vue'
-import PrivacyConsentModal from '@/components/ui/modal/PrivacyConsentModal.vue'
 import {
     CreateNavIcon,
     DiscoverNavIcon,
     HomeNavIcon,
     LabNavIcon,
     LibraryNavIcon,
-    MultiplayerNavIcon,
     ScreenshotsNavIcon,
     SettingsNavIcon,
     SkinsNavIcon,
@@ -179,12 +177,9 @@ import {
     appSettingsKeys,
     get as getSettings,
     getLastBrowseContentProjectType,
-    getPrivacySettings,
     getUpdateChannel,
     getUpdatePreferences,
     type PendingUpdateFailure,
-    type PrivacySettings,
-    savePrivacySettings,
     update as updateSettings,
 } from '@/helpers/settings.ts'
 import { diffSettings } from '@/helpers/settings-patch'
@@ -196,7 +191,7 @@ import {
 import { resolveAllBindings } from '@/helpers/shortcut-bindings'
 import { getSidebarExpanded, setSidebarExpanded } from '@/helpers/sidebar-state.ts'
 import { createStartupProgress } from '@/helpers/startup-progress'
-import { type DirectoryMoveWarning, initialize_state, set_discord_activity } from '@/helpers/state'
+import { type DirectoryMoveWarning, initialize_state } from '@/helpers/state'
 import { applyThemeRuntime, reapplyThemeRuntime } from '@/helpers/theme-pack-runtime'
 import {
     createThemePackPagesRefresher,
@@ -518,8 +513,6 @@ const consumeUpdateFailure = createUpdateFailureConsumer()
 installUiScale()
 const stateInitialized = ref(false)
 let stopMcpStateSync: (() => void) | undefined
-const privacyConsentModal = ref<InstanceType<typeof PrivacyConsentModal>>()
-const privacyConsentPending = ref(false)
 const titlebar = ref<InstanceType<typeof AppTitlebar>>()
 const oobeHost = ref<InstanceType<typeof OobeHost>>()
 const titlebarAnchor = computed<HTMLElement | undefined>(() =>
@@ -1235,10 +1228,6 @@ const messages = defineMessages({
         id: 'app.navigation.library',
         defaultMessage: 'Library',
     },
-    multiplayer: {
-        id: 'app.navigation.multiplayer',
-        defaultMessage: 'Multiplayer',
-    },
     downloads: {
         id: 'app.navigation.downloads',
         defaultMessage: 'Downloads',
@@ -1617,9 +1606,6 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
         theme,
         accent_color,
         locale,
-        telemetry,
-        telemetry_consent_version,
-        discord_rpc,
         collapsed_navigation: _collapsed_navigation,
         hide_nametag_skins_page,
         nametag_uses_app_font,
@@ -1676,9 +1662,7 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
     isDevEnvironment.value = dev
     pendingUpdateAnnouncementVersion.value = pending_update_toast_for_version
     pendingUpdateFailure.value = initialSettings.pending_update_failure ?? null
-    privacyConsentPending.value = telemetry_consent_version < 1
-    const oobePending = oobe.prepare(oobe_completed_steps)
-    if (oobePending) {
+    if (oobe.prepare(oobe_completed_steps)) {
         // Shown now, before the awaits below: every startup dialog and community announcement
         // waits on it being visible, and notifications are held before it renders.
         oobe.show()
@@ -1795,13 +1779,6 @@ async function setupApp(directoryMoveWarning?: DirectoryMoveWarning | null) {
     }
     if (appUnmounted) stopMcp()
     else stopMcpStateSync = stopMcp
-    if (!oobePending && privacyConsentPending.value) {
-        await showPrivacyConsent({
-            telemetry,
-            discord_rpc,
-            consent_version: telemetry_consent_version,
-        })
-    }
 
     unlistenWindowResize = await getCurrentWindow().onResized(() => {
         // Display mode/DPI changes can emit a burst of resize events. Coalesce
@@ -1863,22 +1840,8 @@ async function initializeSystemAccentColor() {
     }
 }
 
-async function showPrivacyConsent(privacy: PrivacySettings) {
-    await nextTick()
-    privacyConsentModal.value?.show(privacy)
-}
-
-/** The OOBE comes first; the privacy choice and the update notes wait until it closes. */
 async function finishOobe() {
     await oobe.finish()
-    if (privacyConsentPending.value) {
-        try {
-            await showPrivacyConsent(await getPrivacySettings())
-        } catch (error) {
-            handleError(error)
-        }
-        return
-    }
     await scheduleStartupDialogs()
 }
 
@@ -1928,13 +1891,7 @@ function maybeShowStartupAnnouncement() {
 provide('showStartupAnnouncement', () => startupAnnouncementModal.value?.show())
 
 async function scheduleStartupDialogs() {
-    if (
-        !stateInitialized.value ||
-        privacyConsentPending.value ||
-        oobeVisible.value ||
-        updateAnnouncementShowing.value
-    )
-        return
+    if (!stateInitialized.value || oobeVisible.value || updateAnnouncementShowing.value) return
 
     if (pendingUpdateAnnouncementVersion.value && updateAnnouncementModal.value) {
         updateAnnouncementShowing.value = true
@@ -1964,26 +1921,6 @@ async function scheduleStartupDialogs() {
     }
 }
 
-async function handlePrivacyConsentSaved() {
-    privacyConsentPending.value = false
-    await scheduleStartupDialogs()
-}
-
-async function previewPrivacyConsentModal() {
-    try {
-        const current = await getPrivacySettings()
-        const privacy = await savePrivacySettings({
-            telemetry: false,
-            discord_rpc: current.discord_rpc,
-            consent_version: 0,
-        })
-        privacyConsentPending.value = true
-        await showPrivacyConsent(privacy)
-    } catch (error) {
-        handleError(error)
-    }
-}
-
 provide('replayOobe', oobe.replay)
 provide(minecraftLaunchErrorKey, async (launchError, payload) => {
     if (isOfflineAccountRestrictedError(launchError)) {
@@ -1997,7 +1934,6 @@ const remoteAnnouncementPreview = ref<InstanceType<typeof RemoteAnnouncements>>(
 provide('previewRemoteAnnouncement', (type: 'modal' | 'notification', withAction = false) => {
     remoteAnnouncementPreview.value?.preview(type, withAction)
 })
-provide('previewPrivacyConsentModal', previewPrivacyConsentModal)
 provide('previewUpdateAnnouncement', (version = null) => {
     const previewVersion = version ?? pendingUpdateAnnouncementVersion.value
     if (previewVersion) updateAnnouncementModal.value?.show(previewVersion)
@@ -2201,8 +2137,6 @@ loading.setEnabled(false)
 let initialLoadToken: symbol | null = loading.begin()
 let routerToken: symbol | null = null
 let suspenseToken: symbol | null = null
-let lastDiscordActivity: string | null = null
-let discordActivityUpdate = Promise.resolve()
 
 let suspensePending = false
 
@@ -2251,20 +2185,6 @@ router.beforeEach(async (to, from) => {
     discardSelectionOnArrival = true
 })
 
-function syncDiscordActivity(to: RouteLocationNormalizedLoaded) {
-    const activity =
-        typeof to.meta.discordActivity === 'string' ? to.meta.discordActivity : 'Idling...'
-    if (activity === lastDiscordActivity) return
-
-    lastDiscordActivity = activity
-    discordActivityUpdate = discordActivityUpdate
-        .then(() => set_discord_activity(activity))
-        .catch((error) => {
-            if (lastDiscordActivity === activity) lastDiscordActivity = null
-            console.error('Failed to update Discord activity', error)
-        })
-}
-
 router.afterEach((to, from, failure) => {
     if (!failure && discardSelectionOnArrival) contentSelection.clear()
     discardSelectionOnArrival = false
@@ -2274,9 +2194,6 @@ router.afterEach((to, from, failure) => {
         fromPath: from.path,
         failed: failure,
     })
-    if (!failure) {
-        if (stateInitialized.value) syncDiscordActivity(to)
-    }
     setTimeout(() => {
         if (!suspensePending && stateInitialized.value) {
             if (initialLoadToken) {
@@ -2312,7 +2229,6 @@ watch(
     stateInitialized,
     (ready) => {
         if (ready) {
-            syncDiscordActivity(router.currentRoute.value)
             if (initialLoadToken) {
                 loading.end(initialLoadToken)
                 initialLoadToken = null
@@ -3335,14 +3251,6 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
                     <SkinsNavIcon />
                 </NavButton>
                 <NavButton
-                    v-if="!themeStore.isNavItemHidden('multiplayer')"
-                    v-tooltip.right="formatMessage(messages.multiplayer)"
-                    to="/multiplayer"
-                    :is-primary="(r) => r.path.startsWith('/multiplayer')"
-                >
-                    <MultiplayerNavIcon />
-                </NavButton>
-                <NavButton
                     v-if="!themeStore.isNavItemHidden('library')"
                     v-tooltip.right="formatMessage(messages.library)"
                     to="/library"
@@ -3421,8 +3329,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
         :class="{
             invisible: oobeVisible,
             'sidebar-enabled': sidebarVisible,
-            'studio-mode':
-                route.name === 'FileStudio' || route.name === 'MultiplayerServerFileStudio',
+            'studio-mode': route.name === 'FileStudio',
             'disable-advanced-rendering': !themeStore.advancedRendering,
             'has-custom-background':
                 themeStore.customBackgroundPath && !themeStore.transparentBackground,
@@ -3570,18 +3477,11 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
     <StartupAnnouncementModal ref="startupAnnouncementModal" />
     <MinecraftCrashModal ref="minecraftCrashModal" />
     <MissingJavaModal ref="missingJavaModal" />
-    <PrivacyConsentModal ref="privacyConsentModal" @saved="handlePrivacyConsentSaved" />
-    <RemoteAnnouncements
-        :ready="
-            stateInitialized && !privacyConsentPending && !oobeVisible && !updateAnnouncementShowing
-        "
-    />
+    <RemoteAnnouncements :ready="stateInitialized && !oobeVisible && !updateAnnouncementShowing" />
     <RemoteAnnouncements
         ref="remoteAnnouncementPreview"
         preview-only
-        :ready="
-            stateInitialized && !privacyConsentPending && !oobeVisible && !updateAnnouncementShowing
-        "
+        :ready="stateInitialized && !oobeVisible && !updateAnnouncementShowing"
     />
     <UpdateAnnouncementModal
         ref="updateAnnouncementModal"

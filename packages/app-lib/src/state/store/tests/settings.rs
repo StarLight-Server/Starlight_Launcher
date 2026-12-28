@@ -29,7 +29,6 @@ fn record() -> SettingsRecord {
         advanced_rendering: false,
         native_decorations: true,
         telemetry: true,
-        discord_rpc: false,
         developer_mode: true,
         onboarded: true,
         extra_launch_args: "[\"-Xmx4G\"]".to_string(),
@@ -84,7 +83,6 @@ fn record() -> SettingsRecord {
         auto_hide_downloads_button: true,
         home_widgets: Some("{\"version\":1}".to_string()),
         mojang_auth_source: DownloadSource::OfficialPreferred,
-        terracotta_public_nodes: "[\"wss://node.example.invalid\"]".to_string(),
         telemetry_consent_version: 4,
         bypass_curseforge_download_restrictions: false,
         enter_lightweight_mode_on_game_launch: true,
@@ -134,10 +132,6 @@ async fn the_migrated_row_reads_as_the_settings_it_holds() {
     assert_eq!(stored.extra_launch_args, "[]");
     assert_eq!(stored.custom_env_vars, "[]");
     assert_eq!(stored.feature_flags, "{}");
-    assert_eq!(
-        stored.terracotta_public_nodes,
-        "[\"wss://center.node.1tmc.top\"]"
-    );
     assert!(!stored.nametag_uses_app_font);
     assert_eq!(stored.minecraft_file_source, DownloadSource::Auto);
     assert_eq!(stored.home_layout, HomeLayout::Standard);

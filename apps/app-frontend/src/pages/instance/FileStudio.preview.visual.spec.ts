@@ -199,16 +199,6 @@ it('previews an instance image from the bytes it reads through the file IPC', as
     expect(studio.readStudioBinary).toHaveBeenCalledWith('instance', 'screenshots/block.png')
 })
 
-it('previews a server workspace image through the scoped file read', async () => {
-    const wrapper = await mountStudio({
-        server: { id: 'server', path: 'E:/servers/survival', running: false, starting: false },
-    })
-    await openScreenshot(wrapper)
-
-    expect(wrapper.find('img').attributes('src')).toMatch(/^blob:/)
-    expect(studio.readFile).toHaveBeenCalledWith('E:/servers/survival/screenshots/block.png')
-})
-
 it('reports an unreadable image instead of leaving an empty image element', async () => {
     studio.readStudioBinary.mockRejectedValue(new Error('permission denied'))
     const wrapper = await mountStudio({ instance: { id: 'instance' } as unknown as GameInstance })

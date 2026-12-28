@@ -27,7 +27,6 @@ export const utilityRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/Downloads.vue'),
         meta: {
             breadcrumb: [{ name: 'Downloads' }],
-            discordActivity: 'Idling...',
         },
     },
     {
@@ -36,7 +35,6 @@ export const utilityRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/Settings.vue'),
         meta: {
             breadcrumb: [{ name: 'Settings' }],
-            discordActivity: 'Idling...',
         },
     },
     {
@@ -45,7 +43,6 @@ export const utilityRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/Skins.vue'),
         meta: {
             breadcrumb: [{ name: 'Skin selector' }],
-            discordActivity: 'Changing skins...',
         },
     },
     {

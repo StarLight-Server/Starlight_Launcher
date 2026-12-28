@@ -52,7 +52,6 @@ const PUBLIC: &[&str] = &[
     "hidden_nav_items",
     "custom_window_title_enabled",
     "default_window_title",
-    "terracotta_public_nodes",
     "memory",
     "force_fullscreen",
     "maximize_window",
@@ -167,26 +166,6 @@ pub(super) async fn execute(
                         )
                     })?;
             filtered(serialize(settings)?, None)
-        }
-        Command::PrivacyGet {} => serialize(
-            theseus::settings::get_privacy()
-                .await
-                .map_err(business_error)?,
-        ),
-        Command::PrivacySet {
-            telemetry,
-            discord_rpc,
-        } => {
-            let mut current = theseus::settings::get_privacy()
-                .await
-                .map_err(business_error)?;
-            current.telemetry = telemetry;
-            current.discord_rpc = discord_rpc;
-            let result = theseus::settings::set_privacy(current)
-                .await
-                .map_err(business_error)?;
-            let _ = app(backend)?.emit("settings", ());
-            serialize(result)
         }
         Command::ProxyGet {} => {
             let config = theseus::State::get()

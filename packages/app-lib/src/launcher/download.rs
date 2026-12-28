@@ -1164,7 +1164,7 @@ pub async fn download_minecraft(
             Ok::<_, crate::Error>(())
         }
     }?;
-    tracing::info!("Done downloading Minecraft!");
+    tracing::info!("Finished downloading Minecraft version {}", version.id);
     Ok(progress)
 }
 
@@ -1204,7 +1204,7 @@ pub async fn download_version_info(
         }
         info
     } else {
-        tracing::info!(
+        tracing::debug!(
             "Downloading version info for version {} from {}",
             &version.id,
             version.url
@@ -1906,9 +1906,9 @@ pub async fn download_assets_index(
         )
         .await?;
         if reused {
-            tracing::info!("Reused local assets index");
+            tracing::debug!("Reused local assets index");
         } else {
-            tracing::info!("Fetched assets index");
+            tracing::debug!("Fetched assets index");
         }
         serde_json::from_slice(&io::read(&path).await?)?
     };

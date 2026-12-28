@@ -92,7 +92,6 @@ pub(crate) struct SettingsRecord {
     pub advanced_rendering: bool,
     pub native_decorations: bool,
     pub telemetry: bool,
-    pub discord_rpc: bool,
     pub developer_mode: bool,
     pub onboarded: bool,
     pub extra_launch_args: String,
@@ -147,7 +146,6 @@ pub(crate) struct SettingsRecord {
     pub auto_hide_downloads_button: bool,
     pub home_widgets: Option<String>,
     pub mojang_auth_source: DownloadSource,
-    pub terracotta_public_nodes: String,
     pub telemetry_consent_version: i64,
     pub bypass_curseforge_download_restrictions: bool,
     pub enter_lightweight_mode_on_game_launch: bool,
@@ -506,7 +504,7 @@ impl Collection for Settings {
                 max_concurrent_downloads, max_concurrent_writes, theme,
                 theme_source, custom_theme_colors,
                 default_page, collapsed_navigation, advanced_rendering,
-                native_decorations, telemetry, discord_rpc, developer_mode,
+                native_decorations, telemetry, developer_mode,
                 onboarded, json(extra_launch_args) AS extra_launch_args,
                 json(custom_env_vars) AS custom_env_vars, mc_memory_max,
                 mc_force_fullscreen, mc_game_resolution_x, mc_game_resolution_y,
@@ -530,7 +528,6 @@ impl Collection for Settings {
                 transparent_background_opacity, transparent_background_blur,
                 home_layout, minimal_home_instance_id, auto_hide_downloads_button,
                 json(home_widgets) AS home_widgets, mojang_auth_source,
-                json(terracotta_public_nodes) AS terracotta_public_nodes,
                 telemetry_consent_version,
                 bypass_curseforge_download_restrictions,
                 enter_lightweight_mode_on_game_launch, close_behavior,
@@ -633,7 +630,6 @@ fn to_record(row: SqliteRow) -> crate::Result<SettingsRecord> {
         advanced_rendering: row.try_get("advanced_rendering")?,
         native_decorations: row.try_get("native_decorations")?,
         telemetry: row.try_get("telemetry")?,
-        discord_rpc: row.try_get("discord_rpc")?,
         developer_mode: row.try_get("developer_mode")?,
         onboarded: row.try_get("onboarded")?,
         extra_launch_args: row.try_get("extra_launch_args")?,
@@ -697,7 +693,6 @@ fn to_record(row: SqliteRow) -> crate::Result<SettingsRecord> {
             .try_get("auto_hide_downloads_button")?,
         home_widgets: row.try_get("home_widgets")?,
         mojang_auth_source: source("mojang_auth_source")?,
-        terracotta_public_nodes: row.try_get("terracotta_public_nodes")?,
         telemetry_consent_version: row.try_get("telemetry_consent_version")?,
         bypass_curseforge_download_restrictions: row
             .try_get("bypass_curseforge_download_restrictions")?,
@@ -771,7 +766,7 @@ async fn write_row(
             auto_set_java_high_performance_mode, transparent_background,
             transparent_background_opacity, transparent_background_blur,
             home_layout, minimal_home_instance_id, auto_hide_downloads_button,
-            home_widgets, mojang_auth_source, terracotta_public_nodes,
+            home_widgets, mojang_auth_source,
             telemetry_consent_version, bypass_curseforge_download_restrictions,
             enter_lightweight_mode_on_game_launch, close_behavior,
             mc_maximize_window, log_level, sync_features_across_devices,
@@ -793,7 +788,7 @@ async fn write_row(
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, jsonb(?), ?,
-            jsonb(?), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
@@ -868,7 +863,6 @@ async fn write_row(
             auto_hide_downloads_button = excluded.auto_hide_downloads_button,
             home_widgets = excluded.home_widgets,
             mojang_auth_source = excluded.mojang_auth_source,
-            terracotta_public_nodes = excluded.terracotta_public_nodes,
             telemetry_consent_version = excluded.telemetry_consent_version,
             bypass_curseforge_download_restrictions =
                 excluded.bypass_curseforge_download_restrictions,
@@ -920,7 +914,7 @@ async fn write_row(
     .bind(record.advanced_rendering)
     .bind(record.native_decorations)
     .bind(record.telemetry)
-    .bind(record.discord_rpc)
+    .bind(false) // The legacy discord_rpc column defaults to true on older databases.
     .bind(record.developer_mode)
     .bind(record.onboarded)
     .bind(&record.extra_launch_args)
@@ -972,7 +966,6 @@ async fn write_row(
     .bind(record.auto_hide_downloads_button)
     .bind(&record.home_widgets)
     .bind(record.mojang_auth_source.as_str())
-    .bind(&record.terracotta_public_nodes)
     .bind(record.telemetry_consent_version)
     .bind(record.bypass_curseforge_download_restrictions)
     .bind(record.enter_lightweight_mode_on_game_launch)

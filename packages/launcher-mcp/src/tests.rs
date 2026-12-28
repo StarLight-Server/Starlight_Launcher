@@ -619,18 +619,6 @@ async fn business_tools_require_approved_transport_scoped_sessions() {
             json!({"session_id":control,"preview_id":uuid::Uuid::new_v4()}),
         ),
         (
-            "server_install_modpack",
-            json!({"session_id":control,"server_id":"server-123","project_id":"pack","release_id":"release"}),
-        ),
-        (
-            "server_delete",
-            json!({"session_id":control,"server_id":"server-123"}),
-        ),
-        (
-            "server_console_send",
-            json!({"session_id":control,"server_id":"server-123","command":"say test"}),
-        ),
-        (
             "account_remove",
             json!({"session_id":control,"account_id":format!("account:{}","a".repeat(64))}),
         ),
@@ -779,26 +767,6 @@ async fn full_access_allows_deletion_and_all_business_commands_are_dispatched()
             json!({"instance_id":"instance"}),
         ),
         ("instance_delete_preview", json!({"instance_id":"instance"})),
-        ("server_list", json!({"limit":10})),
-        ("server_get", json!({"server_id":"server-123"})),
-        (
-            "server_update_settings",
-            json!({"server_id":"server-123","name":"New","memory_mib":4096,"pinned":false}),
-        ),
-        (
-            "server_wait_ready",
-            json!({"server_id":"server-123","timeout_seconds":2}),
-        ),
-        ("server_stop", json!({"server_id":"server-123"})),
-        ("server_kill", json!({"server_id":"server-123"})),
-        (
-            "server_logs_read",
-            json!({"server_id":"server-123","max_bytes":1024}),
-        ),
-        (
-            "server_logs_search",
-            json!({"server_id":"server-123","query":"error"}),
-        ),
         ("account_list", json!({"offline_only":true,"limit":10})),
         (
             "account_get",
@@ -939,7 +907,7 @@ async fn full_access_allows_deletion_and_all_business_commands_are_dispatched()
             "{name}: {result}"
         );
     }
-    assert_eq!(backend.calls.lock().unwrap().len(), 78);
+    assert_eq!(backend.calls.lock().unwrap().len(), 70);
     assert!(
         backend
             .scopes
@@ -1017,52 +985,6 @@ async fn invalid_arguments_are_rejected_before_backend_execution() {
         (
             "instance_duplicate",
             json!({"instance_id":"instance","destination":"C:/arbitrary"}),
-        ),
-        (
-            "server_install_forge",
-            json!({"server_id":"server-123","build":"../../outside"}),
-        ),
-        (
-            "server_install_neoforge",
-            json!({"server_id":"server-123","build":"21.1.1?other"}),
-        ),
-        (
-            "server_install_forge",
-            json!({"server_id":"server-123","build":"47.1.1","url":"https://arbitrary/installer"}),
-        ),
-        (
-            "server_install_modpack",
-            json!({"server_id":"server-123","project_id":"pack","release_id":"release","mrpack_url":"https://arbitrary/pack"}),
-        ),
-        (
-            "server_install_modpack",
-            json!({"server_id":"../outside","project_id":"pack","release_id":"release"}),
-        ),
-        ("server_get", json!({"server_id":"../outside"})),
-        ("server_get", json!({"server_id":"server:stream"})),
-        (
-            "server_wait_ready",
-            json!({"server_id":"server-123","timeout_seconds":21}),
-        ),
-        (
-            "server_create",
-            json!({"name":"Server","server_type":"shell","game_version":"1.21"}),
-        ),
-        (
-            "server_update_settings",
-            json!({"server_id":"server-123","jvm_args":["arbitrary"]}),
-        ),
-        (
-            "server_console_send",
-            json!({"server_id":"server-123","command":"stop\nsay injected"}),
-        ),
-        (
-            "server_console_send",
-            json!({"server_id":"server-123","command":"\u{1b}[A"}),
-        ),
-        (
-            "server_logs_read",
-            json!({"server_id":"server-123","max_bytes":32769}),
         ),
         ("account_get", json!({"account_id":"native-account-id"})),
         (

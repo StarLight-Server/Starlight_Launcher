@@ -9,20 +9,20 @@ pub(super) fn entries() -> Vec<Entry> {
     vec![
         entry(
             "file_list",
-            "List one managed instance/server relative directory; omit directory for root. No symlinks/reparse points traversed; bounded 10000-entry scan, reports truncation. Metadata only.",
+            "List one managed instance relative directory; omit directory for root. No symlinks/reparse points traversed; bounded 10000-entry scan, reports truncation. Metadata only.",
             Controlled,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "directory": {"type": "string", "minLength": 0, "maxLength": 1024, "format": "directory-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "directory": {"type": "string", "minLength": 0, "maxLength": 1024, "format": "directory-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
             &["target_kind", "target_id"],
         ),
         entry(
             "file_stat",
-            "Read metadata for an exact relative file/directory without following links. Regular files up to 64 MiB include SHA-256 for conditional core/archive/file tools; larger files return no hash. Managed ordinary instance/server only.",
+            "Read metadata for an exact relative file/directory without following links. Regular files up to 64 MiB include SHA-256 for conditional core/archive/file tools; larger files return no hash. Managed ordinary instance only.",
             Controlled,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
             &["target_kind", "target_id", "path"],
         ),
         entry(
@@ -31,7 +31,7 @@ pub(super) fn entries() -> Vec<Entry> {
             Controlled,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "directory": {"type": "string", "minLength": 0, "maxLength": 1024, "format": "directory-path"}, "query": {"type": "string", "minLength": 1, "maxLength": 128}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "directory": {"type": "string", "minLength": 0, "maxLength": 1024, "format": "directory-path"}, "query": {"type": "string", "minLength": 1, "maxLength": 128}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
             &["target_kind", "target_id", "query"],
         ),
         entry(
@@ -40,7 +40,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 2097152}, "max_bytes": {"type": "integer", "minimum": 4, "maximum": 32768}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 2097152}, "max_bytes": {"type": "integer", "minimum": 4, "maximum": 32768}}),
             &["target_kind", "target_id", "path"],
         ),
         entry(
@@ -49,7 +49,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 2097152}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 65536}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "offset": {"type": "integer", "minimum": 0, "maximum": 2097152}, "max_bytes": {"type": "integer", "minimum": 1, "maximum": 65536}}),
             &["target_kind", "target_id", "path"],
         ),
         entry(
@@ -58,7 +58,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "content": {"type": "string", "minLength": 0, "maxLength": 2800000, "format": "ui-text"}, "encoding": {"type": "string", "enum": ["utf8", "base64"]}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}, "create_new": {"type": "boolean"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "content": {"type": "string", "minLength": 0, "maxLength": 2800000, "format": "ui-text"}, "encoding": {"type": "string", "enum": ["utf8", "base64"]}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}, "create_new": {"type": "boolean"}}),
             &[
                 "target_kind",
                 "target_id",
@@ -74,7 +74,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "find": {"type": "string", "minLength": 1, "maxLength": 32768, "format": "ui-text"}, "replace": {"type": "string", "minLength": 0, "maxLength": 32768, "format": "ui-text"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "find": {"type": "string", "minLength": 1, "maxLength": 32768, "format": "ui-text"}, "replace": {"type": "string", "minLength": 0, "maxLength": 32768, "format": "ui-text"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &[
                 "target_kind",
                 "target_id",
@@ -90,7 +90,7 @@ pub(super) fn entries() -> Vec<Entry> {
             Controlled,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
             &["target_kind", "target_id", "path"],
         ),
         entry(
@@ -99,7 +99,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &[
                 "target_kind",
                 "target_id",
@@ -114,7 +114,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &[
                 "target_kind",
                 "target_id",
@@ -129,7 +129,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &["target_kind", "target_id", "path", "expected_sha256"],
         ),
         entry(
@@ -138,7 +138,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "minItems": 1, "maxItems": 100}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "paths": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "minItems": 1, "maxItems": 100}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
             &["target_kind", "target_id", "paths", "destination_path"],
         ),
         entry(
@@ -147,7 +147,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "destination_path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &[
                 "target_kind",
                 "target_id",
@@ -162,7 +162,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             true,
             true,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "tag_path": {"type": "array", "items": {"type": "string", "minLength": 0, "maxLength": 256}, "minItems": 0, "maxItems": 32}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "tag_path": {"type": "array", "items": {"type": "string", "minLength": 0, "maxLength": 256}, "minItems": 0, "maxItems": 32}, "offset": {"type": "integer", "minimum": 0, "maximum": 4294967295_u64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}),
             &["target_kind", "target_id", "path"],
         ),
         entry(
@@ -171,7 +171,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "tag_path": {"type": "array", "items": {"type": "string", "minLength": 0, "maxLength": 256}, "minItems": 1, "maxItems": 32}, "value_snbt": {"type": "string", "minLength": 1, "maxLength": 32768, "format": "ui-text"}, "remove": {"type": "boolean"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
+            json!({"target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}, "tag_path": {"type": "array", "items": {"type": "string", "minLength": 0, "maxLength": 256}, "minItems": 1, "maxItems": 32}, "value_snbt": {"type": "string", "minLength": 1, "maxLength": 32768, "format": "ui-text"}, "remove": {"type": "boolean"}, "expected_sha256": {"type": "string", "minLength": 1, "maxLength": 64, "format": "sha256"}}),
             &[
                 "target_kind",
                 "target_id",

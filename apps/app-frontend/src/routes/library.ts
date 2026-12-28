@@ -12,7 +12,6 @@ export const libraryRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/library/Index.vue'),
         meta: {
             breadcrumb: [{ name: 'Library' }],
-            discordActivity: 'Browsing instances...',
             pageTransitionGroup: 'library',
         },
         children: [

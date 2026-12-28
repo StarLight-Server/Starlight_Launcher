@@ -233,11 +233,6 @@ pub enum Command {
     SettingsPatch {
         patch_json: String,
     },
-    PrivacyGet {},
-    PrivacySet {
-        telemetry: bool,
-        discord_rpc: bool,
-    },
     ProxyGet {},
     ProxySet {
         mode: String,
@@ -366,61 +361,6 @@ pub enum Command {
         instance_id: String,
         path: String,
         expected_sha256: String,
-    },
-    MultiplayerGetState {},
-    MultiplayerGetConnection {},
-    MultiplayerListNodes {
-        #[serde(default)]
-        force_refresh: Option<bool>,
-        #[serde(default)]
-        offset: Option<usize>,
-        #[serde(default)]
-        limit: Option<usize>,
-    },
-    MultiplayerDetectPorts {
-        #[serde(default)]
-        offset: Option<usize>,
-        #[serde(default)]
-        limit: Option<usize>,
-    },
-    MultiplayerSetProvider {
-        provider: String,
-    },
-    MultiplayerPrepareProvider {
-        provider: String,
-    },
-    MultiplayerHost {
-        provider: String,
-        #[serde(default)]
-        player_name: Option<String>,
-        #[serde(default)]
-        room_code: Option<String>,
-        #[serde(default)]
-        local_port: Option<usize>,
-        #[serde(default)]
-        node_name: Option<String>,
-        #[serde(default)]
-        instance_id: Option<String>,
-    },
-    MultiplayerJoin {
-        room_code: String,
-        player_name: String,
-    },
-    MultiplayerStop {},
-    MultiplayerReset {},
-    MultiplayerCheckUpdate {},
-    MultiplayerUpdate {},
-    MultiplayerLogsRead {
-        #[serde(default)]
-        offset: Option<usize>,
-        #[serde(default)]
-        max_bytes: Option<usize>,
-    },
-    MultiplayerGetDiagnostics {
-        #[serde(default)]
-        offset: Option<usize>,
-        #[serde(default)]
-        max_bytes: Option<usize>,
     },
     ScreenshotList {
         #[serde(default)]
@@ -818,92 +758,6 @@ pub enum Command {
     },
     InstanceDelete {
         preview_id: uuid::Uuid,
-    },
-    ServerInstallForge {
-        server_id: String,
-        build: String,
-        #[serde(default)]
-        registered_java_path: Option<String>,
-    },
-    ServerInstallNeoforge {
-        server_id: String,
-        build: String,
-        #[serde(default)]
-        registered_java_path: Option<String>,
-    },
-    ServerInstallModpack {
-        server_id: String,
-        project_id: String,
-        release_id: String,
-        #[serde(default)]
-        artifact_id: Option<String>,
-    },
-    ServerList {
-        #[serde(default)]
-        offset: usize,
-        #[serde(default = "page_size")]
-        limit: usize,
-    },
-    ServerGet {
-        server_id: String,
-    },
-    ServerCreate {
-        name: String,
-        server_type: String,
-        game_version: String,
-        #[serde(default)]
-        loader_version: Option<String>,
-        #[serde(default)]
-        registered_java_path: Option<String>,
-        #[serde(default)]
-        memory_mib: Option<u32>,
-    },
-    ServerUpdateSettings {
-        server_id: String,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        registered_java_path: Option<String>,
-        #[serde(default)]
-        memory_mib: Option<u32>,
-        #[serde(default)]
-        pinned: Option<bool>,
-    },
-    ServerStart {
-        server_id: String,
-    },
-    ServerWaitReady {
-        server_id: String,
-        #[serde(default = "wait_seconds")]
-        timeout_seconds: u64,
-    },
-    ServerStop {
-        server_id: String,
-    },
-    ServerKill {
-        server_id: String,
-    },
-    ServerDelete {
-        server_id: String,
-    },
-    ServerConsoleSend {
-        server_id: String,
-        command: String,
-    },
-    ServerLogsRead {
-        server_id: String,
-        #[serde(default)]
-        offset: usize,
-        #[serde(default = "text_bytes")]
-        max_bytes: usize,
-    },
-    ServerLogsSearch {
-        server_id: String,
-        query: String,
-        #[serde(default)]
-        start_line: usize,
-        #[serde(default = "page_size")]
-        limit: usize,
     },
     AccountList {
         #[serde(default)]

@@ -12,7 +12,6 @@ export const instanceRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/instance/Index.vue'),
         props: true,
         meta: {
-            discordActivity: 'Browsing instances...',
             pageTransitionGroup: 'instance',
         },
         children: [

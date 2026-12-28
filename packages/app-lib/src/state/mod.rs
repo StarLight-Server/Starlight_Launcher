@@ -76,9 +76,6 @@ pub use self::java_globals::*;
 mod discovered_javas;
 pub use self::discovered_javas::*;
 
-mod discord;
-pub use self::discord::*;
-
 mod minecraft_auth;
 pub use self::minecraft_auth::*;
 
@@ -353,9 +350,6 @@ pub struct State {
     pub(crate) install_job_cancellations: DashMap<Uuid, CancellationToken>,
     pub(crate) install_job_operation_locks:
         DashMap<Uuid, Arc<AsyncMutex<InstallJobOperationState>>>,
-
-    /// Discord RPC
-    pub discord_rpc: DiscordGuard,
 
     /// Process manager
     pub process_manager: ProcessManager,
@@ -874,7 +868,7 @@ impl State {
             })
             .await?;
         drop(initialization);
-        tracing::info!(
+        tracing::debug!(
             elapsed_ms = started.elapsed().as_millis(),
             "Initialized launcher state and storage"
         );
@@ -896,7 +890,7 @@ impl State {
         }
         let started = Instant::now();
         recovery::coordinator::start(Arc::clone(&state)).await;
-        tracing::info!(
+        tracing::debug!(
             elapsed_ms = started.elapsed().as_millis(),
             "Finished waiting for startup recovery records"
         );
@@ -911,13 +905,13 @@ impl State {
                 "Error reconciling persisted CurseForge waiting install jobs: {e}"
             );
         }
-        tracing::info!(
+        tracing::debug!(
             elapsed_ms = started.elapsed().as_millis(),
             "Finished startup CurseForge reconciliation"
         );
         let started = Instant::now();
         crate::scheduler::reconcile::at_startup(&state).await;
-        tracing::info!(
+        tracing::debug!(
             elapsed_ms = started.elapsed().as_millis(),
             "Finished startup scheduler reconciliation"
         );
@@ -965,19 +959,9 @@ impl State {
         state.spawn_background({
             let state = Arc::clone(&state);
             async move {
-                // Discord presence and settings migration do not scan
-                // instance directories, and the frontend reads settings while
-                // it sets up, so they start immediately instead of waiting for
-                // the first frame. Only the instance scans below are deferred.
-                let res = tokio::try_join!(
-                    state.discord_rpc.clear_to_default(true),
-                    Settings::migrate(&state.data),
-                );
-
-                if let Err(e) = res {
-                    tracing::error!(
-                        "Error running discord RPC or migrating settings: {e}"
-                    );
+                // The frontend needs settings before the first frame.
+                if let Err(e) = Settings::migrate(&state.data).await {
+                    tracing::error!("Error migrating settings: {e}");
                 }
 
                 wait_for_frontend_ready("instance watcher and refresh").await;
@@ -1358,7 +1342,7 @@ impl State {
             }
             trial_revision = TRIALS.snapshot(now).0;
             if target != current {
-                tracing::info!(
+                tracing::debug!(
                     current,
                     target,
                     active = sample.active,
@@ -1477,26 +1461,23 @@ impl State {
         }
     }
 
-    /// Aborts the maintenance loops and closes the Discord IPC connection;
-    /// intended for the app-exit path.
+    /// Aborts the maintenance loops on app exit.
     pub async fn shutdown(&self) {
         self.content_refresh.shutdown().await;
         self.background_tracker.close();
         for task in self.background_tasks.lock().drain(..) {
             task.abort();
         }
-        self.discord_rpc.disconnect().await;
         self.trim_idle_caches();
     }
 
     fn trim_idle_caches(&self) {
-        let mut active_log_ids: Vec<String> = self
+        let active_log_ids: Vec<String> = self
             .process_manager
             .get_all()
             .into_iter()
             .map(|metadata| metadata.instance_id)
             .collect();
-        active_log_ids.extend(crate::api::servers::running_server_ids());
         process::remove_inactive_log_buffers(&active_log_ids);
     }
 
@@ -1526,7 +1507,7 @@ impl State {
         // running on the rows.
         documents::settings::identify(&settings_dir);
 
-        tracing::info!("Connecting to app database");
+        tracing::debug!("Connecting to app database");
         let pool = match db::connect_at_with_picker(&settings_dir, picker).await
         {
             Ok(pool) => pool,
@@ -1548,7 +1529,7 @@ impl State {
             legacy_converter::migrate_legacy_data(&data, &pool).await?
         };
 
-        tracing::info!("Fetching app settings");
+        tracing::debug!("Fetching app settings");
         let mut settings = Settings::get(&data).await?;
         if !recovery_mode {
             installer_settings::apply_pending_installer_directory(
@@ -1585,7 +1566,7 @@ impl State {
                 settings.doh_enabled,
             )?;
 
-        tracing::info!("Initializing directories");
+        tracing::debug!("Initializing directories");
         let directory_move_warning = if !recovery_mode {
             DirectoryInfo::move_launcher_directory(
                 &mut settings,
@@ -1652,9 +1633,7 @@ impl State {
             forget_removed_instances(&pool, &resource_cache).await;
         }
 
-        let discord_rpc = DiscordGuard::init()?;
-
-        tracing::info!("Initializing file watcher");
+        tracing::debug!("Initializing file watcher");
         let file_watcher = instances::watcher::init_watcher().await?;
 
         let process_manager = ProcessManager::new();
@@ -1737,7 +1716,6 @@ impl State {
             install_db_permit_timeout: AtomicU64::new(20_000),
             install_job_cancellations: DashMap::new(),
             install_job_operation_locks: DashMap::new(),
-            discord_rpc,
             process_manager,
             maintenance_gate: MaintenanceGate::new(),
             background_tasks: Mutex::new(Vec::new()),
@@ -1967,7 +1945,6 @@ pub(crate) async fn test_state(
         install_db_permit_timeout: AtomicU64::new(20_000),
         install_job_cancellations: DashMap::new(),
         install_job_operation_locks: DashMap::new(),
-        discord_rpc: DiscordGuard::init()?,
         process_manager: ProcessManager::new(),
         maintenance_gate: MaintenanceGate::new(),
         background_tasks: Mutex::new(Vec::new()),

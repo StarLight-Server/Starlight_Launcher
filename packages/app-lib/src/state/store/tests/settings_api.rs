@@ -175,12 +175,32 @@ async fn settings_patch_does_not_override_privacy_consent() {
     let pool = support::pool().await;
     let handle = handle_of(&pool);
     let initial = Settings::get(&handle).await.unwrap();
-    let saved = patch_with(&handle, json!({"telemetry": !initial.telemetry, "discord_rpc": !initial.discord_rpc, "telemetry_consent_version": 999})).await.unwrap();
+    let saved = patch_with(
+        &handle,
+        json!({
+            "telemetry": !initial.telemetry,
+            "telemetry_consent_version": 999,
+        }),
+    )
+    .await
+    .unwrap();
     assert_eq!(saved.telemetry, initial.telemetry);
-    assert_eq!(saved.discord_rpc, initial.discord_rpc);
     assert_eq!(
         saved.telemetry_consent_version,
         initial.telemetry_consent_version
+    );
+}
+
+#[tokio::test]
+async fn retired_presence_setting_is_neither_exposed_nor_writable() {
+    let pool = support::pool().await;
+    let handle = handle_of(&pool);
+    let settings = Settings::get(&handle).await.unwrap();
+    assert!(json!(settings).get("discord_rpc").is_none());
+    assert!(
+        patch_with(&handle, json!({"discord_rpc": true}))
+            .await
+            .is_err()
     );
 }
 

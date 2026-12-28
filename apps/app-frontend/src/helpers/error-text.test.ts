@@ -4,7 +4,6 @@
 import { expect, it } from 'vitest'
 
 import { errorMessage, errorText } from './error-text.ts'
-import { multiplayerErrorText } from './multiplayer.ts'
 
 it('reads the message out of a serialized Tauri error', () => {
     expect(errorText({ field_name: 'Theseus', message: 'cache unavailable' })).toBe(
@@ -17,12 +16,6 @@ it('reads Error instances and passes plain values through', () => {
     expect(errorText('cache unavailable')).toBe('cache unavailable')
     expect(errorText(42)).toBe('42')
     expect(errorText(false)).toBe('false')
-})
-
-it('shares one implementation with the existing multiplayer helper', () => {
-    const serialized = { field_name: 'Theseus', message: 'RedStone operation cancelled' }
-    expect(errorText(serialized)).toBe(multiplayerErrorText(serialized))
-    expect(errorText('cancelled')).toBe(multiplayerErrorText('cancelled'))
 })
 
 it('reports no message when the value has none, or a non-string one', () => {
@@ -55,7 +48,6 @@ it('returns the localized fallback for absent or unserializable errors', () => {
 
 it('keeps a string result when an object has no JSON representation', () => {
     expect(errorText({ toJSON: () => undefined }, '未知错误')).toBe('未知错误')
-    expect(multiplayerErrorText({ toJSON: () => undefined }).includes('cancelled')).toBe(false)
 })
 
 it('never throws on a value that cannot be inspected', () => {

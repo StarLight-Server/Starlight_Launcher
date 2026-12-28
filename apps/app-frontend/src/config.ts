@@ -10,7 +10,6 @@ export const AxolotlBrandConfig = Object.freeze({
     website: 'https://skin.starlight.cool/',
     repositoryUrl: 'https://github.com/StarLight-Server/Starlight_Launcher',
     releasesUrl: 'https://github.com/StarLight-Server/Starlight_Launcher/releases',
-    discordInviteUrl: 'https://skin.starlight.cool/',
     supportUrl: 'https://skin.starlight.cool/',
     qqGroupNumber: '000000000',
     qqChannelUrl: 'https://skin.starlight.cool/',

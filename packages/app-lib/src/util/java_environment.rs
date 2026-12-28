@@ -26,7 +26,7 @@ pub(crate) fn configure_child_environment(command: &mut Command) {
 
 pub(crate) fn configure_java_environment(command: &mut Command) {
     configure_child_environment(command);
-    // Instance/server JVM options must not be replaced by inherited options.
+    // Instance JVM options must not be replaced by inherited options.
     command.env_remove("_JAVA_OPTIONS");
 }
 
@@ -42,16 +42,7 @@ pub(crate) fn tokio_command(
     command(program).into()
 }
 
-pub(crate) fn configure_pty_java_environment(
-    command: &mut portable_pty::CommandBuilder,
-) {
-    for variable in LAUNCHER_RENDERING_ENVIRONMENT {
-        command.env_remove(variable);
-    }
-    command.env_remove("_JAVA_OPTIONS");
-}
-
-/// Server consoles and installers require the console entry point from the
+/// Installers require the console entry point from the
 /// selected runtime. Java discovery uses javaw.exe for desktop game launches.
 pub(crate) fn console_java_executable(program: &str) -> crate::Result<PathBuf> {
     let path = Path::new(program);
@@ -240,30 +231,6 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(value, Some(OsStr::new("explicit-user-choice")));
-    }
-
-    #[test]
-    fn pty_servers_remove_the_same_launcher_variables() {
-        let mut command = portable_pty::CommandBuilder::new("java");
-        for key in LAUNCHER_RENDERING_ENVIRONMENT
-            .iter()
-            .copied()
-            .chain(["_JAVA_OPTIONS"])
-        {
-            command.env(key, "inherited-launcher-value");
-        }
-        command.env("APPDATA", "preserved-user-directory");
-        configure_pty_java_environment(&mut command);
-        let variables: BTreeMap<_, _> =
-            command.iter_full_env_as_str().collect();
-        for key in LAUNCHER_RENDERING_ENVIRONMENT
-            .iter()
-            .copied()
-            .chain(["_JAVA_OPTIONS"])
-        {
-            assert!(!variables.contains_key(key));
-        }
-        assert_eq!(variables.get("APPDATA"), Some(&"preserved-user-directory"));
     }
 
     #[test]

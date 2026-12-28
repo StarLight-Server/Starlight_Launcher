@@ -8,13 +8,12 @@
 //! 1. arm `EXIT_DEADLINE_MS` with the cap this exit deserves and reset
 //!    `POOL_CLOSED`;
 //! 2. flush the pending skin change;
-//! 3. stop multiplayer and MCP services within the soft window (5 s);
-//! 4. stop dedicated servers (their own 5 s budget);
-//! 5. cancel and abort what is left below and above L3 — never L3 itself —
+//! 3. stop MCP services within the soft window (5 s);
+//! 4. cancel and abort what is left below and above L3 — never L3 itself —
 //!    and record the losses;
-//! 6. mark the pool closed, then close the database pool (3 s); from here
+//! 5. mark the pool closed, then close the database pool (3 s); from here
 //!    nothing is aborted any more, only recorded;
-//! 7. exit, or restart once the pool is closed: an installed update asks
+//! 6. exit, or restart once the pool is closed: an installed update asks
 //!    through `request_restart` here, and the frontend's `restart_app` has
 //!    asked before step 1, so Tauri relaunches only after `Exit` returns.
 //!

@@ -115,7 +115,7 @@ pub fn start(app_identifier: &str) -> Option<ObservabilityGuard> {
                 Ok(Some(config)) => config,
                 Ok(None) => return None,
                 Err(error) => {
-                    eprintln!("axolotl: observability is disabled: {error}");
+                    eprintln!("Starlight Launcher: observability is disabled: {error}");
                     return None;
                 }
             };
@@ -142,7 +142,7 @@ pub fn start(app_identifier: &str) -> Option<ObservabilityGuard> {
                 }
                 Err(error) => {
                     eprintln!(
-                        "axolotl: failed to start observability: {error}"
+                        "Starlight Launcher: failed to start observability: {error}"
                     );
                     None
                 }

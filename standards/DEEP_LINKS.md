@@ -48,8 +48,6 @@ starlight://<命名空间>[/<动作>/<标识>][?<参数>]
 | `starlight://downloads` | 下载页 | `job=<任务ID>` 聚焦任务 |
 | `starlight://create` | 创建页 | `pack=<项目ID>`、`name=<名称>` |
 | `starlight://skins` / `starlight://worlds` / `starlight://screenshots` | 聚合页 | `screenshots` 可加 `instance=<id>` 过滤 |
-| `starlight://multiplayer/servers[/<id>]` | 服务器列表/详情 | — |
-| `starlight://multiplayer/rooms` | 房间页 | `invite=<口令>` 仅预填 |
 | `starlight://lab` / `starlight://lab/<tool>` | Lab / 工具 | tool: `skin-editor/gradient-text/recipe-generator/schematic-preview/mod-translation` |
 | `starlight://lab/seed-map` | 种子地图 | 全参数透传（旧别名 `seed-map?...` 兼容） |
 | `starlight://settings` | 设置页 | `tab=<分类>`（query 或 `settings/<tab>` 路径二选一）、`entry=<搜索条目ID>` 定位 |
@@ -70,7 +68,6 @@ starlight://<命名空间>[/<动作>/<标识>][?<参数>]
 /library[/downloaded|/modpacks|/servers|/custom],
 /instance/<id>[/mods|/files|/files/studio|/logs|/worlds|/screenshots|/upgrade],
 /downloads, /create, /skins, /worlds, /screenshots, /help/drop,
-/multiplayer/servers[/<id>], /multiplayer/rooms,
 /lab[/skin-editor|/gradient-text|/recipe-generator|/schematic-preview|/mod-translation|/seed-map],
 /settings
 ```
@@ -150,7 +147,7 @@ starlight://<命名空间>[/<动作>/<标识>][?<参数>]
 | `hooks_pre_launch` `hooks_wrapper` `hooks_post_exit` | 文本 ≤1024，空串清空 | 启动钩子（可执行命令，最高风险） |
 | `custom_dir` `backup_repository_path` `custom_background_path` | 文本 ≤1024，空串清空 | 目录/路径（可能触发数据迁移，最高风险） |
 
-**永不开放**：telemetry / discord_rpc 等隐私项、代理与 AI 等密钥类、数组类（`extra_launch_args` `custom_env_vars` `home_widgets` `hidden_nav_items` `feature_flags` `terracotta_public_nodes`）、默认账户与登录态。
+**永不开放**：telemetry 等隐私项、代理与 AI 等密钥类、数组类（`extra_launch_args` `custom_env_vars` `home_widgets` `hidden_nav_items` `feature_flags`）、默认账户与登录态。
 
 ---
 

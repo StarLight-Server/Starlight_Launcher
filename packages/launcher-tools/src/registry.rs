@@ -20,14 +20,12 @@ mod launch;
 mod launcher_system;
 mod maintenance;
 mod modpacks;
-mod multiplayer;
 mod preferences;
 mod resource_history;
 mod resource_updates;
 mod resources;
 mod schematics;
 mod seed_tools;
-mod servers;
 mod skins;
 mod worlds;
 
@@ -90,7 +88,6 @@ fn execution_policy(name: &str) -> ExecutionPolicy {
                 | "seed_scan_ores"
                 | "seed_render_underground"
                 | "settings_patch"
-                | "privacy_set"
                 | "proxy_set"
                 | "proxy_test"
                 | "network_test"
@@ -122,17 +119,6 @@ fn execution_policy(name: &str) -> ExecutionPolicy {
                 | "core_restore_component"
                 | "core_install_mcarchive_loader"
                 | "core_import_mcarchive_loader"
-                | "multiplayer_list_nodes"
-                | "multiplayer_set_provider"
-                | "multiplayer_prepare_provider"
-                | "multiplayer_host"
-                | "multiplayer_join"
-                | "multiplayer_stop"
-                | "multiplayer_reset"
-                | "multiplayer_check_update"
-                | "multiplayer_update"
-                | "multiplayer_logs_read"
-                | "multiplayer_get_diagnostics"
                 | "screenshot_save_edit"
                 | "screenshot_delete"
                 | "screenshot_move"
@@ -209,13 +195,6 @@ fn execution_policy(name: &str) -> ExecutionPolicy {
                 | "account_set_default"
                 | "account_remove"
                 | "account_add_offline"
-                | "server_create"
-                | "server_start"
-                | "server_delete"
-                | "server_console_send"
-                | "server_install_forge"
-                | "server_install_neoforge"
-                | "server_install_modpack"
                 | "instance_duplicate"
                 | "instance_reinstall"
                 | "instance_delete"
@@ -226,13 +205,7 @@ fn execution_policy(name: &str) -> ExecutionPolicy {
                 | "resource_prepare_history_cleanup"
                 | "resource_execute_history_cleanup"
         ),
-        interrupts_mutation: matches!(
-            name,
-            "server_stop"
-                | "server_kill"
-                | "multiplayer_stop"
-                | "multiplayer_reset"
-        ),
+        interrupts_mutation: false,
     }
 }
 
@@ -257,13 +230,11 @@ fn entry(
             || matches!(
                 name,
                 "process_kill"
-                    | "server_kill"
                     | "install_job_cancel"
                     | "download_job_cancel"
                     | "install_job_skip_missing"
             ),
         open_world: name.starts_with("resource_")
-            || name.starts_with("multiplayer_")
             || name.starts_with("skin_")
             || name.starts_with("cape_")
             || name.contains("mcarchive")
@@ -289,11 +260,6 @@ fn entry(
                     | "install_job_scan_missing_files"
                     | "install_job_skip_missing"
                     | "install_job_repair_and_retry"
-                    | "server_start"
-                    | "server_wait_ready"
-                    | "server_install_forge"
-                    | "server_install_neoforge"
-                    | "server_install_modpack"
                     | "instance_reinstall"
                     | "instance_duplicate"
             ),
@@ -602,7 +568,6 @@ fn definitions() -> Vec<Entry> {
     entries.extend(maintenance::entries());
     entries.extend(launcher_system::entries());
     entries.extend(core::entries());
-    entries.extend(multiplayer::entries());
     entries.extend(gallery::entries());
     entries.extend(skins::entries());
     entries.extend(files::entries());
@@ -614,7 +579,6 @@ fn definitions() -> Vec<Entry> {
     entries.extend(java::entries());
     entries.extend(downloads::entries());
     entries.extend(accounts::entries());
-    entries.extend(servers::entries());
     entries.extend(instance_maintenance::entries());
     entries.extend(instance_workflows::entries());
     entries.extend(interface::entries());
@@ -717,13 +681,6 @@ fn valid_value(value: &Value, rule: &Value) -> bool {
                         && !s.contains("..")))
                 && (rule["format"] != "minecraft-username"
                     || s.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                && (rule["format"] != "managed-server-id"
-                    || (s != "."
-                        && !s.contains("..")
-                        && s.bytes().all(|c| {
-                            c.is_ascii_alphanumeric()
-                                || matches!(c, b'-' | b'_')
-                        })))
         }),
         Some("integer") => value.as_i64().is_some_and(|n| {
             rule["minimum"].as_i64().is_none_or(|min| n >= min)

@@ -5,7 +5,19 @@ import { expect, it } from 'vitest'
 
 import { getVisibleSettingsCategoryDefinitions } from '@/components/ui/settings/settings-category-definitions'
 
-import { resolveSettingsRoute } from './deep-links'
+import { resolveOpenRoute, resolveSettingsRoute } from './deep-links'
+
+it('rejects retired room and hosting links while keeping server projects available', () => {
+    for (const path of [
+        '/multiplayer',
+        '/multiplayer/rooms',
+        '/multiplayer/servers',
+        '/multiplayer/servers/test',
+    ]) {
+        expect(resolveOpenRoute(path)).toBeNull()
+    }
+    expect(resolveOpenRoute('/library/servers')?.path).toBe('/library/servers')
+})
 
 it('opens the third-party account screen when handling an OAuth settings callback', () => {
     expect(resolveSettingsRoute('third-party-accounts')).toEqual({

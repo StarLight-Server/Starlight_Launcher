@@ -1,6 +1,5 @@
 export { default as ATLauncherIcon } from './atlauncher.svg'
 export { default as BuyMeACoffeeIcon } from './bmac.svg'
-export { default as DiscordIcon } from './discord.svg'
 export { default as GDLauncherIcon } from './gdlauncher.png'
 export { default as GithubIcon } from './github.svg'
 export { default as GitLabIcon } from './gitlab.svg'

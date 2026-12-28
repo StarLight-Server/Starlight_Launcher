@@ -2,15 +2,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
 <script setup lang="ts">
-import { LinkIcon, NoSignalIcon, ServerIcon, SignalIcon, UnlinkIcon } from '@modrinth/assets'
-import {
-    ButtonLink,
-    defineMessages,
-    injectNotificationManager,
-    type MenuAction,
-    useVIntl,
-} from '@modrinth/ui'
-import { computed, reactive, ref, watch } from 'vue'
+import { NoSignalIcon, ServerIcon, SignalIcon } from '@modrinth/assets'
+import { ButtonLink, defineMessages, injectNotificationManager, useVIntl } from '@modrinth/ui'
+import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import type { HomeWidgetSize } from '@/components/home/home-dashboard'
@@ -24,18 +18,11 @@ import {
 } from '@/components/home/home-utils'
 import HomeFitList from '@/components/home/HomeFitList.vue'
 import HomeItemRow from '@/components/home/HomeItemRow.vue'
-import HomeLocalServerPickerModal from '@/components/home/HomeLocalServerPickerModal.vue'
 import HomeRowMenu from '@/components/home/HomeRowMenu.vue'
 import HomeWidgetFrame from '@/components/home/HomeWidgetFrame.vue'
-import OnlineModeWarningModal from '@/components/multiplayer/servers/OnlineModeWarningModal.vue'
-import ManagedServerIcon from '@/components/multiplayer/servers/ServerIcon.vue'
-import ServerTerminateButton from '@/components/multiplayer/servers/ServerTerminateButton.vue'
 import { useMinecraftLaunchError } from '@/composables/useMinecraftLaunchError'
-import { useOnlineModeWarning } from '@/composables/useOnlineModeWarning'
-import { useServers } from '@/composables/useServers'
 import { trackEvent } from '@/helpers/analytics'
 import { kill, run } from '@/helpers/instance'
-import { servers as serversApi } from '@/helpers/servers'
 import type { GameInstance } from '@/helpers/types'
 import {
     getWorldIdentifier,
@@ -52,17 +39,14 @@ const props = defineProps<{
     dashboardSize?: HomeWidgetSize | null
 }>()
 
-const { addNotification, handleError } = injectNotificationManager()
+const { handleError } = injectNotificationManager()
 const { formatMessage, locale } = useVIntl()
 const handleMinecraftLaunchError = useMinecraftLaunchError()
-const { onlineModeWarningModal, confirmOnlineModeLaunch } = useOnlineModeWarning()
 const runtime = useHomeDashboardRuntime()
-const { favoriteWorlds, favoritesLoaded, gameVersions, localServers, runningInstanceIds } = runtime
-const { homePin, worldMenu } = useHomeRowMenu()
-const { startServer, stopServer } = useServers()
+const { favoriteWorlds, favoritesLoaded, gameVersions, runningInstanceIds } = runtime
+const { worldMenu } = useHomeRowMenu()
 
 const messages = defineMessages({
-    stopping: { id: 'app.servers.action.stopping', defaultMessage: 'Stopping...' },
     pinnedServers: {
         id: 'app.home.servers.pinned',
         defaultMessage: 'Pinned servers',
@@ -95,36 +79,6 @@ const messages = defineMessages({
         id: 'instance.worlds.no_server_quick_play',
         defaultMessage: 'You can only jump straight into servers on Minecraft Alpha 1.0.5+',
     },
-    localServer: {
-        id: 'app.home.servers.local',
-        defaultMessage: 'Local',
-    },
-    linkLocalServer: {
-        id: 'app.home.servers.link-local-server',
-        defaultMessage: 'Link to a local server',
-    },
-    changeLocalServer: {
-        id: 'app.home.servers.change-local-server',
-        defaultMessage: 'Change linked local server',
-    },
-    unlinkLocalServer: {
-        id: 'app.home.servers.unlink-local-server',
-        defaultMessage: 'Unlink local server',
-    },
-    linkedToast: {
-        id: 'app.home.servers.linked-toast',
-        defaultMessage: 'Linked to the local server “{name}”',
-    },
-    unlinkedToast: {
-        id: 'app.home.servers.unlinked-toast',
-        defaultMessage: 'Unlinked the local server',
-    },
-    localServerNotReady: {
-        id: 'app.home.servers.local-server-not-ready',
-        defaultMessage:
-            'The linked local server did not start in time. Check its console and try again.',
-    },
-    start: { id: 'app.servers.action.start', defaultMessage: 'Start' },
     stop: { id: 'app.servers.action.stop', defaultMessage: 'Stop' },
     addServer: { id: 'app.home.servers.add', defaultMessage: 'Add a server' },
 })
@@ -200,98 +154,14 @@ const servers = computed(() =>
         return instance ? [{ instance, world: world as ServerWorld & WorldWithInstance }] : []
     }),
 )
-const pinnedLocalServers = computed(() => runtime.pinnedLocalServers.value)
-/** Saved servers first, then the pinned local ones, as one list. */
-const entries = computed(() => [
-    ...servers.value.map((server) => ({
-        key: serverKey(server.world),
-        type: 'remote' as const,
-        server,
-    })),
-    ...pinnedLocalServers.value.map((server) => ({
-        key: `local-${server.id}`,
-        type: 'local' as const,
-        server,
-    })),
-])
-const hasServers = computed(() => servers.value.length > 0 || pinnedLocalServers.value.length > 0)
-
-/** Whether each pinned address points back at this machine. */
-const localAddresses = reactive<Record<string, boolean>>({})
-const pinnedAddresses = computed(() => [
-    ...new Set(servers.value.map((server) => server.world.address)),
-])
-
-watch(
-    pinnedAddresses,
-    async (addresses) => {
-        for (const address of addresses) {
-            if (address in localAddresses) continue
-            try {
-                localAddresses[address] = await serversApi.isLocalAddress(address)
-            } catch {
-                localAddresses[address] = false
-            }
-        }
-    },
-    { immediate: true },
-)
-
-const linkingWorld = ref<(ServerWorld & WorldWithInstance) | null>(null)
-const localServerPicker = ref<InstanceType<typeof HomeLocalServerPickerModal>>()
-
-function isLocalEntry(world: ServerWorld & WorldWithInstance) {
-    return localAddresses[world.address] === true
-}
-
-/** The managed server linked to this entry, if any. */
-function linkedServer(world: ServerWorld & WorldWithInstance) {
-    return (
-        localServers.value.find(
-            (server) =>
-                server.linkedWorld?.instanceId === world.instance_id &&
-                server.linkedWorld?.address === world.address,
-        ) ?? null
-    )
-}
 
 function serverMenuOptions(world: ServerWorld & WorldWithInstance, instance: GameInstance) {
-    const options = worldMenu(world, instance, {
+    return worldMenu(world, instance, {
         instanceRunning: runningInstanceIds.value.includes(instance.id),
         playInstance: () => playInstance(instance),
         refreshServer: () => runtime.refreshServer(instance.id, world.address, true),
         pinChanged: () => Promise.all([runtime.refreshFavorites(), runtime.refreshRecentWorlds()]),
     })
-    if (!isLocalEntry(world)) return options
-
-    const linked = linkedServer(world)
-    const local: MenuAction[] = linked
-        ? [
-              {
-                  id: 'change-local-server',
-                  section: 'manage',
-                  icon: LinkIcon,
-                  label: formatMessage(messages.changeLocalServer),
-                  action: () => openLocalServerPicker(world),
-              },
-              {
-                  id: 'unlink-local-server',
-                  section: 'manage',
-                  icon: UnlinkIcon,
-                  label: formatMessage(messages.unlinkLocalServer),
-                  action: () => void unlinkLocalServer(linked.id),
-              },
-          ]
-        : [
-              {
-                  id: 'link-local-server',
-                  section: 'manage',
-                  icon: LinkIcon,
-                  label: formatMessage(messages.linkLocalServer),
-                  action: () => openLocalServerPicker(world),
-              },
-          ]
-    return [...local, ...options]
 }
 
 async function playInstance(instance: GameInstance) {
@@ -311,42 +181,6 @@ async function playInstance(instance: GameInstance) {
     }
 }
 
-function openLocalServerPicker(world: ServerWorld & WorldWithInstance) {
-    linkingWorld.value = world
-    localServerPicker.value?.show()
-}
-
-async function linkLocalServer(server: { id: string; name: string }) {
-    const world = linkingWorld.value
-    if (!world) return
-    try {
-        await serversApi.setLinkedWorld(server.id, {
-            instanceId: world.instance_id,
-            address: world.address,
-        })
-        addNotification({
-            type: 'success',
-            title: formatMessage(messages.linkedToast, { name: server.name }),
-        })
-    } catch (error) {
-        handleError(error)
-    } finally {
-        linkingWorld.value = null
-        await runtime.refreshPinnedLocalServers()
-    }
-}
-
-async function unlinkLocalServer(serverId: string) {
-    try {
-        await serversApi.setLinkedWorld(serverId, null)
-        addNotification({ type: 'success', title: formatMessage(messages.unlinkedToast) })
-    } catch (error) {
-        handleError(error)
-    } finally {
-        await runtime.refreshPinnedLocalServers()
-    }
-}
-
 function serverKey(world: ServerWorld & WorldWithInstance): string {
     return `${world.instance_id}:${world.index}:${world.address}`
 }
@@ -360,27 +194,6 @@ async function joinServer(world: ServerWorld & WorldWithInstance, instance: Game
     startingServerKey.value = key
 
     try {
-        const linked = linkedServer(world)
-        if (linked) {
-            if (linked.stopping) {
-                addNotification({ type: 'info', title: formatMessage(messages.stopping) })
-                return
-            }
-            if (!(await confirmOnlineModeLaunch(linked))) return
-            if (!linked.running && !linked.starting) {
-                const started = await startServer(linked.id)
-                if (!started) return
-            }
-            const ready = await serversApi.waitUntilReady(linked.id)
-            await runtime.refreshPinnedLocalServers()
-            if (!ready) {
-                addNotification({
-                    type: 'error',
-                    title: formatMessage(messages.localServerNotReady),
-                })
-                return
-            }
-        }
         await start_join_server(world.instance_id, world.address)
         playingServerKey.value = key
         trackEvent('InstanceStart', {
@@ -414,25 +227,6 @@ async function stopInstance(instance: GameInstance) {
         source: 'HomePinnedServer',
     })
 }
-
-async function startLocalServer(serverId: string) {
-    await startServer(serverId)
-    await runtime.refreshPinnedLocalServers()
-}
-
-async function stopLocalServer(serverId: string) {
-    await stopServer(serverId)
-    await runtime.refreshPinnedLocalServers()
-}
-
-function localServerMenu(serverId: string): MenuAction[] {
-    return [
-        homePin(true, async () => {
-            await serversApi.updateSettings(serverId, { homePinned: false })
-            await runtime.refreshPinnedLocalServers()
-        }),
-    ]
-}
 </script>
 
 <template>
@@ -441,11 +235,11 @@ function localServerMenu(serverId: string): MenuAction[] {
         :data-size="dashboardSize"
         :title="formatMessage(messages.pinnedServers)"
         :icon="ServerIcon"
-        :badge="servers.length + pinnedLocalServers.length || null"
+        :badge="servers.length || null"
         :dense="dashboardSize?.endsWith('x1')"
         :loading="!favoritesLoaded"
         :skeleton-rows="dashboardSize === '1x1' ? 1 : 3"
-        :empty-text="hasServers ? null : formatMessage(messages.emptyServersTitle)"
+        :empty-text="servers.length ? null : formatMessage(messages.emptyServersTitle)"
         :empty-hint="formatMessage(messages.emptyServers)"
         :empty-icon="ServerIcon"
     >
@@ -467,126 +261,56 @@ function localServerMenu(serverId: string): MenuAction[] {
         </template>
         <HomeFitList
             v-slot="{ item: entry, variant: itemVariant }"
-            :items="entries"
-            :item-key="(entry) => entry.key"
+            :items="servers"
+            :item-key="(entry) => serverKey(entry.world)"
             :variant="variant"
         >
-            <template v-if="entry.type === 'remote'">
-                <HomeItemRow
-                    :title="entry.server.world.name"
-                    :to="`/instance/${encodeURIComponent(entry.server.instance.id)}/worlds?highlight=${encodeURIComponent(getWorldIdentifier(entry.server.world))}`"
-                    :tag="
-                        isLocalEntry(entry.server.world)
-                            ? formatMessage(messages.localServer)
-                            : null
-                    "
-                    :image-src="
-                        dataFor(entry.server.world).status?.favicon ??
-                        (entry.server.world.icon || null)
-                    "
-                    :image-tint="entry.server.world.address"
-                    :status="serverStatus(entry.server.world)"
-                    :dimmed="serverStatus(entry.server.world) === 'offline'"
-                    :variant="itemVariant"
-                    :running="rowState(entry.server.world, entry.server.instance).showStop"
-                    :starting="startingServerKey === serverKey(entry.server.world)"
-                    :play-disabled="
-                        rowState(entry.server.world, entry.server.instance).playDisabled
-                    "
-                    :play-label="playLabel(entry.server.world, entry.server.instance)"
-                    :stop-label="formatMessage(messages.stop)"
-                    @play="joinServer(entry.server.world, entry.server.instance)"
-                    @stop="stopInstance(entry.server.instance)"
-                >
-                    <template #extra>
-                        <span class="home-server-status">
-                            <span
-                                class="home-server-state"
-                                :data-state="serverStatus(entry.server.world)"
-                            >
-                                <component
-                                    :is="
-                                        dataFor(entry.server.world).status
-                                            ? SignalIcon
-                                            : NoSignalIcon
-                                    "
-                                    aria-hidden="true"
-                                />
-                                <span class="truncate">{{ serverMeta(entry.server.world) }}</span>
-                            </span>
-                            <span
-                                v-if="serverFill(entry.server.world) !== null"
-                                class="home-server-meter"
-                                role="presentation"
-                            >
-                                <span
-                                    :style="{
-                                        width: `${Math.max(3, (serverFill(entry.server.world) ?? 0) * 100)}%`,
-                                    }"
-                                />
-                            </span>
+            <HomeItemRow
+                :title="entry.world.name"
+                :to="`/instance/${encodeURIComponent(entry.instance.id)}/worlds?highlight=${encodeURIComponent(getWorldIdentifier(entry.world))}`"
+                :image-src="dataFor(entry.world).status?.favicon ?? (entry.world.icon || null)"
+                :image-tint="entry.world.address"
+                :status="serverStatus(entry.world)"
+                :dimmed="serverStatus(entry.world) === 'offline'"
+                :variant="itemVariant"
+                :running="rowState(entry.world, entry.instance).showStop"
+                :starting="startingServerKey === serverKey(entry.world)"
+                :play-disabled="rowState(entry.world, entry.instance).playDisabled"
+                :play-label="playLabel(entry.world, entry.instance)"
+                :stop-label="formatMessage(messages.stop)"
+                @play="joinServer(entry.world, entry.instance)"
+                @stop="stopInstance(entry.instance)"
+            >
+                <template #extra>
+                    <span class="home-server-status">
+                        <span class="home-server-state" :data-state="serverStatus(entry.world)">
+                            <component
+                                :is="dataFor(entry.world).status ? SignalIcon : NoSignalIcon"
+                                aria-hidden="true"
+                            />
+                            <span class="truncate">{{ serverMeta(entry.world) }}</span>
                         </span>
-                    </template>
-                    <template #actions>
-                        <HomeRowMenu
-                            class="home-server-menu"
-                            :options="serverMenuOptions(entry.server.world, entry.server.instance)"
-                        />
-                    </template>
-                </HomeItemRow>
-            </template>
-            <template v-else>
-                <HomeItemRow
-                    :title="entry.server.name"
-                    :to="`/multiplayer/servers/${encodeURIComponent(entry.server.id)}`"
-                    :meta="
-                        entry.server.port
-                            ? `localhost:${entry.server.port}`
-                            : `${entry.server.serverType} ${entry.server.gameVersion}`
-                    "
-                    :tag="formatMessage(messages.localServer)"
-                    :status="entry.server.running ? 'online' : 'offline'"
-                    :dimmed="!entry.server.running && !entry.server.starting"
-                    :variant="itemVariant"
-                    :running="entry.server.running || entry.server.starting"
-                    :play-disabled="entry.server.stopping"
-                    :stop-disabled="entry.server.stopping"
-                    :play-label="formatMessage(messages.start)"
-                    :stop-label="
-                        formatMessage(entry.server.stopping ? messages.stopping : messages.stop)
-                    "
-                    @play="startLocalServer(entry.server.id)"
-                    @stop="stopLocalServer(entry.server.id)"
-                >
-                    <template #icon="{ size }">
-                        <ManagedServerIcon
-                            :icon-path="entry.server.iconPath"
-                            :server-type="entry.server.serverType"
-                            :server-id="entry.server.id"
-                            :size="size"
-                        />
-                    </template>
-                    <template #actions>
-                        <ServerTerminateButton
-                            v-if="entry.server.stopping"
-                            :server-id="entry.server.id"
-                            size="2xs"
-                        />
-                        <HomeRowMenu
-                            class="home-server-menu"
-                            :options="localServerMenu(entry.server.id)"
-                        />
-                    </template>
-                </HomeItemRow>
-            </template>
+                        <span
+                            v-if="serverFill(entry.world) !== null"
+                            class="home-server-meter"
+                            role="presentation"
+                        >
+                            <span
+                                :style="{
+                                    width: `${Math.max(3, (serverFill(entry.world) ?? 0) * 100)}%`,
+                                }"
+                            />
+                        </span>
+                    </span>
+                </template>
+                <template #actions>
+                    <HomeRowMenu
+                        class="home-server-menu"
+                        :options="serverMenuOptions(entry.world, entry.instance)"
+                    />
+                </template>
+            </HomeItemRow>
         </HomeFitList>
-        <HomeLocalServerPickerModal
-            ref="localServerPicker"
-            :servers="localServers"
-            :selected-server-id="linkingWorld ? (linkedServer(linkingWorld)?.id ?? null) : null"
-            @select="linkLocalServer"
-        />
-        <OnlineModeWarningModal ref="onlineModeWarningModal" />
     </HomeWidgetFrame>
 </template>
 

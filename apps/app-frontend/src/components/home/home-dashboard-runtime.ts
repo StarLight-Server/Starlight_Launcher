@@ -8,7 +8,6 @@ import { inject, onUnmounted, provide, reactive, ref } from 'vue'
 import { createCoalescedRefresh } from '@/helpers/coalesced-refresh'
 import { instance_listener, process_listener } from '@/helpers/events'
 import { get_all } from '@/helpers/process'
-import { serverEventListener, type ServerInfoData, servers as serversApi } from '@/helpers/servers'
 import { get_game_versions } from '@/helpers/tags'
 import {
     get_favorite_worlds,
@@ -30,9 +29,6 @@ export type HomeDashboardRuntime = {
     favoriteWorlds: Ref<WorldWithInstance[]>
     recentWorlds: Ref<WorldWithInstance[]>
     runningInstanceIds: Ref<string[]>
-    /** Every managed local server, including the ones not pinned to Home. */
-    localServers: Ref<ServerInfoData[]>
-    pinnedLocalServers: Ref<ServerInfoData[]>
     gameVersions: Ref<GameVersion[]>
     instanceRevision: Ref<number>
     /** False until the first answer arrives, so widgets show a skeleton, not "empty". */
@@ -40,7 +36,6 @@ export type HomeDashboardRuntime = {
     recentWorldsLoaded: Ref<boolean>
     refreshFavorites: () => Promise<void>
     refreshRecentWorlds: () => Promise<void>
-    refreshPinnedLocalServers: () => Promise<void>
     getInstanceWorlds: (instanceId: string, force?: boolean) => Promise<World[]>
     getServerData: (instanceId: string, address: string) => ServerData
     getProtocolVersion: (instanceId: string) => ProtocolVersion | null | undefined
@@ -58,8 +53,6 @@ export function provideHomeDashboardRuntime(handleError: ErrorHandler): HomeDash
     const favoriteWorlds = ref<WorldWithInstance[]>([])
     const recentWorlds = ref<WorldWithInstance[]>([])
     const runningInstanceIds = ref<string[]>([])
-    const localServers = ref<ServerInfoData[]>([])
-    const pinnedLocalServers = ref<ServerInfoData[]>([])
     const gameVersions = ref<GameVersion[]>([])
     const instanceRevision = ref(0)
     const favoritesLoaded = ref(false)
@@ -163,21 +156,6 @@ export function provideHomeDashboardRuntime(handleError: ErrorHandler): HomeDash
         () => disposed,
     )
 
-    const refreshPinnedLocalServers = createCoalescedRefresh(
-        async () => {
-            try {
-                const all = await serversApi.list()
-                if (disposed) return
-                localServers.value = all
-                pinnedLocalServers.value = all.filter((server) => Boolean(server.homePinnedAt))
-            } catch (error) {
-                if (disposed) return
-                handleError(error)
-            }
-        },
-        () => disposed,
-    )
-
     async function getInstanceWorlds(instanceId: string, force = false) {
         if (!force && loadedWorlds.has(instanceId)) return worldsByInstance[instanceId] ?? []
         const pending = worldRequests.get(instanceId)
@@ -204,7 +182,6 @@ export function provideHomeDashboardRuntime(handleError: ErrorHandler): HomeDash
         })
         .catch(() => undefined)
     void refreshRunningInstances()
-    void refreshPinnedLocalServers()
     void refreshFavorites()
     void refreshRecentWorlds()
 
@@ -213,15 +190,6 @@ export function provideHomeDashboardRuntime(handleError: ErrorHandler): HomeDash
         loadedWorlds.clear()
         instanceRevision.value += 1
         await Promise.all([refreshRunningInstances(), refreshFavorites(), refreshRecentWorlds()])
-    })
-        .then((unlisten) => {
-            if (disposed) unlisten()
-            else unlisteners.push(unlisten)
-        })
-        .catch(handleError)
-    void serverEventListener((_serverId, payload) => {
-        if (['starting', 'stopping', 'started', 'stopped', 'eula_required'].includes(payload.event))
-            void refreshPinnedLocalServers()
     })
         .then((unlisten) => {
             if (disposed) unlisten()
@@ -256,15 +224,12 @@ export function provideHomeDashboardRuntime(handleError: ErrorHandler): HomeDash
         favoriteWorlds,
         recentWorlds,
         runningInstanceIds,
-        localServers,
-        pinnedLocalServers,
         gameVersions,
         instanceRevision,
         favoritesLoaded,
         recentWorldsLoaded,
         refreshFavorites,
         refreshRecentWorlds,
-        refreshPinnedLocalServers,
         getInstanceWorlds,
         getServerData,
         getProtocolVersion: (instanceId) => protocolVersions[instanceId],

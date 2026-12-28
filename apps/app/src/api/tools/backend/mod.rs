@@ -20,7 +20,6 @@ mod logs;
 mod maintenance;
 mod metadata;
 mod modpacks;
-mod multiplayer;
 mod preferences;
 mod queries;
 mod resource_history;
@@ -29,7 +28,6 @@ mod resources;
 mod reviewed;
 mod schematics;
 mod seed_tools;
-mod servers;
 mod skins;
 mod upgrades;
 mod worlds;
@@ -101,8 +99,6 @@ impl Backend for LauncherBackend {
                 command @ (Command::SettingsGet { .. }
                 | Command::SettingsGetSchema { .. }
                 | Command::SettingsPatch { .. }
-                | Command::PrivacyGet { .. }
-                | Command::PrivacySet { .. }
                 | Command::ProxyGet { .. }
                 | Command::ProxySet { .. }
                 | Command::ProxyTest { .. }
@@ -148,22 +144,6 @@ impl Backend for LauncherBackend {
                 | Command::CoreInstallMcarchiveLoader { .. }
                 | Command::CoreImportMcarchiveLoader { .. }) => {
                     core::execute(self, command, context).await
-                }
-                command @ (Command::MultiplayerGetState { .. }
-                | Command::MultiplayerGetConnection { .. }
-                | Command::MultiplayerListNodes { .. }
-                | Command::MultiplayerDetectPorts { .. }
-                | Command::MultiplayerSetProvider { .. }
-                | Command::MultiplayerPrepareProvider { .. }
-                | Command::MultiplayerHost { .. }
-                | Command::MultiplayerJoin { .. }
-                | Command::MultiplayerStop { .. }
-                | Command::MultiplayerReset { .. }
-                | Command::MultiplayerCheckUpdate { .. }
-                | Command::MultiplayerUpdate { .. }
-                | Command::MultiplayerLogsRead { .. }
-                | Command::MultiplayerGetDiagnostics { .. }) => {
-                    multiplayer::execute(self, command, context).await
                 }
                 command @ (Command::ScreenshotList { .. }
                 | Command::ScreenshotGet { .. }
@@ -259,23 +239,6 @@ impl Backend for LauncherBackend {
                 | Command::InstanceDeletePreview { .. }
                 | Command::InstanceDelete { .. }) => {
                     instance_maintenance::execute(self, command, context).await
-                }
-                command @ (Command::ServerList { .. }
-                | Command::ServerInstallForge { .. }
-                | Command::ServerInstallNeoforge { .. }
-                | Command::ServerInstallModpack { .. }
-                | Command::ServerGet { .. }
-                | Command::ServerCreate { .. }
-                | Command::ServerUpdateSettings { .. }
-                | Command::ServerStart { .. }
-                | Command::ServerWaitReady { .. }
-                | Command::ServerStop { .. }
-                | Command::ServerKill { .. }
-                | Command::ServerDelete { .. }
-                | Command::ServerConsoleSend { .. }
-                | Command::ServerLogsRead { .. }
-                | Command::ServerLogsSearch { .. }) => {
-                    servers::execute(command).await
                 }
                 command @ (Command::AccountList { .. }
                 | Command::AccountGet { .. }

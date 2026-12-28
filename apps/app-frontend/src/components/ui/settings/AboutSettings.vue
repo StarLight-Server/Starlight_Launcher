@@ -6,7 +6,6 @@ import {
     CheckIcon,
     ChevronDownIcon,
     CopyIcon,
-    DiscordIcon,
     ExternalIcon,
     GithubIcon,
     GlobeIcon,
@@ -271,10 +270,6 @@ const messages = defineMessages({
         id: 'app.settings.about.qq-group',
         defaultMessage: 'Player QQ group',
     },
-    joinDiscord: {
-        id: 'app.settings.about.join-discord',
-        defaultMessage: 'Join Discord',
-    },
     qqChannel: {
         id: 'app.settings.about.qq-channel',
         defaultMessage: 'QQ channel',
@@ -350,11 +345,6 @@ const projectLinks = [
         href: AxolotlBrandConfig.supportUrl,
         label: messages.reportIssue,
         icon: IssuesIcon,
-    },
-    {
-        href: AxolotlBrandConfig.discordInviteUrl,
-        label: messages.joinDiscord,
-        icon: DiscordIcon,
     },
     {
         href: AxolotlBrandConfig.qqChannelUrl,

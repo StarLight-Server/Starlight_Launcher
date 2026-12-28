@@ -618,7 +618,7 @@ async fn deepl_translate(
     api_endpoint: &str,
     api_key: &str,
 ) -> crate::Result<String> {
-    tracing::info!(
+    tracing::debug!(
         endpoint = %api_endpoint,
         source = %source_language,
         target = %target_language,
@@ -735,7 +735,7 @@ async fn deepl_translate(
             .as_error()
         })?;
 
-    tracing::info!(
+    tracing::debug!(
         translated_text_len = %translated.len(),
         translated_preview = %truncate_preview(translated, 50),
         "DeepL translation successful"

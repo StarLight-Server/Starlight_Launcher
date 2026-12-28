@@ -9,6 +9,7 @@ import {
 	type SkinSiteLauncherAdminState,
 	skinSiteLauncherAdminState,
 	type SkinSiteLauncherRelease,
+	skinSiteSetLauncherForceUpdate,
 	skinSiteUploadLauncherRelease,
 } from '@/helpers/skin-site-api'
 
@@ -56,6 +57,22 @@ const messages = defineMessages({
 		id: 'app.skin-site.admin.launcher.upload-done',
 		defaultMessage: 'Release uploaded.',
 	},
+	disableForce: {
+		id: 'app.skin-site.admin.launcher.disable-force',
+		defaultMessage: 'Cancel forced update',
+	},
+	confirmForce: {
+		id: 'app.skin-site.admin.launcher.confirm-force',
+		defaultMessage: 'Force updates to version {version} when it is active?',
+	},
+	confirmDisableForce: {
+		id: 'app.skin-site.admin.launcher.confirm-disable-force',
+		defaultMessage: 'Cancel forced updates for version {version}?',
+	},
+	forceSaved: {
+		id: 'app.skin-site.admin.launcher.force-saved',
+		defaultMessage: 'Update policy saved for {version}.',
+	},
 	forceFlag: {
 		id: 'app.skin-site.admin.launcher.force-flag',
 		defaultMessage: 'Force update',
@@ -79,8 +96,13 @@ const forceUpdate = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
 const activatingId = ref<number | null>(null)
 const deletingId = ref<number | null>(null)
+const forceUpdatingId = ref<number | null>(null)
 const mutating = computed(
-	() => uploading.value || activatingId.value !== null || deletingId.value !== null,
+	() =>
+		uploading.value ||
+		activatingId.value !== null ||
+		deletingId.value !== null ||
+		forceUpdatingId.value !== null,
 )
 
 const releases = computed(() => state.value?.releases ?? [])
@@ -134,6 +156,24 @@ async function activate(release: SkinSiteLauncherRelease) {
 		handleError(error)
 	} finally {
 		activatingId.value = null
+	}
+}
+
+async function toggleForceUpdate(release: SkinSiteLauncherRelease) {
+	if (mutating.value || loading.value) return
+	const message = release.forceUpdate ? messages.confirmDisableForce : messages.confirmForce
+	const params = { version: release.version }
+	if (!window.confirm(formatMessage(message, params))) return
+	forceUpdatingId.value = release.id
+	try {
+		const result = await skinSiteSetLauncherForceUpdate(release.id, !release.forceUpdate)
+		if (!result.success) throw new Error(result.errorMessage)
+		release.forceUpdate = result.payload.forceUpdate
+		addNotification({ type: 'success', title: formatMessage(messages.forceSaved, params) })
+	} catch (error) {
+		handleError(error)
+	} finally {
+		forceUpdatingId.value = null
 	}
 }
 
@@ -276,6 +316,15 @@ onMounted(() => void load())
 				>
 					{{ formatMessage(messages.active) }}
 				</span>
+				<button
+					type="button"
+					class="flex shrink-0 items-center gap-1 rounded-full bg-surface-4 px-3 py-1 text-xs font-semibold text-[var(--color-text-primary)] hover:brightness-110 disabled:opacity-50"
+					:disabled="mutating"
+					@click="toggleForceUpdate(release)"
+				>
+					<SpinnerIcon v-if="forceUpdatingId === release.id" class="size-3 animate-spin" />
+					{{ formatMessage(release.forceUpdate ? messages.disableForce : messages.forceFlag) }}
+				</button>
 				<button
 					v-if="!release.active"
 					type="button"

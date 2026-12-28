@@ -22,7 +22,7 @@ export interface SchematicWorkshopTarget {
  * Decides whether the open Studio document can be handed to the schematic
  * workshop. The workshop resolves an instance file against the instance root,
  * so the document's relative path is passed through unchanged, and the file has
- * to belong to an instance: a server workspace has no instance to resolve it.
+ * to belong to an instance.
  */
 export function schematicWorkshopTarget(
     document: Pick<StudioDocument, 'kind' | 'name' | 'path'> | null | undefined,

@@ -67,11 +67,9 @@ const settings: AppSettings = {
     hidden_nav_items: [],
     custom_window_title_enabled: false,
     default_window_title: 'Minecraft',
-    terracotta_public_nodes: ['wss://center.node.1tmc.top'],
 
     telemetry: false,
     telemetry_consent_version: 1,
-    discord_rpc: false,
     allow_external_scheme: true,
     allow_privileged_scheme: false,
     onboarded: true,

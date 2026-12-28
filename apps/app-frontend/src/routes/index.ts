@@ -20,7 +20,6 @@ import { homeRoutes } from './home'
 import { instanceRoutes } from './instance'
 import { labRoutes } from './lab'
 import { libraryRoutes } from './library'
-import { multiplayerRoutes } from './multiplayer'
 import { themePackRoutes } from './theme-pack'
 import { utilityRoutes } from './utility'
 
@@ -34,7 +33,6 @@ const router = createRouter({
         ...homeRoutes,
         ...utilityRoutes,
         ...discoverRoutes,
-        ...multiplayerRoutes,
         ...labRoutes,
         ...libraryRoutes,
         ...instanceRoutes,

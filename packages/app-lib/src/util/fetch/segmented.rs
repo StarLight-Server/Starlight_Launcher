@@ -468,7 +468,7 @@ pub(crate) async fn download_segment(
                                     final_url = winner.final_url.clone();
                                     remote_addr = winner.remote_addr;
                                     http_version = Some(winner.http_version);
-                                    tracing::info!(
+                                    tracing::debug!(
                                         url = %sanitize_url_for_log(&route.url),
                                         range_start = hedge_start,
                                         range_end = hedge_end,

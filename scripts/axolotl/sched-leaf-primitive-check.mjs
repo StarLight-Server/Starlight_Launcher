@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Leaf primitives (spec §5.2): the six registered leaves, with the worst-case
+// Leaf primitives (spec §5.2): the five remaining registered leaves, with the worst-case
 // critical section of the two that are not bounded, and the rule that L0 code
 // locks nothing outside the leaf table unless it is a recorded pending access
 // awaiting phase-3 dispatch separation.
@@ -30,7 +30,7 @@ export function l0LockHits(sources, members) {
 export function checkLeaves(policy, inventory, sources) {
     const failures = []
     const generated = new Map(inventory.items.map((item) => [item.ident, item]))
-    if (policy.leafPrimitives.length !== 6) failures.push(`leaf table must list the 6 leaves of spec §5.2, found ${policy.leafPrimitives.length}`)
+    if (policy.leafPrimitives.length !== 5) failures.push(`leaf table must list the 5 remaining leaves of spec §5.2, found ${policy.leafPrimitives.length}`)
     for (const leaf of policy.leafPrimitives) {
         if (leaf.ident && !generated.has(leaf.ident)) failures.push(`leaf ${leaf.name}: ${leaf.ident} is not in the inventory`)
         if (!leaf.ident && !leaf.planned && !leaf.lockFree) failures.push(`leaf ${leaf.name}: neither present, planned nor lock-free`)

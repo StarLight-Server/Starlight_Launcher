@@ -728,21 +728,21 @@ async fn execute_inner(
     }
     canceled(&cancel)?;
     let write_started = std::time::Instant::now();
-    tracing::info!(
+    tracing::debug!(
         plan_id = plan.id.as_str(),
         instance_id,
         actions = plan.actions.len(),
         "Resource execution waiting for database writer"
     );
     let _writer = state.acquire_install_db_permit().await?;
-    tracing::info!(
+    tracing::debug!(
         plan_id = plan.id.as_str(),
         instance_id,
         elapsed_ms = write_started.elapsed().as_millis() as u64,
         "Resource execution waiting for instance lock"
     );
     let _lock = state.lock_instance_content_exclusive(instance_id).await;
-    tracing::info!(
+    tracing::debug!(
         plan_id = plan.id.as_str(),
         instance_id,
         elapsed_ms = write_started.elapsed().as_millis() as u64,
@@ -942,7 +942,7 @@ async fn execute_inner(
     {
         let work = SharedWork::new(
             async |access: WriteAccess<'_>| -> crate::Result<()> {
-                tracing::info!(
+                tracing::debug!(
                     plan_id = plan.id.as_str(),
                     instance_id,
                     "Resource execution publishing verified files"

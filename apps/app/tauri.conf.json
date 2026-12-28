@@ -137,7 +137,7 @@
         "style-src": "'unsafe-inline' 'self' axolotl-theme: http://axolotl-theme.localhost:*",
         "script-src": "'self' 'unsafe-eval' 'wasm-unsafe-eval'",
         "worker-src": "'self' blob:",
-        "frame-src": "https://www.youtube.com https://www.youtube-nocookie.com https://discord.com 'self' http://axolotl-skin.localhost axolotl-skin://localhost",
+        "frame-src": "https://www.youtube.com https://www.youtube-nocookie.com 'self' http://axolotl-skin.localhost axolotl-skin://localhost",
         "media-src": "'self' data: blob: https://*.githubusercontent.com axolotl-theme: http://axolotl-theme.localhost:*"
       },
       "csp": {
@@ -155,7 +155,7 @@
         "style-src": "'unsafe-inline' 'self' axolotl-theme: http://axolotl-theme.localhost:*",
         "script-src": "'self' 'unsafe-eval' 'wasm-unsafe-eval'",
         "worker-src": "'self' blob:",
-        "frame-src": "https://www.youtube.com https://www.youtube-nocookie.com https://discord.com 'self' axolotl-skin://localhost http://axolotl-skin.localhost",
+        "frame-src": "https://www.youtube.com https://www.youtube-nocookie.com 'self' axolotl-skin://localhost http://axolotl-skin.localhost",
         "media-src": "'self' data: blob: https://*.githubusercontent.com axolotl-theme: http://axolotl-theme.localhost:*"
       }
     }

@@ -273,15 +273,10 @@ pub(crate) const DOMAINS: &[(&str, &[&str], u32)] = &[
             "allow_external_scheme",
             "allow_privileged_scheme",
             "ignore_ssl_errors",
-            "terracotta_public_nodes",
         ],
         1,
     ),
-    (
-        "privacy",
-        &["discord_rpc", "telemetry", "telemetry_consent_version"],
-        1,
-    ),
+    ("privacy", &["telemetry", "telemetry_consent_version"], 1),
     (
         "state",
         &[
@@ -1167,13 +1162,6 @@ fn refused(key: &str, values: &Map<String, Value>) -> Option<String> {
             let language = settings.default_game_language.as_str();
             (!crate::api::settings::valid_game_language(language))
                 .then(|| format!("{language} is not a Minecraft locale code"))
-        }
-        "terracotta_public_nodes" => {
-            crate::api::terracotta::validate_public_nodes(
-                &settings.terracotta_public_nodes,
-            )
-            .err()
-            .map(|error| error.to_string())
         }
         _ => None,
     }

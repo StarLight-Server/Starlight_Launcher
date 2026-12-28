@@ -39,6 +39,8 @@ import type AccountsCard from '@/components/ui/AccountsCard.vue'
 import ArmorTrimTab from '@/components/ui/skin/ArmorTrimTab.vue'
 import EditSkinModal from '@/components/ui/skin/EditSkinModal.vue'
 import PlayerSkinModal from '@/components/ui/skin/PlayerSkinModal.vue'
+import StarLightSkins from '@/components/ui/skin/StarLightSkins.vue'
+import type { SkinDraft } from '@/components/ui/skin/skin-paint'
 import SkinListSkeleton from '@/components/ui/skin/SkinListSkeleton.vue'
 import VirtualSkinSectionList from '@/components/ui/skin/VirtualSkinSectionList.vue'
 import { useMojangAuthStatus } from '@/composables/useMojangAuth'
@@ -54,7 +56,6 @@ import { setActiveSkinPreviews, skinBlobUrlMap } from '@/helpers/rendering/batch
 import {
     reloadSkinSitePlayers,
     requestSkinSitePlayers,
-    requestSkinSiteSkinUpdate,
     selectedSkinSitePlayerId,
     skinSitePlayersStatus,
     skinSitePlayers,
@@ -65,9 +66,7 @@ import { createSkinAccountSession } from '@/helpers/skin-account-session'
 import { loadSkinArmorPreview, saveSkinArmorPreview } from '@/helpers/skin-armor-preview'
 import type { Cape, Skin, SkinTextureUrl } from '@/helpers/skins.ts'
 import {
-    determineModelType,
     equip_skin,
-    get_default_skins,
     filterDefaultSkins,
     filterSavedSkins,
     flush_pending_skin_change,
@@ -102,13 +101,17 @@ const messages = defineMessages({
         id: 'minecraft-account.skin-site-login',
         defaultMessage: 'Sign in to StarLight Skin Site',
     },
+    discardDrafts: {
+        id: 'app.skins.starlight.leave',
+        defaultMessage: 'Leave and discard unapplied StarLight skins?',
+    },
     skinSiteManagementTitle: {
         id: 'app.skins.skin-site-account.title',
         defaultMessage: 'StarLight skin site player',
     },
     skinSiteManagementDescription: {
         id: 'app.skins.skin-site-account.description',
-        defaultMessage: 'Select a skin below and apply it directly to {player}.',
+        defaultMessage: 'Manage textures for {player}. Painting stays local until you apply it.',
     },
     skinSiteMojangDescription: {
         id: 'app.skins.skin-site-account.mojang-description',
@@ -391,7 +394,9 @@ const activeSkinSitePlayer = computed(() =>
         : undefined,
 )
 const isSkinSiteProfile = computed(() => Boolean(activeSkinSitePlayer.value && skinSiteUser.value))
-const hasCurrentProfile = computed(() => Boolean(currentUser.value || isSkinSiteProfile.value))
+const siteManager = useTemplateRef('siteManager')
+const siteDrafts = new Map<string, SkinDraft>()
+const hasCurrentProfile = computed(() => Boolean(currentUser.value))
 const username = computed(() => activeSkinSitePlayer.value?.name ?? currentUser.value?.profile.name)
 const selectedSkin = ref<Skin | null>(null)
 const isApplyingSkin = ref(false)
@@ -580,36 +585,7 @@ async function loadSkins(
     const previousSkins = skins.value
     const previousSelection = selectedSkin.value
     try {
-        if (isSkinSiteProfile.value) {
-            const player = activeSkinSitePlayer.value
-            if (!player) return
-            const playerId = player.uuid
-            const bundledSkins = (await get_default_skins()).map((skin) => ({
-                ...skin,
-                is_equipped: false,
-            }))
-            if (
-                generation !== skinAccountGeneration ||
-                activeSkinSitePlayer.value?.uuid !== playerId
-            )
-                return
-            const currentSkin: Skin | null =
-                player.skinState === 'ready' && player.skinDataUrl
-                    ? {
-                          texture_key: `starlight:${player.uuid}:current`,
-                          name: player.name,
-                          variant: player.model === 'slim' ? 'SLIM' : 'CLASSIC',
-                          texture: player.skinDataUrl,
-                          source: 'custom_external',
-                          is_equipped: true,
-                      }
-                    : null
-            skins.value = currentSkin ? [currentSkin, ...bundledSkins] : bundledSkins
-            if (!cachedOnly) void generateSkinPreviews(skins.value, [])
-            selectedSkin.value = currentSkin
-            originalSelectedSkin.value = currentSkin
-            return
-        }
+        if (isSkinSiteProfile.value) return
         const loadedSkins = (await get_available_skins(cachedOnly)) ?? []
         if (generation !== skinAccountGeneration) return
         // A background response must not overwrite a save, reorder or apply.
@@ -979,24 +955,7 @@ async function applySelectedSkin() {
     const generation = skinAccountGeneration
     isApplyingSkin.value = true
     try {
-        if (isSkinSiteProfile.value) {
-            const player = activeSkinSitePlayer.value
-            if (!player) return
-            const textureDataUrl = await get_normalized_skin_texture(skinToApply)
-            if (
-                generation !== skinAccountGeneration ||
-                activeSkinSitePlayer.value?.uuid !== player.uuid
-            )
-                return
-            await requestSkinSiteSkinUpdate(
-                player.uuid,
-                textureDataUrl,
-                skinToApply.variant === 'SLIM' ? 'slim' : 'default',
-            )
-            await requestSkinSitePlayers()
-            if (generation === skinAccountGeneration) await loadSkins(generation)
-            return
-        }
+        if (isSkinSiteProfile.value) return
         await equip_skin(skinToApply)
         if (generation !== skinAccountGeneration) return
         setLocallyEquippedSkin(skinToApply)
@@ -1068,6 +1027,11 @@ async function refreshSelectedAccount() {
     selectedSkin.value = null
     originalSelectedSkin.value = null
     isApplyingSkin.value = false
+    if (isSkinSiteProfile.value) {
+        isAccountLoading.value = false
+        isSkinLibraryLoading.value = false
+        return
+    }
     const loaded = await loadCurrentUser(generation)
     if (!skinAccountSessions.isCurrent(session)) return
     isAccountLoading.value = false
@@ -1095,7 +1059,7 @@ watch(
     [
         accountSelectionRevision,
         selectedSkinSitePlayerId,
-        () => activeSkinSitePlayer.value?.skinDataUrl,
+        isSkinSiteProfile,
     ],
     () => {
         void refreshSelectedAccount()
@@ -1223,6 +1187,11 @@ async function onAddSkinDrop(event: DragEvent) {
 async function processSkinFileBuffer(buffer: Uint8Array | ArrayBuffer) {
     if (isSkinManagementReadOnly.value) return
 
+    if (isSkinSiteProfile.value) {
+        await siteManager.value?.importSkin(buffer)
+        return
+    }
+    const generation = skinAccountGeneration
     const fakeEvent = new MouseEvent('click')
     const originalSkinTexUrl = `data:image/png;base64,` + arrayBufferToBase64(buffer)
     try {
@@ -1231,22 +1200,7 @@ async function processSkinFileBuffer(buffer: Uint8Array | ArrayBuffer) {
             original: originalSkinTexUrl,
             normalized: `data:image/png;base64,` + arrayBufferToBase64(skinTextureNormalized),
         }
-        if (isSkinSiteProfile.value) {
-            const variant = await determineModelType(skinTexUrl.normalized)
-            const pendingSkin: Skin = {
-                texture_key: `starlight-upload:${Date.now()}`,
-                name: username.value,
-                variant,
-                texture: skinTexUrl.normalized,
-                source: 'custom_external',
-                is_equipped: false,
-            }
-            skins.value = [pendingSkin, ...skins.value.filter((skin) => skin.source === 'default')]
-            selectedSkin.value = pendingSkin
-            skinListTab.value = 'saved'
-            void generateSkinPreviews(skins.value, [])
-            return
-        }
+        if (generation !== skinAccountGeneration) return
         editSkinModal.value?.showNew(fakeEvent, skinTexUrl)
     } catch (error) {
         handleError(error as Error)
@@ -1278,9 +1232,10 @@ async function setupNativeDropHandler() {
 }
 
 async function readDroppedSkinFile(path: string) {
+    const generation = skinAccountGeneration
     try {
         const data = await invoke<ArrayBuffer>('plugin:files|file_read_dragged_file', { path })
-        await processSkinFileBuffer(new Uint8Array(data))
+        if (generation === skinAccountGeneration) await processSkinFileBuffer(new Uint8Array(data))
     } catch (error) {
         handleError(error as Error)
     }
@@ -1309,6 +1264,7 @@ const removeNavigationFailureHandler = router.afterEach((to, _from, failure) => 
 })
 
 onBeforeRouteLeave(async (to) => {
+    if (siteDrafts.size && !window.confirm(formatMessage(messages.discardDrafts))) return false
     const previewArea = skinPreviewArea.value
     if (!previewArea) return true
 
@@ -1423,7 +1379,17 @@ watch(offline, () => {
         </section>
     </Teleport>
 
-    <div v-if="hasCurrentProfile || isAccountLoading" class="skin-layout box-border min-h-full p-4">
+    <StarLightSkins
+        v-if="activeSkinSitePlayer && skinSiteUser"
+        :key="skinSiteUser.uuid + ':' + activeSkinSitePlayer.uuid"
+        ref="siteManager"
+        :player="activeSkinSitePlayer"
+        :drafts="siteDrafts"
+        :read-only="isSkinManagementReadOnly"
+        :nametag="skinNametag"
+        :nametag-font-family="nametagFontFamily"
+    />
+    <div v-else-if="hasCurrentProfile || isAccountLoading" class="skin-layout box-border min-h-full p-4">
         <div class="sticky top-6 self-start p-2 pt-0">
             <h1 class="m-0 text-2xl font-bold flex items-center gap-2">
                 {{ formatMessage(messages.skinSelectorTitle) }}
@@ -1488,7 +1454,7 @@ watch(offline, () => {
                     </button>
                 </template>
                 <button
-                    v-else-if="!isSkinSiteProfile"
+                    v-else
                     class="flex h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[14px] border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 shadow-md transition-[filter,transform] duration-200 enabled:hover:brightness-[--hover-brightness] enabled:focus-visible:brightness-[--hover-brightness] enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:size-5 [&>svg]:shrink-0"
                     :disabled="!selectedSkin || isSkinManagementReadOnly"
                     @click="(e: MouseEvent) => selectedSkin && editSkinModal?.show(e, selectedSkin)"
@@ -1518,7 +1484,7 @@ watch(offline, () => {
                     mode="local"
                     @tab-click="selectSkinListTab"
                 />
-                <div v-if="!isSkinSiteProfile" class="flex flex-wrap gap-2">
+                <div class="flex flex-wrap gap-2">
                     <Button @click="playerSkinModal?.show($event)">
                         <SearchIcon />{{ formatMessage(messages.findPlayerSkin) }}
                     </Button>
@@ -1547,10 +1513,10 @@ watch(offline, () => {
                         :is-skin-active="isSkinActive"
                         :is-add-skin-button-drag-active="isAddSkinButtonDragActive"
                         :read-only="isSkinManagementReadOnly"
-                        :manage-saved-skins="!isSkinSiteProfile"
+                        manage-saved-skins
                         @select="changeSkin"
                         @edit="
-                            (skin, event) => !isSkinSiteProfile && editSkinModal?.show(event, skin)
+                            (skin, event) => editSkinModal?.show(event, skin)
                         "
                         @delete="confirmDeleteSkin"
                         @reorder-saved-skins="reorderSavedSkins"

@@ -448,6 +448,7 @@ test('player heads are cropped from one downloaded local texture rather than a c
 			return ok({
 				skin: textureUrl,
 				cape: 'https://skin.starlight.cool/yggdrasil/textures/cape',
+				elytra: 'https://skin.starlight.cool/yggdrasil/textures/elytra',
 				model: 'slim',
 			})
 		if (url.endsWith('/player')) return ok([{ uuid: 'player', name: 'Player', isMojang: false }])
@@ -461,5 +462,6 @@ test('player heads are cropped from one downloaded local texture rather than a c
 	assert.equal(player.headDataUrl, 'data:image/png;base64,local-head')
 	assert.equal(player.model, 'slim')
 	assert.equal(player.capeUrl, 'https://skin.starlight.cool/yggdrasil/textures/cape')
+	assert.equal(player.elytraUrl, 'https://skin.starlight.cool/yggdrasil/textures/elytra')
 	assert.equal(calls.filter((call) => call.path === '/yggdrasil/textures/test').length, 1)
 })

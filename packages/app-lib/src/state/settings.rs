@@ -224,13 +224,9 @@ pub struct Settings {
     pub custom_window_title_enabled: bool,
     #[serde(default = "default_window_title")]
     pub default_window_title: String,
-    #[serde(default = "default_terracotta_public_nodes")]
-    pub terracotta_public_nodes: Vec<String>,
-
     pub telemetry: bool,
     #[serde(default)]
     pub telemetry_consent_version: u32,
-    pub discord_rpc: bool,
     #[serde(skip, default)]
     pub personalized_ads: bool,
 
@@ -288,13 +284,6 @@ pub struct Settings {
     pub allow_privileged_scheme: bool,
 
     pub version: usize,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
-pub struct PrivacySettings {
-    pub telemetry: bool,
-    pub discord_rpc: bool,
-    pub consent_version: u32,
 }
 
 fn default_ui_scale() -> f64 {
@@ -442,10 +431,8 @@ impl Default for Settings {
             hidden_nav_items: Vec::new(),
             custom_window_title_enabled: false,
             default_window_title: default_window_title(),
-            terracotta_public_nodes: default_terracotta_public_nodes(),
             telemetry: false,
             telemetry_consent_version: 0,
-            discord_rpc: false,
             // The column is added defaulting to on and a later migration turns
             // it off, so a fresh row reads as off.
             personalized_ads: false,
@@ -724,15 +711,9 @@ impl Settings {
             hidden_nav_items,
             custom_window_title_enabled: record.custom_window_title_enabled,
             default_window_title: record.default_window_title,
-            terracotta_public_nodes: serde_json::from_str(
-                &record.terracotta_public_nodes,
-            )
-            .ok()
-            .unwrap_or_else(default_terracotta_public_nodes),
             telemetry: record.telemetry,
             telemetry_consent_version: record.telemetry_consent_version.max(0)
                 as u32,
-            discord_rpc: record.discord_rpc,
             developer_mode: record.developer_mode,
             personalized_ads: record.personalized_ads,
             onboarded: record.onboarded,
@@ -851,7 +832,6 @@ impl Settings {
             advanced_rendering: settings.advanced_rendering,
             native_decorations: settings.native_decorations,
             telemetry: settings.telemetry,
-            discord_rpc: settings.discord_rpc,
             developer_mode: settings.developer_mode,
             onboarded: settings.onboarded,
             extra_launch_args: serde_json::to_string(
@@ -941,9 +921,6 @@ impl Settings {
                 .map(serde_json::to_string)
                 .transpose()?,
             mojang_auth_source: from_source_mode(settings.mojang_auth_source),
-            terracotta_public_nodes: serde_json::to_string(
-                &settings.terracotta_public_nodes,
-            )?,
             telemetry_consent_version: settings.telemetry_consent_version
                 as i64,
             bypass_curseforge_download_restrictions: settings
@@ -1168,10 +1145,6 @@ impl Settings {
 
         Ok(())
     }
-}
-
-pub fn default_terracotta_public_nodes() -> Vec<String> {
-    vec!["wss://center.node.1tmc.top".to_string()]
 }
 
 fn locale_prefers_mirror(value: &str) -> bool {

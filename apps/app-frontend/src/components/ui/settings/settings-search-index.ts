@@ -164,7 +164,7 @@ export const settingsSearchEntries: SettingsSearchEntry[] = [
         label: message('app.appearance-settings.fonts.mono-font', 'Monospace font'),
         description: message(
             'app.appearance-settings.fonts.mono-font-description',
-            'Used for logs, the server console, and other monospace content.',
+            'Used for logs and other monospace content.',
         ),
     },
     {
@@ -379,16 +379,6 @@ export const settingsSearchEntries: SettingsSearchEntry[] = [
         description: message(
             'app.shortcut-settings.nav-skins-description',
             'Jump to the skin selector.',
-        ),
-    },
-    {
-        id: 'shortcuts-nav-multiplayer',
-        categoryId: 'shortcut-settings',
-        targetId: 'settings-target-shortcuts-nav',
-        label: message('app.shortcut-settings.nav-multiplayer', 'Multiplayer'),
-        description: message(
-            'app.shortcut-settings.nav-multiplayer-description',
-            'Jump to multiplayer.',
         ),
     },
     {
@@ -637,13 +627,7 @@ export const settingsSearchEntries: SettingsSearchEntry[] = [
         id: 'privacy-section',
         categoryId: 'privacy-data',
         targetId: 'settings-target-privacy',
-        label: message('app.settings.privacy.section-title', 'Privacy & data sharing'),
-    },
-    {
-        id: 'privacy-discord-rpc',
-        categoryId: 'privacy-data',
-        targetId: 'settings-target-privacy-discord-rpc',
-        label: message('app.settings.privacy.discord-rpc', 'Discord rich presence'),
+        label: message('app.settings.privacy.security-title', 'Security'),
     },
     {
         id: 'privacy-external-scheme',
@@ -944,12 +928,6 @@ export const settingsSearchEntries: SettingsSearchEntry[] = [
             id: 'app.settings.resources.app-cache',
             defaultMessage: 'App cache',
         }),
-    },
-    {
-        id: 'multiplayer-public-nodes',
-        categoryId: 'network-multiplayer',
-        targetId: 'terracotta-public-nodes-title',
-        label: message('app.multiplayer.terracotta.public-nodes', 'Terracotta public nodes'),
     },
     {
         id: 'storage-overview',
