@@ -36,7 +36,7 @@ jobs:
           if-no-files-found: error
 
   compile:
-    name: Compile ${{ matrix.target }} on ${{ matrix.runner }}
+    name: Compile ${{ matrix.target }} on ${{ matrix.runner }} (${{ matrix.units }})
     needs: resources
     strategy:
       fail-fast: false
@@ -46,10 +46,12 @@ jobs:
             target: aarch64-apple-darwin
             host: aarch64-apple-darwin
             jobs: '2'
-          - runner: macos-26-intel
+            units: default
+          - runner: macos-26
             target: aarch64-apple-darwin
-            host: x86_64-apple-darwin
-            jobs: '4'
+            host: aarch64-apple-darwin
+            jobs: '2'
+            units: single
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
@@ -87,6 +89,9 @@ jobs:
           fi
           df -h .
       - uses: ./.github/actions/setup-desktop-native
+      - name: Compare one codegen unit while keeping full LTO
+        if: matrix.units == 'single'
+        run: echo 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1' >> "$GITHUB_ENV"
       - name: Restore only third-party dependencies for the experiment
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: deps
@@ -94,6 +99,7 @@ jobs:
           shared-key: starlight-measure-v1-${{ matrix.target }}
           cache-bin: false
           cache-workspace-crates: false
+          save-if: ${{ matrix.units == 'default' }}
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -104,13 +110,18 @@ jobs:
           set -euo pipefail
           sysctl hw.memsize hw.ncpu
           test ! -e "target/$TARGET/release/Starlight Launcher"
+          test ! -e "target/$TARGET/release/axolotl-build.json"
           node scripts/axolotl/set-version.mjs "$(node -p "require('./apps/app-frontend/package.json').version")"
           cat > "$RUNNER_TEMP/measure-rustc" <<'SCRIPT'
           #!/bin/bash
           set -eu
           if [[ "${2:-}" == "--crate-name" ]]; then
             case "$3" in
-              theseus_gui|theseus) date +%s > "$RUNNER_TEMP/$3.begin" ;;
+              theseus_gui)
+                date +%s > "$RUNNER_TEMP/$3.begin"
+                printf '%s\n' "$@" | grep -E '^(lto(=fat|=true)?|codegen-units=[0-9]+)$' > "$RUNNER_TEMP/gui-flags" || :
+                ;;
+              theseus) date +%s > "$RUNNER_TEMP/$3.begin" ;;
             esac
           fi
           exec "$@"
@@ -137,6 +148,11 @@ jobs:
             end=$(cat "$RUNNER_TEMP/build.end")
             echo "before=$(( application - start ))" >> "$GITHUB_OUTPUT"
             echo "final=$(( end - application ))" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/gui-flags"
+          grep -E '^lto(=fat|=true)?$' "$RUNNER_TEMP/gui-flags"
+          if [[ "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" == 1 ]]; then
+            grep -Fx 'codegen-units=1' "$RUNNER_TEMP/gui-flags"
           fi
           cd "target/$TARGET/release"
           binary="Starlight Launcher"

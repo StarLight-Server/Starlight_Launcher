@@ -27,7 +27,7 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       - uses: ./.github/actions/setup-desktop-native
-      - name: Restore Windows release dependencies
+      - name: Restore Windows release dependencies for warm packaging
         id: deps
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -40,7 +40,7 @@ jobs:
         run: npm ci
         working-directory: third-party/blockbench
       - uses: ./.github/actions/replace-gradle-mirror
-      - name: Check clean target (cache hit = ${{ steps.deps.outputs.cache-hit }})
+      - name: Verify clean target on reuse (cache hit = ${{ steps.deps.outputs.cache-hit }})
         shell: pwsh
         run: |
           if (Test-Path -LiteralPath 'target/release/Starlight Launcher.exe') { throw 'Unexpected cached executable' }
