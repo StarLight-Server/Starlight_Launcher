@@ -159,11 +159,19 @@ function publishedReleases() {
 	]
 	const releases = JSON.parse(execFileSync('gh', args, { encoding: 'utf8' }))
 	const bootstrapVersion = parseVersion(canonicalBootstrap.tag)
+	const target = parseVersion(process.env.GITHUB_REF_NAME ?? '')
 
 	return releases
 		.filter((release) => !release.isDraft)
 		.map((release) => ({ ...release, version: parseVersion(release.tagName) }))
 		.filter((release) => release.version && compareVersions(release.version, bootstrapVersion) >= 0)
+		// A 1.0 maintenance release must retain all 1.0 migrations. Newer
+		// development lines (including 1.1 betas) have their own forward migrations.
+		.filter(({ version }) =>
+			target?.major === 1 && target.minor === 0
+				? version.major === 1 && version.minor === 0
+				: true,
+		)
 		.sort((left, right) => Date.parse(left.publishedAt) - Date.parse(right.publishedAt))
 }
 
