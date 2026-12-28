@@ -147,10 +147,13 @@ function parseVersion(tag) {
     }
 }
 
+function compareReleaseLines(left, right) {
+    return left.major - right.major || left.minor - right.minor
+}
+
 function compareVersions(left, right) {
-    for (const key of ['major', 'minor', 'patch']) {
-        if (left[key] !== right[key]) return left[key] - right[key]
-    }
+    const difference = compareReleaseLines(left, right) || left.patch - right.patch
+    if (difference) return difference
     if (left.prerelease === right.prerelease) return 0
     if (left.prerelease === null) return 1
     if (right.prerelease === null) return -1
@@ -190,8 +193,16 @@ function auditPublishedReleases(currentRef) {
         if (release.tagName === canonicalBootstrap.tag) continue
 
         const released = migrationMapAt(release.tagName)
-        for (const file of canonical.keys()) {
+        for (const [file, expected] of canonical) {
             if (!released.has(file)) {
+                // A maintenance release can follow a newer beta without inheriting
+                // that beta's migrations. The candidate still needs the full union.
+                if (
+                    expected.firstLine &&
+                    compareReleaseLines(expected.firstLine, release.version) > 0
+                ) {
+                    continue
+                }
                 if (allowedHistoricalFixes.has(file)) {
                     warnings.push(`ALLOWED DELETE ${release.tagName}: ${file}`)
                     continue
@@ -203,8 +214,12 @@ function auditPublishedReleases(currentRef) {
         for (const [file, migration] of released) {
             const expected = canonical.get(file)
             if (!expected) {
-                canonical.set(file, migration)
+                canonical.set(file, { ...migration, firstLine: release.version })
                 continue
+            }
+            // Once backported, the migration is required on the older line too.
+            if (expected.firstLine && compareReleaseLines(release.version, expected.firstLine) < 0) {
+                expected.firstLine = release.version
             }
             if (migration.blob === expected.blob) continue
 
