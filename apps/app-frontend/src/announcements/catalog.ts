@@ -33,6 +33,31 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.8',
+		version: '1.0.8',
+		publishedAt: '2026-12-28',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.8',
+			'zh-CN': 'Starlight Launcher 1.0.8',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'When moving launcher data, the launcher now leaves an inaccessible old cache folder in place and skips missing source folders. This fixes a startup failure on Windows.',
+					'zh-CN':
+						'修复了迁移数据时可能因 Windows 拒绝访问旧缓存目录而无法启动的问题。启动器会保留无法访问的旧缓存，并跳过不存在的旧目录。',
+				},
+			],
+			changed: [
+				{
+					'en-US': 'Exported error reports now include the launcher version.',
+					'zh-CN': '导出的错误报告现在包含启动器版本号。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.7',
 		version: '1.0.7',
 		publishedAt: '2026-12-27',

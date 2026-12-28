@@ -134,7 +134,8 @@ pub async fn export_error_logs(
     let archive = tokio::fs::File::create(&output_path).await?;
     let mut writer = ZipFileWriter::with_tokio(archive);
     let report = format!(
-        "Axolotl Launcher error report\nExported at: {}\n\nError:\n{}\n",
+        "Starlight Launcher error report\nVersion: {}\nExported at: {}\n\nError:\n{}\n",
+        env!("CARGO_PKG_VERSION"),
         chrono::Local::now().to_rfc3339(),
         error_message
     );

@@ -23,6 +23,50 @@ pub struct DirectoryInfo {
     pub app_identifier: String,
 }
 
+fn can_skip_unreadable_cache(source: &Path, error: &crate::Error) -> bool {
+    // Only skip the old cache root. A denied destination or a failure inside
+    // an otherwise readable tree must still stop the move before files move.
+    source.file_name() == Some(CACHES_FOLDER_NAME.as_ref())
+        && matches!(
+            error.raw.as_ref(),
+            crate::ErrorKind::IOError(crate::util::io::IOError::IOPathError {
+                source: cause,
+                path,
+            }) if cause.kind() == std::io::ErrorKind::PermissionDenied
+                && Path::new(path) == source
+        )
+}
+
+async fn migration_files(
+    source: &Path,
+    destination: &Path,
+) -> crate::Result<Vec<PathBuf>> {
+    crate::util::io::create_dir_all(destination).await?;
+    let scan = async {
+        match crate::util::io::metadata(source).await {
+            Ok(meta) if meta.is_dir() => {
+                crate::pack::import::get_all_subfiles(source, false).await
+            }
+            Ok(_) => Err(crate::ErrorKind::DirectoryMoveError(format!(
+                "Old launcher storage is not a directory: {}",
+                source.display()
+            ))
+            .into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error.into()),
+        }
+    };
+    match scan.await {
+        Err(error) if can_skip_unreadable_cache(source, &error) => {
+            tracing::warn!(%error, "Leaving inaccessible cache in the old storage directory");
+            Ok(Vec::new())
+        }
+        result => result,
+    }
+}
+
 impl DirectoryInfo {
     pub fn global_handle_if_ready() -> Option<&'static Self> {
         LAUNCHER_STATE.get().map(|x| &x.directories)
@@ -414,17 +458,8 @@ impl DirectoryInfo {
                     paths: &mut Vec<MovePath>,
                     total_size: &mut u64,
                 ) -> crate::Result<()> {
-                    if !source.exists() {
-                        crate::util::io::create_dir_all(source).await?;
-                    }
-
-                    if !destination.exists() {
-                        crate::util::io::create_dir_all(destination).await?;
-                    }
-
                     for entry_path in
-                        crate::pack::import::get_all_subfiles(source, false)
-                            .await?
+                        migration_files(source, destination).await?
                     {
                         let relative_path = entry_path.strip_prefix(source)?;
                         let new_path = destination.join(relative_path);
@@ -697,7 +732,55 @@ impl DirectoryInfo {
 
 #[cfg(test)]
 mod resolve_game_dir_tests {
-    use super::DirectoryInfo;
+    use super::{DirectoryInfo, can_skip_unreadable_cache, migration_files};
+
+    #[tokio::test]
+    async fn migration_creates_only_destination_and_preserves_source() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old/caches");
+        let new = root.path().join("new/caches");
+        assert!(migration_files(&old, &new).await.unwrap().is_empty());
+        assert!(!old.parent().unwrap().exists());
+        assert!(new.is_dir());
+        std::fs::create_dir_all(&old).unwrap();
+        let file = old.join("keep");
+        std::fs::write(&file, b"keep").unwrap();
+        assert_eq!(migration_files(&old, &new).await.unwrap(), [file.clone()]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+        assert!(migration_files(&old, &file).await.is_err());
+        assert!(migration_files(&file, &new).await.is_err());
+    }
+
+    #[test]
+    fn only_access_denied_on_the_old_cache_root_is_skippable() {
+        use std::io::ErrorKind;
+        use std::path::Path;
+        let cache = Path::new("old/caches");
+        let denied = |path: &Path| {
+            crate::util::io::IOError::with_path(
+                ErrorKind::PermissionDenied.into(),
+                path,
+            )
+            .into()
+        };
+        assert!(can_skip_unreadable_cache(cache, &denied(cache)));
+        for path in ["new/caches", "old/caches/content-store"] {
+            assert!(!can_skip_unreadable_cache(
+                cache,
+                &denied(Path::new(path))
+            ));
+        }
+        for path in ["old/profiles", "old/meta"] {
+            let path = Path::new(path);
+            assert!(!can_skip_unreadable_cache(path, &denied(path)));
+        }
+        let error = crate::util::io::IOError::with_path(
+            ErrorKind::InvalidData.into(),
+            cache,
+        );
+        assert!(!can_skip_unreadable_cache(cache, &error.into()));
+    }
+
     use std::path::PathBuf;
 
     fn dirs() -> DirectoryInfo {
