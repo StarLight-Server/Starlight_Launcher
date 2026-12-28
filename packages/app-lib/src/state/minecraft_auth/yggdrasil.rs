@@ -738,7 +738,7 @@ pub async fn login_skin_site_player(
         payload: SkinSiteLogin,
     }
     let client_token = Uuid::new_v4().to_string();
-    let response = reqwest::Client::builder()
+    let response = crate::util::http::client_builder()
         .timeout(StdDuration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()?
