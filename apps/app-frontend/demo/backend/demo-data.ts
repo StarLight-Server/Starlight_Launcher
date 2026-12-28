@@ -8,7 +8,7 @@ import { type DemoAccount, useAccount } from './auth'
 import { showNews } from './home'
 import { showInstances } from './instances'
 import { showAnnouncements } from './network'
-import { pinServers } from './servers'
+import { pinRemoteServers } from './worlds'
 import { demoTheme, useDemoSettings } from './settings'
 
 /**
@@ -28,7 +28,7 @@ export interface DemoData {
     news?: { title: string; url: string; date: string; image?: string | null }[]
     /** Launcher announcements, as `src/helpers/remote-announcements.ts` describes them. */
     announcements?: object[]
-    /** Recorded remote addresses or managed server IDs pinned to Home. */
+    /** Recorded remote addresses pinned to Home. */
     pinnedServers?: string[]
     /** The page the launcher opens on. */
     defaultPage?: AppSettings['default_page']
@@ -94,7 +94,7 @@ const fields: { [K in keyof DemoData]-?: (value: unknown, base: URL) => boolean 
     },
     pinnedServers: (value) => {
         if (!Array.isArray(value) || !value.every(text)) return false
-        pinServers(value)
+        pinRemoteServers(value)
         return true
     },
     defaultPage: (value) => {

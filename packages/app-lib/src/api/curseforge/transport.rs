@@ -131,7 +131,7 @@ impl RequestTrace {
             stage: "state",
             outcome: "canceled_or_dropped",
         };
-        tracing::info!(request_id = trace.id, method = %method, path, %query_key, ?fields, item_count, ?origin, "Started CurseForge metadata request");
+        tracing::debug!(request_id = trace.id, method = %method, path, %query_key, ?fields, item_count, ?origin, "Started CurseForge metadata request");
         trace
     }
 
@@ -150,7 +150,7 @@ impl RequestTrace {
 impl Drop for RequestTrace {
     fn drop(&mut self) {
         if matches!(self.outcome, "success" | "canceled_or_dropped") {
-            tracing::info!(
+            tracing::debug!(
                 request_id = self.id,
                 route = self.route,
                 stage = self.stage,
@@ -468,7 +468,7 @@ async fn request_json_inner(
         trace.route = route_index + 1;
         trace.stage("permit");
         let started = Instant::now();
-        tracing::info!(
+        tracing::debug!(
             source = ?route.source,
             request_id = trace.id,
             method = %method,
@@ -534,7 +534,7 @@ async fn request_json_inner(
         trace.stage("body");
         let bytes = response_body(response, deadline).await?;
 
-        tracing::info!(
+        tracing::debug!(
             source = ?route.source,
             request_id = trace.id,
             method = %method,

@@ -191,7 +191,7 @@ export const storageMessages = defineMessages({
         id: 'app.settings.storage.syncedOptions',
         defaultMessage: 'Synced settings and files',
     },
-    components: { id: 'app.settings.storage.components', defaultMessage: 'Multiplayer components' },
+    components: { id: 'app.settings.storage.components', defaultMessage: 'Legacy components' },
     launcherLogs: { id: 'app.settings.storage.launcherLogs', defaultMessage: 'Launcher logs' },
     launcherData: {
         id: 'app.settings.storage.launcherData',

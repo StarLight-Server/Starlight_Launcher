@@ -279,14 +279,13 @@ test('L0 check rejects a total-order acquisition inside the L0 module (K0.14)', 
 
 test('leaf check rejects an unregistered lock call in an L0 member (K0.17)', () => {
     const broken = clone(policy)
-    broken.l0PendingAccess = broken.l0PendingAccess.filter(
-        (entry) => entry.receiver !== 'pty_master',
+    const probe = source(
+        'packages/app-lib/src/scheduler/l0/probe.rs',
+        'fn probe() { let _guard = unregistered.lock(); }\n',
     )
-    assert.ok(
-        checkLeaves(broken, files.inventory, sources).failures.some((failure) =>
-            failure.includes('pty_master'),
-        ),
-    )
+    broken.l0Members.push({ class: 'probe', file: probe.rel })
+    const result = checkLeaves(broken, files.inventory, [...sources, probe])
+    assert.ok(result.unregistered.some((hit) => hit.receiver === 'unregistered'))
     assert.deepEqual(checkLeaves(policy, files.inventory, sources).failures, [])
 })
 

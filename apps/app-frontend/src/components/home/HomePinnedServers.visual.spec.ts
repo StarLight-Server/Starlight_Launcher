@@ -10,11 +10,9 @@ import HomePinnedServers from './HomePinnedServers.vue'
 
 const backend = vi.hoisted(() => ({
     unpin: vi.fn(),
-    link: vi.fn(),
     join: vi.fn(),
     running: null as unknown,
     favoriteWorlds: null as unknown,
-    localServers: null as unknown,
 }))
 vi.mock('@/helpers/worlds', () => ({
     getWorldIdentifier: () => 'world',
@@ -29,83 +27,25 @@ vi.mock('@/helpers/utils', () => ({
     createInstanceShortcut: vi.fn(),
     showInstanceInFolder: vi.fn(),
 }))
-vi.mock('@/helpers/servers', () => ({
-    servers: {
-        isLocalAddress: async () => true,
-        setLinkedWorld: backend.link,
-        updateSettings: backend.unpin,
-    },
-}))
 vi.mock('@/helpers/analytics', () => ({ trackEvent: vi.fn() }))
 vi.mock('@/store/error', () => ({ handleSevereError: vi.fn() }))
 vi.mock('@/composables/useMinecraftLaunchError', () => ({ useMinecraftLaunchError: () => vi.fn() }))
-vi.mock('@/composables/useOnlineModeWarning', async () => {
-    const { ref } = await import('vue')
-    return {
-        useOnlineModeWarning: () => ({
-            onlineModeWarningModal: ref(null),
-            confirmOnlineModeLaunch: vi.fn(),
-        }),
-    }
-})
-vi.mock('@/composables/useServers', () => ({
-    useServers: () => ({ startServer: vi.fn(), stopServer: vi.fn() }),
-}))
-vi.mock('@/components/multiplayer/servers/OnlineModeWarningModal.vue', () => ({
-    default: { render: () => null },
-}))
-vi.mock('@/components/multiplayer/servers/ServerIcon.vue', () => ({
-    default: { render: () => null },
-}))
-vi.mock('@/components/home/HomeLocalServerPickerModal.vue', async () => {
-    const { defineComponent, h, ref } = await import('vue')
-    return {
-        default: defineComponent({
-            setup: (_, { expose, emit }) => {
-                const visible = ref(false)
-                expose({
-                    show: () => {
-                        visible.value = true
-                    },
-                })
-                return () =>
-                    visible.value
-                        ? h(
-                              'button',
-                              {
-                                  'data-link-server': '',
-                                  onClick: () =>
-                                      emit('select', { id: 'local-one', name: 'Local server' }),
-                              },
-                              'Choose local server',
-                          )
-                        : null
-            },
-        }),
-    }
-})
 vi.mock('@/components/home/home-dashboard-runtime', async () => {
-    const { computed, ref } = await import('vue')
+    const { ref } = await import('vue')
     return {
         useHomeDashboardRuntime: () => ({
             favoriteWorlds: backend.favoriteWorlds,
             favoritesLoaded: ref(true),
-            localServers: backend.localServers,
-            pinnedLocalServers: computed(() => []),
             runningInstanceIds: (backend.running ??= ref<string[]>([])),
             gameVersions: ref([]),
             refreshServer: vi.fn(),
             refreshRecentWorlds: vi.fn(),
             getServerData: () => ({ refreshing: false, status: null }),
-            refreshPinnedLocalServers: vi.fn(),
             refreshFavorites: vi.fn(),
         }),
     }
 })
 vi.mock('@/components/ui/InstanceIcon.vue', () => ({ default: { render: () => null } }))
-vi.mock('@/components/multiplayer/servers/ServerIcon.vue', () => ({
-    default: { render: () => null },
-}))
 vi.mock('@modrinth/ui', async () => {
     const { defineComponent, h, ref } = await import('vue')
     return {
@@ -167,66 +107,46 @@ vi.mock('@modrinth/ui', async () => {
     }
 })
 
-it.each(['1x1', '2x1'] as const)(
-    'keeps unpin and local association actions available at %s',
-    async (dashboardSize) => {
-        const { ref } = await import('vue')
-        backend.unpin.mockReset().mockResolvedValue(undefined)
-        backend.link.mockReset().mockResolvedValue(undefined)
-        backend.favoriteWorlds = ref([
-            {
-                type: 'server',
-                name: 'A long server name that must leave room for the menu',
-                instance_id: 'instance-one',
-                address: 'localhost:25565',
-                index: 0,
-                display_status: 'favorite',
-            },
-        ])
-        backend.localServers = ref([])
-        const wrapper = mount(HomePinnedServers, {
-            attachTo: document.body,
-            props: {
-                instances: [{ id: 'instance-one', name: 'Instance' }] as never,
-                dashboardSize,
-            },
-            global: { directives: { tooltip: {} } },
-        })
-        wrapper.element.setAttribute(
-            'style',
-            `width:${dashboardSize === '1x1' ? 250 : 520}px;background:var(--surface-2)`,
+it.each(['1x1', '2x1'] as const)('keeps unpin available at %s', async (dashboardSize) => {
+    const { ref } = await import('vue')
+    backend.unpin.mockReset().mockResolvedValue(undefined)
+    backend.favoriteWorlds = ref([
+        {
+            type: 'server',
+            name: 'A long server name that must leave room for the menu',
+            instance_id: 'instance-one',
+            address: 'localhost:25565',
+            index: 0,
+            display_status: 'favorite',
+        },
+    ])
+    const wrapper = mount(HomePinnedServers, {
+        attachTo: document.body,
+        props: {
+            instances: [{ id: 'instance-one', name: 'Instance' }] as never,
+            dashboardSize,
+        },
+        global: { directives: { tooltip: {} } },
+    })
+    wrapper.element.setAttribute(
+        'style',
+        `width:${dashboardSize === '1x1' ? 250 : 520}px;background:var(--surface-2)`,
+    )
+    try {
+        await flushPromises()
+        const menu = wrapper.get('.home-server-menu')
+        expect(getComputedStyle(menu.element).display).not.toBe('none')
+        expect(menu.element.getBoundingClientRect().right).toBeLessThanOrEqual(
+            wrapper.element.getBoundingClientRect().right,
         )
-        try {
-            await flushPromises()
-            const menu = wrapper.get('.home-server-menu')
-            expect(getComputedStyle(menu.element).display).not.toBe('none')
-            expect(menu.element.getBoundingClientRect().right).toBeLessThanOrEqual(
-                wrapper.element.getBoundingClientRect().right,
-            )
-            await menu.get('[data-more-trigger]').trigger('click')
-            await menu.get('[data-menu-action="link-local-server"]').trigger('click')
-            await wrapper.get('[data-link-server]').trigger('click')
-            expect(backend.link).toHaveBeenCalledWith('local-one', {
-                instanceId: 'instance-one',
-                address: 'localhost:25565',
-            })
-            ;(backend.localServers as ReturnType<typeof ref>).value = [
-                {
-                    id: 'local-one',
-                    linkedWorld: { instanceId: 'instance-one', address: 'localhost:25565' },
-                },
-            ]
-            await flushPromises()
-            expect(menu.find('[data-menu-action="change-local-server"]').exists()).toBe(true)
-            await menu.get('[data-menu-action="unlink-local-server"]').trigger('click')
-            expect(backend.link).toHaveBeenCalledWith('local-one', null)
-            await menu.get('[data-menu-action="unpin-home"]').trigger('click')
-            expect(backend.unpin).toHaveBeenCalled()
-        } finally {
-            wrapper.unmount()
-        }
-    },
-)
+        await menu.get('[data-more-trigger]').trigger('click')
+        expect(menu.find('[data-menu-action="link-local-server"]').exists()).toBe(false)
+        await menu.get('[data-menu-action="unpin-home"]').trigger('click')
+        expect(backend.unpin).toHaveBeenCalled()
+    } finally {
+        wrapper.unmount()
+    }
+})
 
 it('offers Stop only on the server the running game was joined through', async () => {
     const { ref } = await import('vue')
@@ -241,7 +161,6 @@ it('offers Stop only on the server the running game was joined through', async (
             display_status: 'favorite',
         })),
     )
-    backend.localServers = ref([])
     const running = backend.running as ReturnType<typeof ref<string[]>>
     running.value = []
     const wrapper = mount(HomePinnedServers, {

@@ -1267,6 +1267,16 @@ export function skinSiteActivateLauncherRelease(
     })
 }
 
+export function skinSiteSetLauncherForceUpdate(
+    id: number,
+    forceUpdate: boolean,
+): Promise<SkinSiteResponse<SkinSiteLauncherRelease>> {
+    return skinSiteRequest<SkinSiteLauncherRelease>('launcher/admin/' + id + '/force-update', {
+        method: 'PUT',
+        body: { forceUpdate },
+    })
+}
+
 export function skinSiteDeleteLauncherRelease(id: number): Promise<SkinSiteResponse<boolean>> {
     return skinSiteRequest<boolean>('launcher/admin/' + id, { method: 'DELETE' })
 }

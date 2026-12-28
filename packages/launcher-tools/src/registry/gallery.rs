@@ -64,7 +64,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"instance_id": {"type": "string", "minLength": 1, "maxLength": 256}, "file_names": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 255, "format": "image-filename"}, "minItems": 1, "maxItems": 100}, "target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
+            json!({"instance_id": {"type": "string", "minLength": 1, "maxLength": 256}, "file_names": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 255, "format": "image-filename"}, "minItems": 1, "maxItems": 100}, "target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
             &[
                 "instance_id",
                 "file_names",

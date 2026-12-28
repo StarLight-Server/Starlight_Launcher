@@ -13,7 +13,6 @@ export interface BreadcrumbCrumb {
 declare module 'vue-router' {
     interface RouteMeta {
         breadcrumb?: BreadcrumbCrumb[]
-        discordActivity?: string
         pageTransitionGroup?: string
         useContext?: boolean
         useRootContext?: boolean

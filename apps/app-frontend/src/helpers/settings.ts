@@ -176,11 +176,9 @@ export type AppSettings = DohSettings & {
     hidden_nav_items: string[]
     custom_window_title_enabled: boolean
     default_window_title: string
-    terracotta_public_nodes: string[]
 
     telemetry: boolean
     telemetry_consent_version: number
-    discord_rpc: boolean
     allow_external_scheme: boolean
     allow_privileged_scheme: boolean
     /** OOBE step ids this install has moved past; see components/ui/oobe/AGENTS.md. */
@@ -221,12 +219,6 @@ export type AppSettings = DohSettings & {
 export type PendingUpdateFailure = {
     version: string
     error: string
-}
-
-export type PrivacySettings = {
-    telemetry: boolean
-    discord_rpc: boolean
-    consent_version: number
 }
 
 type LegacyMirrorSettings = {
@@ -285,7 +277,6 @@ function normalizeDownloadSettings(settings: AppSettings & LegacyMirrorSettings)
     settings.resource_preserve_filenames ??= true
     settings.ignore_ssl_errors ??= false
     settings.mojang_auth_source ??= 'auto'
-    settings.terracotta_public_nodes ??= ['wss://center.node.1tmc.top']
     settings.hidden_nav_items ??= []
     settings.oobe_completed_steps ??= []
     settings.allow_external_scheme ??= true
@@ -435,18 +426,6 @@ export async function importSettings(
 
 export async function cancel_directory_change(): Promise<void> {
     return await invoke('plugin:settings|cancel_directory_change')
-}
-
-export async function getPrivacySettings(): Promise<PrivacySettings> {
-    return await invoke('plugin:settings|privacy_get')
-}
-
-export async function savePrivacySettings(privacy: PrivacySettings): Promise<PrivacySettings> {
-    return await invoke('plugin:settings|privacy_set', { privacy })
-}
-
-export async function setDiscordRpcEnabled(enabled: boolean): Promise<PrivacySettings> {
-    return await invoke('plugin:settings|discord_rpc_set', { enabled })
 }
 
 export async function getProxyConfig(): Promise<ProxyConfig> {

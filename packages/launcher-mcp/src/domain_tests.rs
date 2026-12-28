@@ -5,7 +5,6 @@ use super::*;
 fn is_new(name: &str) -> bool {
     [
         "core_",
-        "multiplayer_",
         "screenshot_",
         "skin_",
         "cape_",
@@ -43,32 +42,6 @@ fn arguments(entry: &catalog::Entry) -> Value {
     args
 }
 
-#[tokio::test]
-async fn multiplayer_stop_interrupts_deferred_host_before_mutation_lock_releases()
- {
-    let backend = Arc::new(TestBackend::default());
-    backend.block.store(true, Ordering::SeqCst);
-    let server = server_with_backend(true, false, backend.clone()).await;
-    let client = connect(&server, false, "Stop pending host").await;
-    let session = control_id(&client.tool("start_session", json!({})).await);
-    let started=client.tool("multiplayer_host",json!({"session_id":session,"provider":"terracotta","player_name":"Player"})).await;
-    let host = started["result"]["structuredContent"]["operation_id"]
-        .as_str()
-        .unwrap();
-    operation_tests::poll(&client, &session, host, "running").await;
-    backend.block.store(false, Ordering::SeqCst);
-    let stopped = client
-        .tool("multiplayer_stop", json!({"session_id":session}))
-        .await;
-    let stop = stopped["result"]["structuredContent"]["operation_id"]
-        .as_str()
-        .unwrap();
-    operation_tests::poll(&client, &session, stop, "succeeded").await;
-    assert_eq!(backend.calls.lock().unwrap().len(), 2);
-    backend.resume.notify_one();
-    operation_tests::poll(&client, &session, host, "succeeded").await;
-    server.stop().await;
-}
 #[test]
 fn domain_catalogs_match_typed_dispatch_and_permission_boundaries() {
     let entries = catalog::entries();
@@ -89,14 +62,13 @@ fn domain_catalogs_match_typed_dispatch_and_permission_boundaries() {
             "nbt_patch",
             "screenshot_delete",
             "cape_equip",
-            "multiplayer_host",
         ]
         .contains(&entry.tool.name.as_ref())
         {
             assert!(entry.access == catalog::Access::FullAccess);
         }
     }
-    assert_eq!(count, 61);
+    assert_eq!(count, 47);
     let list = entries.iter().find(|e| e.tool.name == "file_list").unwrap();
     let mut args = arguments(list);
     args["directory"] = json!("");
@@ -203,6 +175,6 @@ async fn domain_dispatch_deferred_metadata_and_large_payloads_are_consistent() {
             );
         }
     }
-    assert_eq!(backend.calls.lock().unwrap().len(), 60);
+    assert_eq!(backend.calls.lock().unwrap().len(), 46);
     server.stop().await;
 }

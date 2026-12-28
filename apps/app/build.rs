@@ -895,9 +895,6 @@ fn main() {
                         "settings_import",
                         "settings_export",
                         "set_ui_scale",
-                        "privacy_get",
-                        "privacy_set",
-                        "discord_rpc_set",
                         "cancel_directory_change",
                         "proxy_get",
                         "proxy_set",
@@ -1193,83 +1190,6 @@ fn main() {
                         "get_server_status",
                         "start_join_singleplayer_world",
                         "start_join_server",
-                    ])
-                    .default_permission(
-                        DefaultPermissionRule::AllowAllCommands,
-                    ),
-            )
-            .plugin(
-                "terracotta",
-                InlinedPlugin::new()
-                    .commands(&[
-                        "terracotta_get_state",
-                        "terracotta_get_meta",
-                        "terracotta_start",
-                        "terracotta_stop",
-                        "terracotta_host",
-                        "terracotta_join",
-                        "terracotta_reset",
-                        "terracotta_get_platform_key",
-                        "terracotta_check_for_update",
-                        "terracotta_download",
-                        "terracotta_update",
-                        "terracotta_get_player_name",
-                        "terracotta_get_diagnostic_report",
-                    ])
-                    .default_permission(
-                        DefaultPermissionRule::AllowAllCommands,
-                    ),
-            )
-            .plugin(
-                "multiplayer",
-                InlinedPlugin::new()
-                    .commands(&[
-                        "multiplayer_get_state",
-                        "multiplayer_get_nodes",
-                        "multiplayer_get_detected_ports",
-                        "multiplayer_switch_provider",
-                        "multiplayer_prepare_terracotta",
-                        "multiplayer_host",
-                        "multiplayer_join",
-                        "multiplayer_stop",
-                        "multiplayer_reset",
-                        "multiplayer_get_player_name",
-                        "multiplayer_open_hongshi_logs",
-                    ])
-                    .default_permission(
-                        DefaultPermissionRule::AllowAllCommands,
-                    ),
-            )
-            .plugin(
-                "servers",
-                InlinedPlugin::new()
-                    .commands(&[
-                        "servers_list",
-                        "servers_get",
-                        "servers_create",
-                        "servers_update_settings",
-                        "servers_set_icon",
-                        "servers_set_linked_world",
-                        "servers_is_local_address",
-                        "servers_wait_until_ready",
-                        "servers_delete",
-                        "servers_read_file",
-                        "servers_write_file",
-                        "servers_download_file",
-                        "servers_install_forge",
-                        "servers_install_neoforge",
-                        "servers_install_modpack",
-                        "servers_start",
-                        "servers_send_console_input",
-                        "servers_resize_console",
-                        "servers_stop",
-                        "servers_kill",
-                        "servers_kill_port_process",
-                        "servers_port_process",
-                        "servers_get_log_buffer",
-                        "servers_get_log_delta",
-                        "servers_get_console_delta",
-                        "servers_clear_log",
                     ])
                     .default_permission(
                         DefaultPermissionRule::AllowAllCommands,

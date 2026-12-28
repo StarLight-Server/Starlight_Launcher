@@ -11,7 +11,7 @@
  * meantime.
  */
 export interface MediaEditLocation {
-    /** The instance the file belongs to, or `null` for a server workspace. */
+    /** The instance the file belongs to, or `null` if unavailable. */
     instanceId: string | null
     /** The absolute directory the file's path is relative to. */
     root: string

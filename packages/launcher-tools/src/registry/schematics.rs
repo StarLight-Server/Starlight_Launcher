@@ -85,7 +85,7 @@ pub(super) fn entries() -> Vec<Entry> {
             FullAccess,
             false,
             false,
-            json!({"schematic_id": {"type": "string", "minLength": 1, "maxLength": 256, "format": "uuid"}, "revision": {"type": "integer", "minimum": 1, "maximum": 4294967295_u64}, "format": {"type": "string", "enum": ["sponge", "litematic"]}, "target_kind": {"type": "string", "enum": ["instance", "server"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
+            json!({"schematic_id": {"type": "string", "minLength": 1, "maxLength": 256, "format": "uuid"}, "revision": {"type": "integer", "minimum": 1, "maximum": 4294967295_u64}, "format": {"type": "string", "enum": ["sponge", "litematic"]}, "target_kind": {"type": "string", "enum": ["instance"]}, "target_id": {"type": "string", "minLength": 1, "maxLength": 256}, "path": {"type": "string", "minLength": 1, "maxLength": 1024, "format": "relative-path"}}),
             &[
                 "schematic_id",
                 "revision",

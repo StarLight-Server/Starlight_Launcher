@@ -118,12 +118,14 @@ type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
 export function useSkinPreviewScene({
     selectedModelSrc,
     textureSrc,
+    textureRevision,
     capeSrc,
     initializeAnimations,
     cleanupAnimationState,
 }: {
     selectedModelSrc: MaybeReadonlyRef<string>
-    textureSrc: MaybeReadonlyRef<string>
+    textureSrc: MaybeReadonlyRef<string | HTMLCanvasElement>
+    textureRevision?: MaybeReadonlyRef<number | undefined>
     capeSrc: MaybeReadonlyRef<string | undefined>
     initializeAnimations: (loadedScene: THREE.Object3D, clips: THREE.AnimationClip[]) => void
     cleanupAnimationState: (root: THREE.Object3D | null) => void
@@ -131,7 +133,9 @@ export function useSkinPreviewScene({
     const scene = shallowRef<THREE.Object3D | null>(null)
     const lastCapeSrc = ref<string | undefined>(undefined)
     const loadedModelSrc = ref<string | undefined>(undefined)
-    const loadedTextureSrc = ref<string | undefined>(undefined)
+    const loadedTextureSrc = shallowRef<string | HTMLCanvasElement>()
+    let paintTexture: THREE.CanvasTexture | undefined
+    let layerTimer: ReturnType<typeof setTimeout> | undefined
     const loadedCapeSrc = ref<string | undefined>(undefined)
     const texture = shallowRef<THREE.Texture | null>(null)
     const capeTexture = shallowRef<THREE.Texture | null>(null)
@@ -205,8 +209,18 @@ export function useSkinPreviewScene({
         }
     }
 
-    async function loadAndApplyTexture(src: string) {
+    async function loadAndApplyTexture(src: string | HTMLCanvasElement) {
         if (!src) return null
+        // Live paint strokes share one GPU texture and never enter the URL cache.
+        if (typeof src !== 'string') {
+            paintTexture?.dispose()
+            paintTexture = new THREE.CanvasTexture(src)
+            paintTexture.colorSpace = THREE.SRGBColorSpace
+            paintTexture.flipY = false
+            paintTexture.magFilter = paintTexture.minFilter = THREE.NearestFilter
+            paintTexture.generateMipmaps = false
+            return paintTexture
+        }
 
         try {
             try {
@@ -269,6 +283,15 @@ export function useSkinPreviewScene({
         () => selectedModelSrc.value,
         (src) => loadModel(src),
     )
+    if (textureRevision) {
+        watch(textureRevision, () => {
+            if (!paintTexture || texture.value !== paintTexture) return
+            paintTexture.needsUpdate = true
+            // Rebuild the outer layer's voxel geometry after the brush pauses.
+            clearTimeout(layerTimer)
+            layerTimer = setTimeout(applyTextureToLoadedModel, 80)
+        })
+    }
     watch(
         () => textureSrc.value,
         async (newSrc) => {
@@ -317,6 +340,8 @@ export function useSkinPreviewScene({
         cleanupAnimationState(scene.value)
         disposeSceneMaterials(scene.value)
         scene.value = null
+        clearTimeout(layerTimer)
+        paintTexture?.dispose()
         transparentTexture.dispose()
     })
 

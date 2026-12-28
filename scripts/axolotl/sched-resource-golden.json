@@ -4,8 +4,6 @@
     "theseus::api::instance::backup::BACKUP_CANCELLATIONS",
     "theseus::api::instance::backup::INSTANCE_MAINTENANCE_LOCKS",
     "theseus::api::instance::backup::REPOSITORY_LOCK",
-    "theseus::api::servers::lifecycle::SERVER_PROCESSES",
-    "theseus::api::servers::lifecycle::SERVER_STARTING",
     "theseus::state::InstanceLockManager.held_by_owner",
     "theseus::state::InstanceLockManager.locks",
     "theseus::state::MaintenanceGate.paused",

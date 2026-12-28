@@ -187,13 +187,3 @@ it('leaves a binary file the workshop cannot open to the file manager alone', as
     expect(buttonLabelled(wrapper, 'Open in system')).toBeDefined()
     expect(buttonLabelled(wrapper, 'Open with schematic workshop')).toBeUndefined()
 })
-
-it('does not offer the workshop from a server workspace, which has no instance to resolve', async () => {
-    const wrapper = await mountStudio({
-        server: { id: 'server', path: 'C:/servers/survival', running: false, starting: false },
-    })
-    await openBinaryFile(wrapper, 'castle.litematic')
-
-    expect(buttonLabelled(wrapper, 'Open in system')).toBeDefined()
-    expect(buttonLabelled(wrapper, 'Open with schematic workshop')).toBeUndefined()
-})

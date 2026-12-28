@@ -127,33 +127,66 @@ it('tests a target once, displays DNS separately from the peer, and copies the m
     expect(wrapper.text()).toContain('Report copied')
 })
 
-it('cancels queued tests and discards a late reply before a new run', async () => {
+it('runs the four APIs together and waits for the last API before sampling the CDN', async () => {
     let finish!: (value: NetworkTestResult) => void
-    calls.invoke.mockImplementation((command: string) =>
-        command.endsWith('network_test_cancel')
-            ? Promise.resolve()
-            : new Promise((resolve) => {
-                  finish = resolve
-              }),
+    const slowApi = new Promise<NetworkTestResult>((resolve) => {
+        finish = resolve
+    })
+    calls.invoke.mockImplementation((_command, { target }) =>
+        target === 'curseforge_api' ? slowApi : Promise.resolve(result({ target })),
     )
     const wrapper = await render()
     await wrapper
         .findAll('button')
         .find((button) => button.text() === 'Test all services')!
         .trigger('click')
-    expect(wrapper.findAll('[data-status="running"]')).toHaveLength(1)
-    expect(wrapper.findAll('[data-status="queued"]')).toHaveLength(4)
+    await vi.waitFor(() => expect(wrapper.findAll('[data-status="success"]')).toHaveLength(3))
+    expect(calls.invoke.mock.calls.map(([, args]) => args.target)).toEqual([
+        'curseforge_api',
+        'modrinth_api',
+        'mojang_api',
+        'minecraft_services',
+    ])
+    expect(wrapper.get('[aria-label="Modrinth CDN"] [data-status]').attributes('data-status')).toBe(
+        'queued',
+    )
+    finish(result({ target: 'curseforge_api' }))
+    await vi.waitFor(() => expect(wrapper.findAll('[data-status="success"]')).toHaveLength(5))
+    expect(calls.invoke.mock.calls[4][1].target).toBe('modrinth_cdn')
+})
+
+it('cancels all active APIs and skips the queued CDN despite late replies', async () => {
+    let finish!: (value: NetworkTestResult) => void
+    const pending = new Promise<NetworkTestResult>((resolve) => {
+        finish = resolve
+    })
+    calls.invoke.mockImplementation((command: string) =>
+        command.endsWith('network_test_cancel') ? Promise.resolve() : pending,
+    )
+    const wrapper = await render()
+    await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Test all services')!
+        .trigger('click')
+    expect(wrapper.findAll('[data-status="running"]')).toHaveLength(4)
+    expect(wrapper.findAll('[data-status="queued"]')).toHaveLength(1)
+    const ids = calls.invoke.mock.calls.map(([, args]) => args.requestId)
+    expect(new Set(ids).size).toBe(4)
     await wrapper
         .findAll('button')
         .find((button) => button.text() === 'Stop testing')!
         .trigger('click')
     expect(wrapper.findAll('[data-status="cancelled"]')).toHaveLength(5)
+    const cancelled = calls.invoke.mock.calls
+        .filter(([command]) => command === 'plugin:settings|network_test_cancel')
+        .map(([, args]) => args.requestId)
+    expect(cancelled).toEqual(ids)
     finish(result())
-    await vi.waitFor(() => expect(calls.invoke).toHaveBeenCalledTimes(2))
-    expect(wrapper.findAll('[data-status="cancelled"]')).toHaveLength(5)
     calls.invoke.mockResolvedValue(result({ response_ms: 67 }))
     await wrapper.get('[aria-label="Test Modrinth CDN"]').trigger('click')
     await vi.waitFor(() => expect(wrapper.text()).toContain('67'))
+    expect(calls.invoke).toHaveBeenCalledTimes(9)
+    expect(wrapper.findAll('[data-status="cancelled"]')).toHaveLength(4)
     expect(wrapper.findAll('[data-status="success"]')).toHaveLength(1)
 })
 

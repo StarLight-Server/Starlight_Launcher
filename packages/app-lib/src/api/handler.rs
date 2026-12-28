@@ -323,25 +323,6 @@ pub async fn handle_url(sublink: &str) -> crate::Result<CommandPayload> {
                 (!query_part.is_empty()).then_some(query_part),
             );
         }
-        "multiplayer"
-            if ["", "servers", "rooms"].contains(&first)
-                && (second.is_empty() || first == "servers")
-                && !extra =>
-        {
-            let path = if first.is_empty() {
-                "/multiplayer/servers".to_string()
-            } else if first == "rooms" {
-                "/multiplayer/rooms".to_string()
-            } else if second.is_empty() {
-                "/multiplayer/servers".to_string()
-            } else {
-                format!("/multiplayer/servers/{second}")
-            };
-            return open_route(
-                path,
-                (!query_part.is_empty()).then_some(query_part),
-            );
-        }
         "lab"
             if (first.is_empty()
                 || first == "seed-map"

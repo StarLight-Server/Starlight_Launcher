@@ -1336,7 +1336,7 @@ impl EndpointSelector {
         }
         state.generation += 1;
         state.failures.clear();
-        tracing::info!(authority = modrinth_cdn::HOST, epoch, generation = state.generation,
+        tracing::debug!(authority = modrinth_cdn::HOST, epoch, generation = state.generation,
             reason = EndpointReason::Selected.as_str(),
             preferred_ip = %state.selected.as_ref().unwrap().preferred.ip,
             throughput_bps = state.selected.as_ref().unwrap().speed, "Selected Modrinth endpoint");

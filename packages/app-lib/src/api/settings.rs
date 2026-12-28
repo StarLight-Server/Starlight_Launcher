@@ -14,10 +14,7 @@ pub use crate::state::documents::settings::{DangerousImport, SettingLayer};
 use crate::state::store::{Handle, atom};
 pub use crate::{
     State,
-    state::{
-        DownloadSourceMode, Hooks, MemorySettings, PrivacySettings, Settings,
-        WindowSize,
-    },
+    state::{DownloadSourceMode, Hooks, MemorySettings, Settings, WindowSize},
 };
 
 pub(crate) static SETTINGS_WRITE: tokio::sync::Mutex<()> =
@@ -92,10 +89,6 @@ pub(crate) async fn patch_with(
     }
     settings.telemetry = false;
     settings.telemetry_consent_version = current.telemetry_consent_version;
-    settings.discord_rpc = current.discord_rpc;
-    super::terracotta::validate_public_nodes(
-        &settings.terracotta_public_nodes,
-    )?;
     crate::util::download_dns::DownloadDnsResolver::with_doh(
         settings.doh_enabled,
     )?;
@@ -450,9 +443,6 @@ async fn refresh(state: &Arc<State>) {
     if let Err(error) = crate::set_log_level(&settings.log_level) {
         tracing::warn!(%error, "Keeping the previous log level");
     }
-    if let Err(error) = state.discord_rpc.clear_to_default(true).await {
-        tracing::debug!(target: "theseus::telemetry", %error, "Failed to apply Discord RPC state");
-    }
 }
 
 /// Every key of the settings with what each layer says about it.
@@ -529,52 +519,6 @@ pub async fn import(
     .await;
     refresh(&state).await;
     imported
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-pub async fn get_privacy() -> crate::Result<PrivacySettings> {
-    let state = State::get().await?;
-    let settings = Settings::get(&state.data).await?;
-    Ok(PrivacySettings {
-        telemetry: false,
-        discord_rpc: settings.discord_rpc,
-        consent_version: settings.telemetry_consent_version,
-    })
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-pub async fn set_privacy(
-    privacy: PrivacySettings,
-) -> crate::Result<PrivacySettings> {
-    let _guard = SETTINGS_WRITE.lock().await;
-    let state = State::get().await?;
-    let mut unit = atom(&state.data).await?;
-    let mut settings = Settings::load_in(&mut unit).await?;
-    settings.telemetry = false;
-    settings.discord_rpc = privacy.discord_rpc;
-    settings.telemetry_consent_version = privacy.consent_version;
-    settings.save_in(&mut unit).await?;
-    unit.commit().await?;
-
-    if let Err(error) = state.discord_rpc.clear_to_default(true).await {
-        tracing::debug!(target: "theseus::telemetry", %error, "Failed to apply Discord RPC state");
-    }
-    get_privacy().await
-}
-
-#[tracing::instrument(skip_all, level = "info")]
-pub async fn set_discord_rpc(enabled: bool) -> crate::Result<PrivacySettings> {
-    let _guard = SETTINGS_WRITE.lock().await;
-    let state = State::get().await?;
-    let mut unit = atom(&state.data).await?;
-    let mut settings = Settings::load_in(&mut unit).await?;
-    settings.discord_rpc = enabled;
-    settings.save_in(&mut unit).await?;
-    unit.commit().await?;
-    if let Err(error) = state.discord_rpc.clear_to_default(true).await {
-        tracing::debug!(target: "theseus::telemetry", %error, "Failed to apply Discord RPC state");
-    }
-    get_privacy().await
 }
 
 #[tracing::instrument(skip_all, level = "info")]

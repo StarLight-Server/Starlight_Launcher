@@ -31,6 +31,7 @@ export type SkinSitePlayer = {
 	headDataUrl?: string
 	skinDataUrl?: string
 	capeUrl?: string
+	elytraUrl?: string
 	model?: 'default' | 'slim'
 }
 export type SkinSitePlayersStatus = 'idle' | 'checking' | 'ready' | 'error'
@@ -332,6 +333,7 @@ async function buildPlayer(entry: {
 
 	const texture: SkinSitePlayerSkin = skinResult.payload ?? {}
 	base.capeUrl = texture.cape
+	base.elytraUrl = texture.elytra
 	if (!texture.skin) return base
 
 	try {

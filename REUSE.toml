@@ -487,11 +487,6 @@ SPDX-FileCopyrightText = "Respective server operators"
 SPDX-License-Identifier = "LicenseRef-Demo-Content"
 
 [[annotations]]
-path = "apps/app-frontend/demo/data/servers/**"
-SPDX-FileCopyrightText = ["Mojang Studios / Microsoft", "Fabric project contributors"]
-SPDX-License-Identifier = "LicenseRef-Demo-Content"
-
-[[annotations]]
 path = "apps/app-frontend/demo/assets/warden/**"
 SPDX-FileCopyrightText = "Mojang Studios / Microsoft"
 SPDX-License-Identifier = "LicenseRef-Minecraft-Resources"
@@ -1149,14 +1144,6 @@ path = [
   "apps/app-frontend/src/data/about/avatars/*.png",
 ]
 SPDX-FileCopyrightText = "Respective profile image authors"
-SPDX-License-Identifier = "LicenseRef-Third-Party-Assets"
-
-[[annotations]]
-path = [
-  "apps/app-frontend/src/assets/multiplayer/hongshi.png",
-  "apps/app-frontend/src/assets/multiplayer/terracotta.webp",
-]
-SPDX-FileCopyrightText = "Respective provider copyright holders"
 SPDX-License-Identifier = "LicenseRef-Third-Party-Assets"
 
 [[annotations]]

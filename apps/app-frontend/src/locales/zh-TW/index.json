@@ -573,7 +573,7 @@
     "message": "等寬字型"
   },
   "app.appearance-settings.fonts.mono-font-description": {
-    "message": "用於日誌、伺服器主控台等等寬內容。"
+    "message": "用於日誌等等寬內容。"
   },
   "app.appearance-settings.fonts.mono-preview-sample": {
     "message": "const x = () => 0; // 等寬"
@@ -5867,309 +5867,6 @@
   "app.minecraft.playing-as": {
     "message": "當前遊玩帳號："
   },
-  "app.multiplayer.back": {
-    "message": "返回"
-  },
-  "app.multiplayer.binary-not-found": {
-    "message": "未找到陶瓦聯機程序，請放置於："
-  },
-  "app.multiplayer.check-network": {
-    "message": "檢查網路連接"
-  },
-  "app.multiplayer.connecting": {
-    "message": "連線中..."
-  },
-  "app.multiplayer.copy-room-code": {
-    "message": "複製房間碼"
-  },
-  "app.multiplayer.disconnect": {
-    "message": "斷開連接"
-  },
-  "app.multiplayer.download-progress": {
-    "message": "下載進度"
-  },
-  "app.multiplayer.download-terracotta": {
-    "message": "下載陶瓦聯機"
-  },
-  "app.multiplayer.error.install": {
-    "message": "安裝錯誤"
-  },
-  "app.multiplayer.error.network": {
-    "message": "網路錯誤"
-  },
-  "app.multiplayer.error.os": {
-    "message": "系統錯誤"
-  },
-  "app.multiplayer.error.terracotta": {
-    "message": "陶瓦聯機錯誤"
-  },
-  "app.multiplayer.error.unknown": {
-    "message": "未知錯誤"
-  },
-  "app.multiplayer.export-error-report": {
-    "message": "匯出錯誤報告"
-  },
-  "app.multiplayer.extracting": {
-    "message": "正在解壓..."
-  },
-  "app.multiplayer.guest-label": {
-    "message": "訪客"
-  },
-  "app.multiplayer.hongshi.cached": {
-    "message": "（快取）"
-  },
-  "app.multiplayer.hongshi.cancel": {
-    "message": "取消"
-  },
-  "app.multiplayer.hongshi.closed": {
-    "message": "紅石聯機 2.1 房間已關閉。重新建立後會獲得新的聯機地址。"
-  },
-  "app.multiplayer.hongshi.create": {
-    "message": "建立公網房間"
-  },
-  "app.multiplayer.hongshi.creating": {
-    "message": "正在建立隧道..."
-  },
-  "app.multiplayer.hongshi.detected-port": {
-    "message": "{instance} — 埠 {port}"
-  },
-  "app.multiplayer.hongshi.error.invalid-port": {
-    "message": "請輸入 1 到 65535 之間的本地埠。"
-  },
-  "app.multiplayer.hongshi.error.kernel-exit": {
-    "message": "紅石聯機 2.1 核心意外退出，請重新建立房間或開啟日誌。"
-  },
-  "app.multiplayer.hongshi.error.kernel-output": {
-    "message": "紅石聯機 2.1 核心回傳了無效地址或輸出，請開啟日誌查看詳情。"
-  },
-  "app.multiplayer.hongshi.error.kernel-start": {
-    "message": "紅石聯機 2.1 核心未能建立房間，請重試或開啟日誌。"
-  },
-  "app.multiplayer.hongshi.error.node-list": {
-    "message": "無法取得中轉節點，請檢查網路並重新整理列表。"
-  },
-  "app.multiplayer.hongshi.error.node-unavailable": {
-    "message": "中轉節點未能建立房間，請重新整理節點列表或選擇其他節點。"
-  },
-  "app.multiplayer.hongshi.error.unknown": {
-    "message": "無法建立紅石聯機 2.1 房間，請重試或開啟日誌。"
-  },
-  "app.multiplayer.hongshi.local-port": {
-    "message": "本地 Minecraft 埠"
-  },
-  "app.multiplayer.hongshi.manual-port": {
-    "message": "手動輸入埠"
-  },
-  "app.multiplayer.hongshi.no-nodes": {
-    "message": "目前沒有已發布的中轉節點。請重新整理清單或輸入自訂中繼位址。"
-  },
-  "app.multiplayer.hongshi.node": {
-    "message": "中轉節點"
-  },
-  "app.multiplayer.hongshi.node-auto": {
-    "message": "自動優選 — 最低延遲"
-  },
-  "app.multiplayer.hongshi.node-custom": {
-    "message": "自訂中繼"
-  },
-  "app.multiplayer.hongshi.node-label": {
-    "message": "{name} — {latency} 毫秒{cached}"
-  },
-  "app.multiplayer.hongshi.open-logs": {
-    "message": "開啟紅石聯機 2.1 日誌"
-  },
-  "app.multiplayer.hongshi.port-changed": {
-    "message": "Minecraft 已開放新的區域網埠，請重啟隧道後再分享地址。"
-  },
-  "app.multiplayer.hongshi.port-hint": {
-    "message": "請先將世界開放至區域網。啟動器會自動檢測埠，外部啟動的遊戲也可手動填寫。"
-  },
-  "app.multiplayer.hongshi.public-address": {
-    "message": "公網地址"
-  },
-  "app.multiplayer.hongshi.public-address-hint": {
-    "message": "好友可直接在 Minecraft 中輸入此位址，無需紅石聯機 2.1。"
-  },
-  "app.multiplayer.hongshi.refresh-nodes": {
-    "message": "重新整理節點"
-  },
-  "app.multiplayer.hongshi.relay-address": {
-    "message": "中繼位址"
-  },
-  "app.multiplayer.hongshi.restart": {
-    "message": "重啟隧道"
-  },
-  "app.multiplayer.hongshi.selecting-node": {
-    "message": "正在選擇最佳中轉節點..."
-  },
-  "app.multiplayer.hongshi.unreachable": {
-    "message": "不可用"
-  },
-  "app.multiplayer.hongshi.unsupported": {
-    "message": "紅石聯機 2.1 暫不支援目前的作業系統或處理器架構。"
-  },
-  "app.multiplayer.host": {
-    "message": "創建房間"
-  },
-  "app.multiplayer.host-description": {
-    "message": "創建虛擬區域網路房間，讓好友直接連接到你的遊戲。"
-  },
-  "app.multiplayer.host-label": {
-    "message": "房主"
-  },
-  "app.multiplayer.installing": {
-    "message": "正在安裝..."
-  },
-  "app.multiplayer.join": {
-    "message": "加入房間"
-  },
-  "app.multiplayer.join-description": {
-    "message": "輸入房間碼加入好友的虛擬區域網路房間。"
-  },
-  "app.multiplayer.join-room": {
-    "message": "加入房間"
-  },
-  "app.multiplayer.lan-hint": {
-    "message": "請打開 Minecraft 進入世界，按 ESC → 對區域網路開放 → 選擇一個埠，陶瓦聯機會自動檢測。"
-  },
-  "app.multiplayer.loading": {
-    "message": "初始化中..."
-  },
-  "app.multiplayer.no-players": {
-    "message": "暫無玩家"
-  },
-  "app.multiplayer.not-running": {
-    "message": "聯機服務未運行。請創建房間或加入房間以開始聯機。"
-  },
-  "app.multiplayer.not-running-title": {
-    "message": "開始聯機會話"
-  },
-  "app.multiplayer.platform-info": {
-    "message": "當前平台：{platform}"
-  },
-  "app.multiplayer.player-name": {
-    "message": "玩家名"
-  },
-  "app.multiplayer.players": {
-    "message": "玩家"
-  },
-  "app.multiplayer.players-in-room": {
-    "message": "{count} 位玩家在房間中"
-  },
-  "app.multiplayer.powered-by-terracotta": {
-    "message": "由 Terracotta | 陶瓦聯機 強力驅動"
-  },
-  "app.multiplayer.provider.hongshi": {
-    "message": "紅石聯機 2.1"
-  },
-  "app.multiplayer.provider.terracotta": {
-    "message": "陶瓦聯機"
-  },
-  "app.multiplayer.retry": {
-    "message": "重試"
-  },
-  "app.multiplayer.room-code": {
-    "message": "房間碼"
-  },
-  "app.multiplayer.room-code-invalid": {
-    "message": "請輸入 U/XXXX-XXXX-XXXX-XXXX 格式的房間碼。"
-  },
-  "app.multiplayer.room-code-placeholder": {
-    "message": "例如 U/ABCD-EFGH-IJKL-MNOP"
-  },
-  "app.multiplayer.server-address": {
-    "message": "備用連接地址"
-  },
-  "app.multiplayer.share-code": {
-    "message": "將此代碼分享給好友："
-  },
-  "app.multiplayer.start-description": {
-    "message": "啟動聯機服務以創建房間或加入好友的房間。"
-  },
-  "app.multiplayer.start-hosting": {
-    "message": "創建房間"
-  },
-  "app.multiplayer.start-terracotta": {
-    "message": "啟動陶瓦聯機"
-  },
-  "app.multiplayer.status.downloading": {
-    "message": "下載中..."
-  },
-  "app.multiplayer.status.error": {
-    "message": "錯誤"
-  },
-  "app.multiplayer.status.fatal": {
-    "message": "嚴重錯誤"
-  },
-  "app.multiplayer.status.guest-connecting": {
-    "message": "正在加入..."
-  },
-  "app.multiplayer.status.guest-ready": {
-    "message": "已連接到房間"
-  },
-  "app.multiplayer.status.guest-starting": {
-    "message": "正在連接..."
-  },
-  "app.multiplayer.status.host-ready": {
-    "message": "房間已就緒"
-  },
-  "app.multiplayer.status.host-scanning": {
-    "message": "正在掃描..."
-  },
-  "app.multiplayer.status.host-starting": {
-    "message": "正在啟動主機..."
-  },
-  "app.multiplayer.status.idle": {
-    "message": "未連接"
-  },
-  "app.multiplayer.status.starting": {
-    "message": "啟動中..."
-  },
-  "app.multiplayer.status.waiting": {
-    "message": "等待中..."
-  },
-  "app.multiplayer.switch-warning": {
-    "message": "切換服務會斷開當前聯機會話，是否繼續？"
-  },
-  "app.multiplayer.tab.rooms": {
-    "message": "聯機房間"
-  },
-  "app.multiplayer.tab.servers": {
-    "message": "伺服器"
-  },
-  "app.multiplayer.terracotta.public-node-invalid": {
-    "message": "節點 URI 無效：{node}。請使用 http、https、tcp、tls、udp、ws 或 wss。"
-  },
-  "app.multiplayer.terracotta.public-nodes": {
-    "message": "陶瓦公共節點"
-  },
-  "app.multiplayer.terracotta.public-nodes-description": {
-    "message": "每行輸入一個節點 URI。變更將在下次建立或加入房間時生效。留空則僅使用陶瓦內建節點。"
-  },
-  "app.multiplayer.terracotta.public-nodes-placeholder": {
-    "message": "wss://center.node.1tmc.top"
-  },
-  "app.multiplayer.terracotta.public-nodes-saved": {
-    "message": "陶瓦公共節點已儲存"
-  },
-  "app.multiplayer.terracotta.save-public-nodes": {
-    "message": "儲存節點"
-  },
-  "app.multiplayer.terracotta.update": {
-    "message": "更新陶瓦聯機"
-  },
-  "app.multiplayer.terracotta.update-available": {
-    "message": "陶瓦聯機 {version} 已可安裝。"
-  },
-  "app.multiplayer.title": {
-    "message": "多人遊戲"
-  },
-  "app.multiplayer.unknown-player-role": {
-    "message": "未知身份"
-  },
-  "app.multiplayer.verifying": {
-    "message": "驗證中..."
-  },
   "app.navigation.create-instance": {
     "message": "建立新實例"
   },
@@ -6190,9 +5887,6 @@
   },
   "app.navigation.library": {
     "message": "實例庫"
-  },
-  "app.navigation.multiplayer": {
-    "message": "多人遊戲"
   },
   "app.navigation.skin-selector": {
     "message": "外觀選擇器"
@@ -6473,30 +6167,6 @@
   "app.oobe.welcome.title": {
     "message": "歡迎使用！"
   },
-  "app.privacy-consent.continue": {
-    "message": "儲存並繼續"
-  },
-  "app.privacy-consent.discord-rpc": {
-    "message": "Discord 活動狀態"
-  },
-  "app.privacy-consent.discord-rpc-description": {
-    "message": "Discord 執行時顯示你當前使用啟動器或遊玩的狀態。"
-  },
-  "app.privacy-consent.intro": {
-    "message": "選擇是否在 Discord 顯示你的啟動器活動。"
-  },
-  "app.privacy-consent.privacy-policy": {
-    "message": "閱讀隱私政策"
-  },
-  "app.privacy-consent.telemetry": {
-    "message": "允許匿名遙測"
-  },
-  "app.privacy-consent.telemetry-description": {
-    "message": "透過脫敏且限長的報告統計選擇加入的安裝量並排查啟動器錯誤。不會上傳完整 Minecraft 日誌或賬戶憑據。"
-  },
-  "app.privacy-consent.title": {
-    "message": "隱私與安全"
-  },
   "app.project.curseforge.unavailable-description": {
     "message": "這個 CurseForge 專案未傳回任何資料。"
   },
@@ -6556,18 +6226,6 @@
   },
   "app.project.mcarchive.versions": {
     "message": "版本"
-  },
-  "app.project.modpack-server.created-description": {
-    "message": "{name} 已就緒。請在多人遊戲中配置並啟動。"
-  },
-  "app.project.modpack-server.created-title": {
-    "message": "伺服器已建立"
-  },
-  "app.project.modpack-server.open": {
-    "message": "開啟伺服器"
-  },
-  "app.project.modpack-server.start": {
-    "message": "開服"
   },
   "app.project.open-in-mcmod": {
     "message": "在 MC 百科中打開"
@@ -6632,9 +6290,6 @@
   "app.project.versions.already-installed": {
     "message": "已安裝"
   },
-  "app.project.versions.start-server": {
-    "message": "開服"
-  },
   "app.resources.operation.dependency-analysis-failed": {
     "message": "依賴分析失敗，可能會導致實例運作不正常"
   },
@@ -6659,548 +6314,8 @@
   "app.server.search-instance": {
     "message": "搜尋實例"
   },
-  "app.servers.action.open-folder": {
-    "message": "開啟資料夾"
-  },
-  "app.servers.action.share": {
-    "message": "分享至公開網路"
-  },
-  "app.servers.action.start": {
-    "message": "啟動"
-  },
   "app.servers.action.stop": {
     "message": "停止"
-  },
-  "app.servers.card.port": {
-    "message": "連接埠 {port}"
-  },
-  "app.servers.card.type": {
-    "message": "{type} · {version}"
-  },
-  "app.servers.console.not-running": {
-    "message": "伺服器未執行"
-  },
-  "app.servers.count": {
-    "message": "{count, plural, =0 {還沒有伺服器} other {共 # 個伺服器}}"
-  },
-  "app.servers.create.title": {
-    "message": "建立伺服器"
-  },
-  "app.servers.detail.back": {
-    "message": "伺服器"
-  },
-  "app.servers.detail.console": {
-    "message": "主控台"
-  },
-  "app.servers.detail.files": {
-    "message": "檔案"
-  },
-  "app.servers.detail.not-found": {
-    "message": "該伺服器已不存在。"
-  },
-  "app.servers.detail.settings": {
-    "message": "設定"
-  },
-  "app.servers.empty.description": {
-    "message": "在啟動器中建立伺服器，與好友一起遊玩。"
-  },
-  "app.servers.empty.heading": {
-    "message": "還沒有伺服器"
-  },
-  "app.servers.eula.continue": {
-    "message": "繼續"
-  },
-  "app.servers.eula.decline": {
-    "message": "取消"
-  },
-  "app.servers.eula.description": {
-    "message": "繼續即表示同意 Minecraft 最終使用者授權條款 (EULA)。"
-  },
-  "app.servers.eula.title": {
-    "message": "Minecraft EULA"
-  },
-  "app.servers.files.busy-tooltip": {
-    "message": "停止伺服器後才能修改檔案"
-  },
-  "app.servers.files.save-as": {
-    "message": "另存為..."
-  },
-  "app.servers.icon.change": {
-    "message": "變更圖示"
-  },
-  "app.servers.icon.edit": {
-    "message": "編輯圖示"
-  },
-  "app.servers.icon.remove": {
-    "message": "移除圖示"
-  },
-  "app.servers.icon.select": {
-    "message": "選擇圖示"
-  },
-  "app.servers.loading": {
-    "message": "載入中"
-  },
-  "app.servers.modpack.background-hint": {
-    "message": "您可以關閉此視窗，下載將在背景持續進行。"
-  },
-  "app.servers.modpack.current-file": {
-    "message": "正在安裝 {file}"
-  },
-  "app.servers.modpack.done": {
-    "message": "安裝完成"
-  },
-  "app.servers.modpack.download-in-background": {
-    "message": "背景下載"
-  },
-  "app.servers.modpack.downloading": {
-    "message": "正在下載整合包檔案..."
-  },
-  "app.servers.modpack.first-run-crashed": {
-    "message": "伺服器在首次啟動時當機。請檢查所選 Java 版本是否相容，然後重試。"
-  },
-  "app.servers.modpack.preparing": {
-    "message": "正在準備伺服器..."
-  },
-  "app.servers.modpack.unsupported-loader-description": {
-    "message": "此整合包使用 {loader}，但 Starlight 目前僅支援原版、Fabric 與 Quilt 整合包伺服器端。{loader} 支援即將推出。"
-  },
-  "app.servers.modpack.unsupported-loader-title": {
-    "message": "{loader} 伺服器端暫不支援"
-  },
-  "app.servers.port.change": {
-    "message": "修改連接埠"
-  },
-  "app.servers.port.conflict-description": {
-    "message": "{process} 正在佔用此連接埠，伺服器無法啟動。建議修改伺服器連接埠，也可以強制結束佔用程序後再啟動。"
-  },
-  "app.servers.port.conflict-title": {
-    "message": "連接埠 {port} 已被佔用"
-  },
-  "app.servers.port.force-quit": {
-    "message": "強制結束佔用程序"
-  },
-  "app.servers.port.force-quit-failed": {
-    "message": "結束佔用連接埠的程序失敗"
-  },
-  "app.servers.port.recheck": {
-    "message": "重新偵測"
-  },
-  "app.servers.port.unknown-process": {
-    "message": "未知程序（PID {pid}）"
-  },
-  "app.servers.properties.field.accepts-transfers": {
-    "message": "接受玩家轉移"
-  },
-  "app.servers.properties.field.allow-end": {
-    "message": "允許終界"
-  },
-  "app.servers.properties.field.allow-flight": {
-    "message": "允許飛行"
-  },
-  "app.servers.properties.field.allow-nether": {
-    "message": "允許地獄"
-  },
-  "app.servers.properties.field.announce-player-achievements": {
-    "message": "廣播玩家成就"
-  },
-  "app.servers.properties.field.broadcast-console-to-ops": {
-    "message": "向管理員廣播主控台訊息"
-  },
-  "app.servers.properties.field.broadcast-rcon-to-ops": {
-    "message": "向管理員廣播 RCON 訊息"
-  },
-  "app.servers.properties.field.bug-report-link": {
-    "message": "Bug 回報連結"
-  },
-  "app.servers.properties.field.chat-spam-threshold-seconds": {
-    "message": "聊天洗版門檻（秒）"
-  },
-  "app.servers.properties.field.command-spam-threshold-seconds": {
-    "message": "指令洗版門檻（秒）"
-  },
-  "app.servers.properties.field.difficulty": {
-    "message": "難度"
-  },
-  "app.servers.properties.field.enable-code-of-conduct": {
-    "message": "啟用行為準則"
-  },
-  "app.servers.properties.field.enable-command-block": {
-    "message": "啟用指令方塊"
-  },
-  "app.servers.properties.field.enable-jmx-monitoring": {
-    "message": "啟用 JMX 監控"
-  },
-  "app.servers.properties.field.enable-lan": {
-    "message": "啟用區域網路"
-  },
-  "app.servers.properties.field.enable-query": {
-    "message": "啟用查詢"
-  },
-  "app.servers.properties.field.enable-rcon": {
-    "message": "啟用 RCON"
-  },
-  "app.servers.properties.field.enable-status": {
-    "message": "啟用伺服器狀態"
-  },
-  "app.servers.properties.field.enforce-secure-profile": {
-    "message": "強制安全設定檔"
-  },
-  "app.servers.properties.field.enforce-whitelist": {
-    "message": "強制白名單"
-  },
-  "app.servers.properties.field.entity-broadcast-range-percentage": {
-    "message": "實體廣播範圍百分比"
-  },
-  "app.servers.properties.field.force-gamemode": {
-    "message": "強制遊戲模式"
-  },
-  "app.servers.properties.field.function-permission-level": {
-    "message": "函式權限等級"
-  },
-  "app.servers.properties.field.gamemode": {
-    "message": "遊戲模式"
-  },
-  "app.servers.properties.field.generate-structures": {
-    "message": "生成結構"
-  },
-  "app.servers.properties.field.generator-settings": {
-    "message": "生成器設定"
-  },
-  "app.servers.properties.field.hardcore": {
-    "message": "核心模式"
-  },
-  "app.servers.properties.field.hide-online-players": {
-    "message": "隱藏線上玩家"
-  },
-  "app.servers.properties.field.initial-disabled-packs": {
-    "message": "初始停用的資料包"
-  },
-  "app.servers.properties.field.initial-enabled-packs": {
-    "message": "初始啟用的資料包"
-  },
-  "app.servers.properties.field.level-name": {
-    "message": "世界名稱"
-  },
-  "app.servers.properties.field.level-seed": {
-    "message": "世界種子"
-  },
-  "app.servers.properties.field.level-type": {
-    "message": "世界類型"
-  },
-  "app.servers.properties.field.log-ips": {
-    "message": "記錄 IP"
-  },
-  "app.servers.properties.field.management-server-allowed-origins": {
-    "message": "管理伺服器允許的來源"
-  },
-  "app.servers.properties.field.management-server-enabled": {
-    "message": "啟用管理伺服器"
-  },
-  "app.servers.properties.field.management-server-host": {
-    "message": "管理伺服器主機"
-  },
-  "app.servers.properties.field.management-server-port": {
-    "message": "管理伺服器連接埠"
-  },
-  "app.servers.properties.field.management-server-secret": {
-    "message": "管理伺服器金鑰"
-  },
-  "app.servers.properties.field.management-server-tls-enabled": {
-    "message": "管理伺服器啟用 TLS"
-  },
-  "app.servers.properties.field.management-server-tls-keystore": {
-    "message": "管理伺服器 TLS 金鑰儲存庫"
-  },
-  "app.servers.properties.field.management-server-tls-keystore-password": {
-    "message": "管理伺服器 TLS 金鑰儲存庫密碼"
-  },
-  "app.servers.properties.field.max-chained-neighbor-updates": {
-    "message": "最大連鎖鄰近更新次數"
-  },
-  "app.servers.properties.field.max-players": {
-    "message": "最大玩家數"
-  },
-  "app.servers.properties.field.max-tick-time": {
-    "message": "最大單 Tick 時間"
-  },
-  "app.servers.properties.field.max-world-size": {
-    "message": "最大世界大小"
-  },
-  "app.servers.properties.field.motd": {
-    "message": "伺服器標語（MOTD）"
-  },
-  "app.servers.properties.field.network-compression-threshold": {
-    "message": "網路壓縮門檻"
-  },
-  "app.servers.properties.field.online-mode": {
-    "message": "正版驗證"
-  },
-  "app.servers.properties.field.op-permission-level": {
-    "message": "管理員權限等級"
-  },
-  "app.servers.properties.field.pause-when-empty-seconds": {
-    "message": "空服暫停（秒）"
-  },
-  "app.servers.properties.field.player-idle-timeout": {
-    "message": "玩家閒置逾時"
-  },
-  "app.servers.properties.field.prevent-proxy-connections": {
-    "message": "禁止代理連線"
-  },
-  "app.servers.properties.field.pvp": {
-    "message": "玩家對戰（PvP）"
-  },
-  "app.servers.properties.field.query.port": {
-    "message": "查詢連接埠"
-  },
-  "app.servers.properties.field.rate-limit": {
-    "message": "頻率限制"
-  },
-  "app.servers.properties.field.rcon.password": {
-    "message": "RCON 密碼"
-  },
-  "app.servers.properties.field.rcon.port": {
-    "message": "RCON 連接埠"
-  },
-  "app.servers.properties.field.region-file-compression": {
-    "message": "區域檔案壓縮方式"
-  },
-  "app.servers.properties.field.require-resource-pack": {
-    "message": "強制資源包"
-  },
-  "app.servers.properties.field.resource-pack": {
-    "message": "資源包"
-  },
-  "app.servers.properties.field.resource-pack-id": {
-    "message": "資源包 ID"
-  },
-  "app.servers.properties.field.resource-pack-prompt": {
-    "message": "資源包提示"
-  },
-  "app.servers.properties.field.resource-pack-sha1": {
-    "message": "資源包 SHA-1"
-  },
-  "app.servers.properties.field.server-ip": {
-    "message": "伺服器 IP"
-  },
-  "app.servers.properties.field.server-port": {
-    "message": "伺服器連接埠"
-  },
-  "app.servers.properties.field.simulation-distance": {
-    "message": "模擬距離"
-  },
-  "app.servers.properties.field.spawn-animals": {
-    "message": "生成動物"
-  },
-  "app.servers.properties.field.spawn-monsters": {
-    "message": "生成怪物"
-  },
-  "app.servers.properties.field.spawn-npcs": {
-    "message": "生成 NPC"
-  },
-  "app.servers.properties.field.spawn-protection": {
-    "message": "重生點保護範圍"
-  },
-  "app.servers.properties.field.status-heartbeat-interval": {
-    "message": "狀態心跳間隔"
-  },
-  "app.servers.properties.field.sync-chunk-writes": {
-    "message": "同步區塊寫入"
-  },
-  "app.servers.properties.field.text-filtering-config": {
-    "message": "文字過濾設定"
-  },
-  "app.servers.properties.field.text-filtering-version": {
-    "message": "文字過濾版本"
-  },
-  "app.servers.properties.field.use-native-transport": {
-    "message": "使用原生傳輸"
-  },
-  "app.servers.properties.field.view-distance": {
-    "message": "繪製距離"
-  },
-  "app.servers.properties.field.white-list": {
-    "message": "白名單"
-  },
-  "app.servers.properties.load-failed": {
-    "message": "載入伺服器設定失敗。"
-  },
-  "app.servers.properties.missing": {
-    "message": "啟動一次伺服器即可產生此檔案。"
-  },
-  "app.servers.properties.mode.form": {
-    "message": "表單"
-  },
-  "app.servers.properties.mode.text": {
-    "message": "文字"
-  },
-  "app.servers.properties.section.advanced": {
-    "message": "進階"
-  },
-  "app.servers.properties.section.content": {
-    "message": "資源與內容"
-  },
-  "app.servers.properties.section.gameplay": {
-    "message": "遊戲玩法"
-  },
-  "app.servers.properties.section.network": {
-    "message": "網路與安全"
-  },
-  "app.servers.properties.section.others": {
-    "message": "其他"
-  },
-  "app.servers.properties.section.world": {
-    "message": "世界"
-  },
-  "app.servers.properties.title": {
-    "message": "伺服器屬性"
-  },
-  "app.servers.refresh": {
-    "message": "重新整理"
-  },
-  "app.servers.settings.cancel": {
-    "message": "取消"
-  },
-  "app.servers.settings.config": {
-    "message": "設定檔"
-  },
-  "app.servers.settings.delete": {
-    "message": "刪除伺服器"
-  },
-  "app.servers.settings.delete-confirm": {
-    "message": "刪除 {name} 及其所有檔案？此操作無法復原。"
-  },
-  "app.servers.settings.delete-hint": {
-    "message": "永久刪除該伺服器及其所有檔案。"
-  },
-  "app.servers.settings.delete-proceed": {
-    "message": "刪除"
-  },
-  "app.servers.settings.general": {
-    "message": "一般"
-  },
-  "app.servers.settings.icon": {
-    "message": "圖示"
-  },
-  "app.servers.settings.java": {
-    "message": "Java"
-  },
-  "app.servers.settings.jvm-args": {
-    "message": "JVM 參數"
-  },
-  "app.servers.settings.jvm-args-hint": {
-    "message": "以空格分隔的參數，例如 -XX:+UseG1GC"
-  },
-  "app.servers.settings.memory": {
-    "message": "記憶體"
-  },
-  "app.servers.settings.name": {
-    "message": "伺服器名稱"
-  },
-  "app.servers.settings.running-hint": {
-    "message": "您的變更在下次啟動伺服器後才會生效。"
-  },
-  "app.servers.settings.running-title": {
-    "message": "伺服器執行中"
-  },
-  "app.servers.settings.save": {
-    "message": "儲存變更"
-  },
-  "app.servers.settings.saved": {
-    "message": "伺服器設定已儲存"
-  },
-  "app.servers.status.crashed": {
-    "message": "已崩潰"
-  },
-  "app.servers.status.downloading": {
-    "message": "下載中"
-  },
-  "app.servers.status.eula-pending": {
-    "message": "待同意 EULA"
-  },
-  "app.servers.status.running": {
-    "message": "執行中"
-  },
-  "app.servers.status.starting": {
-    "message": "啟動中"
-  },
-  "app.servers.type.fabric": {
-    "message": "Fabric"
-  },
-  "app.servers.type.forge": {
-    "message": "Forge"
-  },
-  "app.servers.type.paper": {
-    "message": "Paper"
-  },
-  "app.servers.type.vanilla": {
-    "message": "原版"
-  },
-  "app.servers.wizard.background-hint": {
-    "message": "您可以關閉此視窗，下載將在背景繼續進行。"
-  },
-  "app.servers.wizard.configure-title": {
-    "message": "設定"
-  },
-  "app.servers.wizard.done": {
-    "message": "伺服器已就緒"
-  },
-  "app.servers.wizard.download-in-background": {
-    "message": "背景下載"
-  },
-  "app.servers.wizard.downloading": {
-    "message": "正在下載伺服器端檔案…"
-  },
-  "app.servers.wizard.eula-wait": {
-    "message": "等待確認 EULA"
-  },
-  "app.servers.wizard.failed": {
-    "message": "建立失敗"
-  },
-  "app.servers.wizard.finish": {
-    "message": "完成"
-  },
-  "app.servers.wizard.first-run": {
-    "message": "正在首次啟動…"
-  },
-  "app.servers.wizard.game-version": {
-    "message": "遊戲版本"
-  },
-  "app.servers.wizard.install-title": {
-    "message": "安裝"
-  },
-  "app.servers.wizard.loader-version": {
-    "message": "載入器版本"
-  },
-  "app.servers.wizard.log": {
-    "message": "輸出"
-  },
-  "app.servers.wizard.memory-value": {
-    "message": "{value} MB"
-  },
-  "app.servers.wizard.name": {
-    "message": "伺服器名稱"
-  },
-  "app.servers.wizard.name-placeholder": {
-    "message": "生存服"
-  },
-  "app.servers.wizard.next": {
-    "message": "下一步"
-  },
-  "app.servers.wizard.retry": {
-    "message": "重試"
-  },
-  "app.servers.wizard.setup-title": {
-    "message": "設定"
-  },
-  "app.servers.wizard.show-snapshots": {
-    "message": "顯示快照版本"
-  },
-  "app.servers.wizard.type-heading": {
-    "message": "選擇伺服器端類型"
-  },
-  "app.servers.wizard.type-title": {
-    "message": "伺服器端類型"
   },
   "app.settings.about.afdian": {
     "message": "在愛發電贊助"
@@ -7246,9 +6361,6 @@
   },
   "app.settings.about.preview-minecraft-crash-modal": {
     "message": "預覽 Minecraft 崩潰窗口"
-  },
-  "app.settings.about.preview-privacy-consent-modal": {
-    "message": "預覽隱私與安全彈窗"
   },
   "app.settings.about.product-title": {
     "message": "關於 {productName}"
@@ -7582,12 +6694,6 @@
   },
   "app.settings.privacy.data-handling": {
     "message": "遙測使用隨機安裝標識。錯誤上下文離開裝置前會經過脫敏和長度限制。關閉遙測會立即清空待傳送報告。"
-  },
-  "app.settings.privacy.discord-rpc": {
-    "message": "Discord 活動狀態"
-  },
-  "app.settings.privacy.discord-rpc-description": {
-    "message": "在 Discord 中顯示你當前使用啟動器或遊玩的狀態。"
   },
   "app.settings.privacy.section-title": {
     "message": "隱私與資料分享"
@@ -8004,7 +7110,7 @@
     "message": "啟動與例項預設值"
   },
   "app.settings.tabs.network-multiplayer": {
-    "message": "網路與多人遊戲"
+    "message": "驗證與代理"
   },
   "app.settings.tabs.privacy-data": {
     "message": "隱私與資料共享"
@@ -8292,13 +7398,88 @@
     "message": "請登入"
   },
   "app.skins.skin-site-account.description": {
-    "message": "在下方選擇皮膚後，可直接套用到 {player}。"
+    "message": "管理 {player} 的材質。繪製時僅在本機預覽，點選套用後才會上傳。"
   },
   "app.skins.skin-site-account.mojang-description": {
     "message": "{player} 是正版 Minecraft 玩家，其皮膚仍由正版帳號服務管理。"
   },
   "app.skins.skin-site-account.title": {
     "message": "StarLight 皮膚站玩家"
+  },
+  "app.skins.starlight.again": {
+    "message": "重試"
+  },
+  "app.skins.starlight.apply": {
+    "message": "套用至 {player}"
+  },
+  "app.skins.starlight.brush": {
+    "message": "畫筆"
+  },
+  "app.skins.starlight.classic": {
+    "message": "寬手臂"
+  },
+  "app.skins.starlight.color": {
+    "message": "畫筆顏色"
+  },
+  "app.skins.starlight.empty": {
+    "message": "未設定"
+  },
+  "app.skins.starlight.equipped": {
+    "message": "使用中"
+  },
+  "app.skins.starlight.erase": {
+    "message": "橡皮擦"
+  },
+  "app.skins.starlight.export-png": {
+    "message": "儲存 PNG"
+  },
+  "app.skins.starlight.failed": {
+    "message": "皮膚載入失敗。"
+  },
+  "app.skins.starlight.hint": {
+    "message": "在貼圖上繪製，拖曳左側模型查看效果。"
+  },
+  "app.skins.starlight.import-png": {
+    "message": "匯入 PNG"
+  },
+  "app.skins.starlight.leave": {
+    "message": "離開後會遺失所有角色尚未套用的皮膚草稿，確定離開嗎？"
+  },
+  "app.skins.starlight.manage": {
+    "message": "材質管理"
+  },
+  "app.skins.starlight.paint": {
+    "message": "繪製皮膚"
+  },
+  "app.skins.starlight.pick": {
+    "message": "取色"
+  },
+  "app.skins.starlight.preview": {
+    "message": "預覽中 · 尚未套用"
+  },
+  "app.skins.starlight.read-only": {
+    "message": "目前角色為唯讀，無法變更材質。"
+  },
+  "app.skins.starlight.redo": {
+    "message": "重做"
+  },
+  "app.skins.starlight.remove-confirm": {
+    "message": "確定移除 {player} 的{texture}嗎？"
+  },
+  "app.skins.starlight.reset": {
+    "message": "重設"
+  },
+  "app.skins.starlight.slim": {
+    "message": "細手臂"
+  },
+  "app.skins.starlight.template": {
+    "message": "尚未設定皮膚，目前預覽的是繪製範本。"
+  },
+  "app.skins.starlight.title": {
+    "message": "StarLight 皮膚管理"
+  },
+  "app.skins.starlight.undo": {
+    "message": "復原"
   },
   "app.skins.tabs.default": {
     "message": "官方皮膚"

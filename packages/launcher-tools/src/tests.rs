@@ -189,7 +189,10 @@ fn every_definition_has_a_unique_name_valid_schema_and_typed_dispatch() {
             .unwrap_or_else(|error| panic!("{}: {error}", entry.name));
         }
     }
-    assert_eq!(names.len(), 266);
+    assert!(!names.iter().any(|name| name.starts_with("multiplayer_")));
+    assert!(!names.contains("server_create"));
+    assert!(names.contains("instance_join_server"));
+    assert_eq!(names.len(), 235);
 }
 
 #[test]
@@ -208,7 +211,7 @@ fn scheduling_metadata_preserves_the_reviewed_contract() {
     let fingerprint = text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
     });
-    assert_eq!(fingerprint, 0x8df95b6d41264777);
+    assert_eq!(fingerprint, 0xea38d7d1d7b7bde1);
 }
 
 #[test]

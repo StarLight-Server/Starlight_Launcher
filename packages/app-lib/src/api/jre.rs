@@ -393,11 +393,9 @@ pub async fn remove_installed_java_version(path: String) -> crate::Result<()> {
     )
     .await?
     {
-        if !state.process_manager.get_all().is_empty()
-            || !crate::api::servers::running_server_ids().is_empty()
-        {
+        if !state.process_manager.get_all().is_empty() {
             return Err(crate::ErrorKind::InputError(
-                "Stop running Minecraft games and servers before uninstalling a managed Java runtime.".into(),
+                "Stop running Minecraft games before uninstalling a managed Java runtime.".into(),
             ).into());
         }
         io::remove_dir_all(install_root).await?;

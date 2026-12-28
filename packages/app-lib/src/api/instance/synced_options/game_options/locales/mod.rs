@@ -85,7 +85,7 @@ struct Candidate {
 
 pub(crate) fn queue_game_locale_index() {
     if let Some(state) = State::get_if_initialized() {
-        tracing::info!(
+        tracing::debug!(
             started = state.game_locale_indexer.started.load(Ordering::Acquire),
             "Game setting locales: indexing queued"
         );
@@ -105,7 +105,7 @@ pub(crate) fn start_game_locale_indexer(state: Arc<State>) {
     {
         return;
     }
-    tracing::info!("Game setting locales: indexer started");
+    tracing::debug!("Game setting locales: indexer started");
     state.game_locale_indexer.notify.notify_one();
     tokio::spawn(async move {
         loop {
@@ -115,7 +115,7 @@ pub(crate) fn start_game_locale_indexer(state: Arc<State>) {
             if let Err(error) = index_installed_sources(&state).await {
                 tracing::warn!(%error, "Game setting locales: indexing failed");
             }
-            tracing::info!(
+            tracing::debug!(
                 elapsed_ms = started.elapsed().as_millis(),
                 "Game setting locales: indexing pass finished"
             );
@@ -225,7 +225,7 @@ async fn cached_archive(
 #[tracing::instrument(skip_all, level = "info", err)]
 async fn index_installed_sources(state: &State) -> crate::Result<()> {
     let mut instances = crate::state::list_instances(&state.pool).await?;
-    tracing::info!(
+    tracing::debug!(
         instances = instances.len(),
         "Game setting locales: indexing installed instances"
     );
@@ -234,7 +234,7 @@ async fn index_installed_sources(state: &State) -> crate::Result<()> {
     let mut resolver = origins::OriginResolver::default();
     for metadata in instances {
         if super::super::sync_files_are_protected(&metadata) {
-            tracing::info!(
+            tracing::debug!(
                 instance_id = metadata.instance.id,
                 "Game setting locales: skipping protected instance"
             );
@@ -270,7 +270,7 @@ async fn index_installed_sources(state: &State) -> crate::Result<()> {
                 continue;
             }
         };
-        tracing::info!(instance_id = metadata.instance.id, %snapshot_id, game_version = snapshot.game_version,
+        tracing::debug!(instance_id = metadata.instance.id, %snapshot_id, game_version = snapshot.game_version,
             mods = snapshot.mods.len(),
             "Game setting locales: snapshot loaded");
         resolver
@@ -293,7 +293,7 @@ async fn index_installed_sources(state: &State) -> crate::Result<()> {
             .await?;
         }
         unit.commit().await?;
-        tracing::info!(
+        tracing::debug!(
             instance_id = metadata.instance.id,
             options = keys.len(),
             "Game setting locales: observations recorded"
@@ -305,7 +305,7 @@ async fn index_installed_sources(state: &State) -> crate::Result<()> {
         });
     }
     let rows = storage::load(&state.data, None).await?;
-    tracing::info!(
+    tracing::debug!(
         candidates = candidates.len(),
         rows = rows.len(),
         resolved = rows.iter().filter(|row| row.origin.is_some()).count(),
@@ -379,7 +379,7 @@ async fn index_installed_sources(state: &State) -> crate::Result<()> {
             unresolved += 1;
         }
     }
-    tracing::info!(
+    tracing::debug!(
         pinned,
         unresolved,
         "Game setting locales: origin resolution finished"
@@ -414,7 +414,7 @@ pub async fn get_game_setting_locale_labels(
     option_ids: Vec<String>,
     refresh_sources: bool,
 ) -> crate::Result<GameSettingLocaleLabels> {
-    tracing::info!("Game setting locales: label request received");
+    tracing::debug!("Game setting locales: label request received");
     if option_ids.len() > 16_384 {
         return Err(input_error("Too many requested game-setting labels"));
     }
@@ -439,7 +439,7 @@ pub async fn get_game_setting_locale_labels(
     }
     let scope = instance_id.unwrap_or("");
     let mut rows = storage::load(&state.data, Some(scope)).await?;
-    tracing::info!(
+    tracing::debug!(
         scope,
         rows = rows.len(),
         resolved = rows.iter().filter(|row| row.origin.is_some()).count(),
@@ -459,7 +459,7 @@ pub async fn get_game_setting_locale_labels(
             }
         }
     }
-    tracing::info!(
+    tracing::debug!(
         rows = rows.len(),
         resolved = rows.iter().filter(|row| row.origin.is_some()).count(),
         "Game setting locales: origins selected including fallbacks"
@@ -531,7 +531,7 @@ pub async fn get_game_setting_locale_labels(
                 translations.extend(selected.clone());
             }
             bundle.deprecated.apply(&mut translations);
-            tracing::info!(%dictionary_id, %locale, translations = translations.len(),
+            tracing::debug!(%dictionary_id, %locale, translations = translations.len(),
                 "Game setting locales: dictionary loaded");
             dictionaries.insert(dictionary_id.clone(), translations);
         }
@@ -590,7 +590,7 @@ pub async fn get_game_setting_locale_labels(
         .filter(|id| !result.settings.contains_key(*id))
         .collect();
     missing.sort();
-    tracing::info!(
+    tracing::debug!(
         returned = result.settings.len(),
         ?missing,
         ?missing_origins,

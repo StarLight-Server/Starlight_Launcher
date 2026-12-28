@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::super::{business_error, reviewed, servers};
+use super::super::{business_error, reviewed};
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use launcher_tools::ToolError;
@@ -192,18 +192,8 @@ pub(in super::super) async fn root(
                 .await
                 .map_err(business_error)?
         }
-        "server" => {
-            let info = servers::info(id).await?;
-            if write {
-                servers::require_stopped(&info)?;
-            }
-            PathBuf::from(info.path)
-        }
         _ => {
-            return Err(ToolError::new(
-                "invalid_target",
-                "Use instance or server",
-            ));
+            return Err(ToolError::new("invalid_target", "Use an instance"));
         }
     };
     let metadata = tokio::fs::symlink_metadata(&path).await.map_err(error)?;

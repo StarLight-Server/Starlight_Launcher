@@ -235,7 +235,6 @@ type AppSettings = {
     default_window_title: string
 
     telemetry: boolean
-    discord_rpc: boolean
     developer_mode: boolean
 
     oobe_completed_steps: string[]

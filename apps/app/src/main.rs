@@ -66,7 +66,7 @@ static PROCESS_STARTED: OnceLock<Instant> = OnceLock::new();
 
 fn startup_phase(phase: &'static str) {
     if let Some(started) = PROCESS_STARTED.get() {
-        tracing::info!(
+        tracing::debug!(
             phase,
             elapsed_ms = started.elapsed().as_millis() as u64,
             "Startup timing"
@@ -346,7 +346,7 @@ async fn initialize_state(
 ) -> api::Result<Option<theseus::state::DirectoryMoveWarning>> {
     startup_phase("initialize_received");
     if let Some(timing) = frontend_timing {
-        tracing::info!(
+        tracing::debug!(
             navigation_start_unix_ms = timing.navigation_start_unix_ms,
             document_response_start_ms = ?timing.document_response_start_ms,
             document_response_end_ms = ?timing.document_response_end_ms,
@@ -358,11 +358,11 @@ async fn initialize_state(
             "Webview startup timing (offsets from navigation start)"
         );
     }
-    tracing::info!("Initializing app event state...");
+    tracing::debug!("Initializing app event state...");
     theseus::EventState::init(app.clone()).await?;
     startup_phase("event_state_initialized");
 
-    tracing::info!("Initializing app state...");
+    tracing::debug!("Initializing app state...");
     let dialog_app = app.clone();
     let picker =
         move |conflict| legacy_instances::choose(&dialog_app, conflict);
@@ -463,14 +463,8 @@ async fn initialize_state(
         .allow_directory(state.directories.caches_dir().join("icons"), true)?;
     app.asset_protocol_scope()
         .allow_directory(state.directories.instances_dir(), true)?;
-    app.asset_protocol_scope()
-        .allow_directory(state.directories.servers_dir(), true)?;
     app.fs_scope()
         .allow_directory(state.directories.instances_dir(), true)?;
-    app.asset_protocol_scope()
-        .allow_directory(state.directories.servers_dir(), true)?;
-    app.fs_scope()
-        .allow_directory(state.directories.servers_dir(), true)?;
 
     startup_phase("initialize_completed");
     Ok(state.directory_move_warning().cloned())
@@ -613,17 +607,6 @@ async fn backup_app_db_for_update(
     Ok(())
 }
 
-#[tracing::instrument(skip_all, level = "info")]
-#[tauri::command]
-async fn set_discord_activity(activity: String) -> api::Result<()> {
-    let state = State::get().await?;
-    state
-        .discord_rpc
-        .set_launcher_activity(&activity, true)
-        .await?;
-    Ok(())
-}
-
 // Should be call once Vue has mounted the app
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
@@ -649,7 +632,12 @@ fn show_window(app: tauri::AppHandle) {
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 fn frontend_ready() {
-    startup_phase("frontend_first_initialized_frame_reported");
+    if let Some(started) = PROCESS_STARTED.get() {
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "Starlight Launcher ready"
+        );
+    }
     State::mark_frontend_ready();
 }
 
@@ -861,18 +849,12 @@ fn run_exit_steps(app: &tauri::AppHandle) {
             exit_barrier::SKIN_FLUSH_TIMEOUT.as_secs()
         ),
     }
-    // L0 quiesces while the services and servers stop, so its exit window
-    // overlaps steps 3 and 4.
+    // L0 quiesces while MCP services stop.
     theseus::scheduler::l0::request_exit();
     let l0_exit_by = std::time::Instant::now()
         + theseus::scheduler::l0::executor::EXIT_WINDOW;
     tauri::async_runtime::block_on(async {
         let services = async {
-            if let Err(error) = theseus::multiplayer::shutdown().await {
-                tracing::warn!(
-                    "Failed to stop multiplayer services before exit: {error}"
-                );
-            }
             api::mcp::shutdown(app).await;
             api::observability_mcp::shutdown(app).await;
         };
@@ -881,12 +863,6 @@ fn run_exit_steps(app: &tauri::AppHandle) {
             .is_err()
         {
             tracing::warn!("Services did not stop within the exit soft window");
-        }
-        let killed = theseus::servers::shutdown_all().await;
-        if killed > 0 {
-            tracing::info!(
-                "Killed {killed} dedicated server process(es) after the shutdown budget"
-            );
         }
         if let Some(state) = State::get_if_initialized() {
             state.shutdown().await;
@@ -984,14 +960,6 @@ fn raise_file_descriptor_limit() {
 // if Tauri app is called with arguments, then those arguments will be treated as commands
 // ie: deep links or filepaths for .mrpacks
 fn main() {
-    let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().as_deref()
-        == Some(std::ffi::OsStr::new(theseus::hongshi::KERNEL_ARGUMENT))
-    {
-        std::process::exit(theseus::hongshi::run_embedded_kernel(
-            &arguments.collect::<Vec<_>>(),
-        ));
-    }
     let _ = PROCESS_STARTED.set(Instant::now());
     #[cfg(windows)]
     if let Err(error) = std::env::current_exe()
@@ -1100,7 +1068,10 @@ fn main() {
     );
 
     tracing::info!(
-        "Initialized tracing subscriber. Loading Starlight Launcher!"
+        version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
+        arch = std::env::consts::ARCH,
+        "Starting Starlight Launcher"
     );
 
     let mut builder = tauri::Builder::default()
@@ -1295,11 +1266,8 @@ fn main() {
         .plugin(api::files::init())
         .plugin(api::fonts::init())
         .plugin(api::worlds::init())
-        .plugin(api::terracotta::init())
-        .plugin(api::multiplayer::init())
         .plugin(api::theme_pack::init())
         .manage(api::files::StudioWatchers::default())
-        .plugin(api::servers::init())
         .manage(PendingUpdateData::default())
         .manage(UpdateMethod::detect())
         .invoke_handler(tauri::generate_handler![
@@ -1311,7 +1279,6 @@ fn main() {
             get_update_preferences,
             set_update_preferences,
             backup_app_db_for_update,
-            set_discord_activity,
             is_dev,
             portable::is_portable_mode,
             are_updates_enabled,
@@ -1337,7 +1304,7 @@ fn main() {
             macos::traffic_lights::update_traffic_lights_anchor,
         ]);
 
-    tracing::info!("Initializing app...");
+    tracing::debug!("Initializing app...");
     startup_phase("tauri_build_started");
     let app = builder.build(tauri_context);
 

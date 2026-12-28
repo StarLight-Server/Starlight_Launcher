@@ -5,9 +5,7 @@
 //! the migrations leave, the round trip of every column the record carries, and
 //! the upgrades that rewrite a stored settings row.
 
-use crate::state::settings::{
-    DownloadSourceMode, HomeLayout, Settings, default_terracotta_public_nodes,
-};
+use crate::state::settings::{DownloadSourceMode, HomeLayout, Settings};
 use crate::state::store::Handle;
 
 fn handle_of(pool: &sqlx::SqlitePool) -> Handle {
@@ -498,29 +496,6 @@ async fn fonts_default_to_none_and_round_trip_in_a_fresh_database() {
 
     let cleared = Settings::get(&handle).await.unwrap();
     assert_eq!(cleared.mono_font, None);
-}
-
-#[tokio::test]
-async fn terracotta_public_nodes_default_and_empty_list_round_trip() {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .unwrap();
-    sqlx::migrate!().run(&pool).await.unwrap();
-    let handle = Handle::new(pool.clone());
-
-    let mut settings = Settings::get(&handle).await.unwrap();
-    assert_eq!(
-        settings.terracotta_public_nodes,
-        default_terracotta_public_nodes()
-    );
-
-    settings.terracotta_public_nodes.clear();
-    settings.update(&handle).await.unwrap();
-
-    let reloaded = Settings::get(&handle).await.unwrap();
-    assert!(reloaded.terracotta_public_nodes.is_empty());
 }
 
 #[tokio::test]

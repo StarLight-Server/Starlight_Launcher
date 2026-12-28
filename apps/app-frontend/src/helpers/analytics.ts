@@ -110,7 +110,7 @@ export const trackEvent = <E extends AnalyticsEvent>(
     ...args: OptionalArgs<AnalyticsEventMap[E]>
 ) => {
     if (optedIn && debugEnabled) {
-        console.debug('[Axolotl telemetry disabled]', eventName, args[0])
+        console.debug('[Starlight Launcher telemetry disabled]', eventName, args[0])
     }
     const observabilityEvent = OBSERVABILITY_EVENTS[eventName]
     if (observabilityEvent !== undefined) {

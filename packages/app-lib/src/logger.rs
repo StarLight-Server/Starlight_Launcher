@@ -76,7 +76,7 @@ fn log_level_directives_for(level: &str, observability: bool) -> String {
     };
     let theseus_level = if observability { span_level } else { level };
     format!(
-        "theseus={theseus_level},theseus_gui={span_level},launcher_observability=info"
+        "theseus={theseus_level},theseus_gui={theseus_level},launcher_observability=info"
     )
 }
 
@@ -182,6 +182,8 @@ struct RotatingLogState {
     bytes_written: u64,
     max_files: usize,
     max_age: std::time::Duration,
+    last_info: String,
+    repeats: u32,
 }
 
 impl RotatingLogWriter {
@@ -205,6 +207,8 @@ impl RotatingLogWriter {
             bytes_written,
             max_files: max_files.max(1),
             max_age,
+            last_info: String::new(),
+            repeats: 0,
         };
         let writer = Self {
             state: std::sync::Arc::new(std::sync::Mutex::new(state)),
@@ -224,13 +228,30 @@ impl RotatingLogWriter {
         let mut state = self.state.lock().map_err(|_| {
             std::io::Error::other("launcher log writer lock poisoned")
         })?;
-        state.write_event(buffer, max_file_bytes)
+        // Compare the complete target, span context, message and fields, omitting
+        // only the RFC 3339 timestamp. Never coalesce warnings or stack traces.
+        let info = single_line_info(buffer);
+        if info == Some(state.last_info.as_str()) {
+            state.repeats = state.repeats.saturating_add(1);
+            if state.repeats >= 100 {
+                state.flush_repeats(self.normal_max_bytes)?;
+            }
+            return Ok(());
+        }
+        state.flush_repeats(self.normal_max_bytes)?;
+        state.write_event(buffer, max_file_bytes)?;
+        state.last_info.clear();
+        if let Some(info) = info {
+            state.last_info.push_str(info);
+        }
+        Ok(())
     }
 
     fn flush(&self) -> std::io::Result<()> {
         let mut state = self.state.lock().map_err(|_| {
             std::io::Error::other("launcher log writer lock poisoned")
         })?;
+        state.flush_repeats(self.normal_max_bytes)?;
         std::io::Write::flush(&mut state.file)
     }
 
@@ -251,7 +272,37 @@ impl RotatingLogWriter {
     }
 }
 
+fn single_line_info(buffer: &[u8]) -> Option<&str> {
+    if buffer.len() > 4096 {
+        return None;
+    }
+    let line = std::str::from_utf8(buffer)
+        .ok()?
+        .trim_end_matches(['\r', '\n']);
+    let (timestamp, rest) = line.split_once(' ')?;
+    let message = rest.trim_start().strip_prefix("INFO ")?;
+    if message.is_empty() || message.contains(['\r', '\n']) {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(timestamp).ok()?;
+    Some(message)
+}
+
 impl RotatingLogState {
+    fn flush_repeats(&mut self, max_bytes: u64) -> std::io::Result<()> {
+        if self.repeats == 0 {
+            return Ok(());
+        }
+        let summary = format!(
+            "{}  INFO Starlight Launcher: previous message repeated count={}\n",
+            chrono::Local::now().to_rfc3339(),
+            self.repeats
+        );
+        self.write_event(summary.as_bytes(), max_bytes)?;
+        self.repeats = 0;
+        Ok(())
+    }
+
     fn write_event(
         &mut self,
         buffer: &[u8],
@@ -1230,6 +1281,61 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_info_events_are_summarized_without_hiding_diagnostics() {
+        use tracing_subscriber::prelude::*;
+        let dir = tempfile::tempdir().unwrap();
+        let writer = RotatingLogWriter::new(
+            dir.path().to_path_buf(),
+            "session_test".into(),
+            10_000,
+            30_000,
+            5,
+            LAUNCHER_LOG_MAX_AGE,
+        )
+        .unwrap();
+        let subscriber = tracing_subscriber::registry().with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_timer(
+                    tracing_subscriber::fmt::time::ChronoLocal::rfc_3339(),
+                )
+                .with_writer(writer.clone()),
+        );
+        tracing::subscriber::with_default(subscriber, || {
+            for id in [1, 1, 1, 2] {
+                tracing::info!(id, "checking file");
+            }
+            for _ in 0..2 {
+                tracing::warn!("warning detail");
+            }
+            for _ in 0..2 {
+                tracing::error!("failure\nstack trace");
+            }
+            for _ in 0..2 {
+                tracing::debug!("debug detail");
+            }
+            for _ in 0..2 {
+                tracing::info!("first line\nsecond line");
+            }
+            for _ in 0..2 {
+                tracing::info!("last event");
+            }
+        });
+        writer.flush().unwrap();
+        writer.flush().unwrap();
+        let log = std::fs::read_to_string(dir.path().join("session_test.log"))
+            .unwrap();
+        assert_eq!(log.matches("checking file").count(), 2);
+        assert_eq!(log.matches("repeated count=2").count(), 1);
+        assert_eq!(log.matches("warning detail").count(), 2);
+        assert_eq!(log.matches("failure\nstack trace").count(), 2);
+        assert_eq!(log.matches("debug detail").count(), 2);
+        assert_eq!(log.matches("first line\nsecond line").count(), 2);
+        assert_eq!(log.matches("last event").count(), 1);
+        assert_eq!(log.matches("repeated count=1").count(), 1);
+    }
+
+    #[test]
     fn launcher_logs_rotate_by_size_and_keep_only_recent_files() {
         let directory = tempfile::tempdir().unwrap();
         let writer = RotatingLogWriter::new(
@@ -1572,7 +1678,7 @@ mod tests {
     fn observability_keeps_domain_spans_at_info() {
         assert_eq!(
             log_level_directives_for("warn", false),
-            "theseus=warn,theseus_gui=info,launcher_observability=info"
+            "theseus=warn,theseus_gui=warn,launcher_observability=info"
         );
         assert_eq!(
             log_level_directives_for("warn", true),
@@ -1623,6 +1729,7 @@ fn launcher_log_writer(app_identifier: &str) -> Option<RotatingLogWriter> {
 /// as it did before export existed.
 pub struct LoggerGuard {
     observability: Option<crate::observability::ObservabilityGuard>,
+    writer: Option<RotatingLogWriter>,
 }
 
 impl LoggerGuard {
@@ -1630,15 +1737,19 @@ impl LoggerGuard {
     /// nothing to flush; never panics.
     #[must_use]
     pub fn flush(&self, timeout: std::time::Duration) -> bool {
+        let written = self.writer.as_ref().is_none_or(|w| w.flush().is_ok());
         match &self.observability {
-            Some(guard) => guard.flush(timeout),
-            None => true,
+            Some(guard) => guard.flush(timeout) && written,
+            None => written,
         }
     }
 }
 
 impl Drop for LoggerGuard {
     fn drop(&mut self) {
+        if let Some(writer) = &self.writer {
+            let _ = writer.flush();
+        }
         if let Some(guard) = &self.observability {
             guard.shutdown();
         }
@@ -1766,13 +1877,14 @@ pub fn start_logger(app_identifier: &str) -> Option<LoggerGuard> {
 
     // Retention degrades by age (30 minutes / 2 hours), so a coarse periodic
     // sweep is enough; rotating on size does not need to trigger one.
-    if let Some(prune_writer) = writer {
+    if let Some(prune_writer) = writer.clone() {
         std::thread::Builder::new()
             .name("launcher-log-prune".to_string())
             .spawn(move || {
                 // Let the shell begin creating its window before scanning history.
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 loop {
+                    let _ = prune_writer.flush();
                     prune_writer.cleanup_old_logs();
                     prune_writer.prune_old_logs();
                     std::thread::sleep(LAUNCHER_LOG_PRUNE_INTERVAL);
@@ -1781,5 +1893,8 @@ pub fn start_logger(app_identifier: &str) -> Option<LoggerGuard> {
             .ok();
     }
 
-    Some(LoggerGuard { observability })
+    Some(LoggerGuard {
+        observability,
+        writer,
+    })
 }

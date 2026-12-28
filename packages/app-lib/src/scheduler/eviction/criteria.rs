@@ -15,7 +15,7 @@
 //!
 //! L1 is narrowed to data objects and handle-free services. Three services
 //! are candidates, each only under a stated condition; the process manager
-//! and Discord RPC are excluded because they hold external handles. The log
+//! is excluded because it holds external handles. The log
 //! ring buffer is the only object that meets every criterion unconditionally.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,27 +152,16 @@ pub const CANDIDATES: [Assessment; 3] = [
     },
 ];
 
-pub const EXCLUDED: [Assessment; 2] = [
-    Assessment {
-        name: "ProcessManager",
-        path: "packages/app-lib/src/state/process.rs",
-        criteria: Criteria {
-            c1a_no_external_handle: false,
-            c3_no_open_contract: false,
-            ..Criteria::ALL
-        },
-        condition: Some("owns the game child processes"),
+pub const EXCLUDED: [Assessment; 1] = [Assessment {
+    name: "ProcessManager",
+    path: "packages/app-lib/src/state/process.rs",
+    criteria: Criteria {
+        c1a_no_external_handle: false,
+        c3_no_open_contract: false,
+        ..Criteria::ALL
     },
-    Assessment {
-        name: "discord_rpc",
-        path: "packages/app-lib/src/state/discord.rs",
-        criteria: Criteria {
-            c1a_no_external_handle: false,
-            ..Criteria::ALL
-        },
-        condition: Some("owns an IPC client connected to Discord"),
-    },
-];
+    condition: Some("owns the game child processes"),
+}];
 
 #[cfg(test)]
 mod tests {
@@ -206,7 +195,7 @@ mod tests {
     #[test]
     fn handle_holders_are_excluded() {
         let names: Vec<_> = EXCLUDED.iter().map(|item| item.name).collect();
-        assert_eq!(names, ["ProcessManager", "discord_rpc"]);
+        assert_eq!(names, ["ProcessManager"]);
         for item in EXCLUDED {
             assert!(!item.criteria.c1a_no_external_handle);
             assert!(!item.criteria.swappable(), "{}", item.name);

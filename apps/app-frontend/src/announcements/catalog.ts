@@ -33,6 +33,44 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta2',
+		version: '1.1.0-beta2',
+		publishedAt: '2026-12-28',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta2',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta2',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'Paint StarLight skins with a brush, eraser and color picker. Undo or redo edits, save a PNG or apply the skin to your character.',
+					'zh-CN': '星光皮肤页新增画笔、橡皮擦和取色器。编辑时可撤销或重做，完成后可导出 PNG 或直接应用到角色。',
+				},
+				{
+					'en-US': 'Administrators can toggle mandatory updates for individual launcher releases.',
+					'zh-CN': '管理员可为单个启动器版本开启或关闭强制更新。',
+				},
+			],
+			changed: [
+				{
+					'en-US': 'Launcher logs now group consecutive identical single-line info messages.',
+					'zh-CN': '启动器日志会合并连续重复的单行普通信息，方便查找其他记录。',
+				},
+			],
+			removed: [
+				{
+					'en-US': 'Removed Discord Rich Presence and its startup prompt.',
+					'zh-CN': '移除 Discord 活动状态同步及启动时的隐私设置弹窗。',
+				},
+				{
+					'en-US': 'Removed the built-in multiplayer rooms and local server management tools.',
+					'zh-CN': '移除启动器内置的联机房间和本地服务器管理工具。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta1',
 		version: '1.1.0-beta1',
 		publishedAt: '2026-12-27',
@@ -451,7 +489,23 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 						'Skin Station (Yggdrasil) no longer forces traffic through the Fallen proxy when starting.',
 					'zh-CN': '皮肤站(Yggdrasil)启动时不再强制走Fallen代理。',
 				},
+				{
+					'en-US':
+						'Improved hosted modpack network diagnostics with underlying error causes, request stages and timing, original and final addresses, connection details, and CDN request IDs. Credentials and signed URL parameters are redacted.',
+					'zh-CN':
+						'完善整合包网络错误日志，记录底层原因、失败阶段与耗时、原始及最终地址、连接信息和 CDN 请求编号，并隐藏登录凭据及链接中的敏感参数。',
+				},
+				{
+					'en-US':
+						'Restored the StarLight CDN download routing and AutoModSync compatibility fixes released in 1.0.2-beta17 but missing from subsequent releases. Verified local Mods are reused and externally managed files are preserved.',
+					'zh-CN':
+						'补回 1.0.2-beta17 已发布、但后续版本遗漏的 StarLight CDN 下载线路与 AutoModSync 兼容修复，复用已校验的本地 Mod，并保留外部管理的文件。',
+				},
 			],
+		},
+		notes: {
+			'en-US': 'Beta release based on 1.0.3, retaining its fixes and the linked-instance loader improvements from 1.0.2-beta18.',
+			'zh-CN': '本测试版基于 1.0.3，保留其修复以及 1.0.2-beta18 的关联实例加载器改进。',
 		},
 	},
 	{

@@ -16,7 +16,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/Lab.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -25,7 +24,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabSkinEditor.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Skin editor' }],
-            discordActivity: 'Editing a skin...',
         },
     },
     {
@@ -34,7 +32,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabStronghold.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Stronghold locator' }],
-            discordActivity: 'Locating a stronghold...',
         },
     },
     {
@@ -43,7 +40,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabGradientText.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Gradient text generator' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -52,7 +48,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabRecipeGenerator.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Recipe generator' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -61,7 +56,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabSeedMap.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Seed map' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -70,7 +64,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabSchematicPreview.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Schematic workshop' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -79,7 +72,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabModTranslation.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Mod translation' }],
-            discordActivity: 'Messing with labs...',
         },
     },
     {
@@ -88,7 +80,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabCommandGenerator.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Command generator' }],
-            discordActivity: 'Generating a command...',
         },
     },
     {
@@ -97,7 +88,6 @@ export const labRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/LabBannerDesigner.vue'),
         meta: {
             breadcrumb: [{ name: 'Lab', link: '/lab' }, { name: 'Banner designer' }],
-            discordActivity: 'Designing a banner...',
         },
     },
 ]

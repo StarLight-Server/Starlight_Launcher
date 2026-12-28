@@ -238,7 +238,7 @@ pub fn cleanup_stale_partial_downloads(directories: Vec<PathBuf>) {
             }
         }
         if removed > 0 {
-            tracing::info!(removed, "Removed stale partial download files");
+            tracing::debug!(removed, "Removed stale partial download files");
         }
     });
 }

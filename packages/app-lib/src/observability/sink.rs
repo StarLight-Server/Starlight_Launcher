@@ -24,7 +24,7 @@ use opentelemetry_sdk::trace::SdkTracer;
 use parking_lot::Mutex;
 
 /// Target attached to every exported structured event.
-const EVENT_TARGET: &str = "axolotl.observability";
+const EVENT_TARGET: &str = "starlight.observability";
 
 pub(crate) struct OtlpSink {
     logger: Option<SdkLogger>,

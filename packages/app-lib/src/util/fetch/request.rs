@@ -992,7 +992,7 @@ async fn fetch_advanced_inner(
                             .get(FETCH_EO_CACHE_STATUS)
                             .and_then(|value| value.to_str().ok())
                             .unwrap_or(FETCH_UNKNOWN);
-                        tracing::info!(
+                        tracing::debug!(
                             mirror_status = "cache_hit",
                             request_target,
                             source = route_source.as_str(),
@@ -1034,7 +1034,7 @@ async fn fetch_advanced_inner(
                                 if modrinth_request_kind == Some(FETCH_CDN)
                                     && downloaded >= next_progress_log
                                 {
-                                    tracing::info!(
+                                    tracing::debug!(
                                         request_target,
                                         source = route_source.as_str(),
                                         attempt,

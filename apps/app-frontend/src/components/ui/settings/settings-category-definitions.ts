@@ -129,7 +129,7 @@ export const settingsCategoryDefinitions: SettingsCategoryDefinition[] = [
         id: 'network-multiplayer',
         name: defineMessage({
             id: 'app.settings.tabs.network-multiplayer',
-            defaultMessage: 'Network & multiplayer',
+            defaultMessage: 'Authentication & proxy',
         }),
         group: 'game',
     },

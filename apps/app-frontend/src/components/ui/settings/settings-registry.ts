@@ -86,8 +86,8 @@ const categoryContent: Record<SettingsCategoryId, Pick<SettingsCategory, 'icon' 
         content: defineAsyncComponent(() => import('./NetworkConnectionSettings.vue')),
     },
     'network-multiplayer': {
-        icon: UsersIcon,
-        content: defineAsyncComponent(() => import('./NetworkMultiplayerSettings.vue')),
+        icon: GlobeIcon,
+        content: defineAsyncComponent(() => import('./AuthProxySettings.vue')),
     },
     'storage-backups': {
         icon: ArchiveIcon,

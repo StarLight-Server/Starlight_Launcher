@@ -165,7 +165,8 @@ const messages = defineMessages({
 
 const props = withDefaults(
     defineProps<{
-        textureSrc: string
+        textureSrc: string | HTMLCanvasElement
+        textureRevision?: number
         capeSrc?: string
         variant?: 'SLIM' | 'CLASSIC' | 'UNKNOWN'
         nametag?: string
@@ -324,6 +325,7 @@ const armorConfig = defineModel<ArmorPreviewConfig>('armorConfig', {
 const { isModelLoaded, isTextureLoaded, modelCenter, modelSize, scene } = useSkinPreviewScene({
     selectedModelSrc,
     textureSrc: toRef(props, 'textureSrc'),
+    textureRevision: toRef(props, 'textureRevision'),
     capeSrc: toRef(props, 'capeSrc'),
     initializeAnimations,
     cleanupAnimationState,

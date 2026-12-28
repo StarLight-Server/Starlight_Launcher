@@ -177,7 +177,6 @@ impl LightweightMode {
                     .to_string(),
             );
         }
-        let idle = state.running_processes == 0;
         drop(state);
         // Keep the native, webview-free host for the process lifetime once
         // created. Rapid restores must not remove the tray's last window.
@@ -201,7 +200,7 @@ impl LightweightMode {
             }
             return Err(error);
         }
-        schedule_lightweight_maintenance(app.clone(), idle);
+        schedule_lightweight_maintenance(app.clone());
         schedule_tray_menu_update(app, TrayChange::Presentation);
         Ok(())
     }
@@ -395,16 +394,9 @@ pub fn opened_url_command(url: tauri::Url) -> Option<String> {
     Some(url.into())
 }
 
-/// Runs the post-enter maintenance work off the caller's thread: stop idle
-/// multiplayer tunnels, then trim the launcher's working set once the
-/// destroyed webview's processes had a moment to exit.
-fn schedule_lightweight_maintenance(app: AppHandle, idle: bool) {
+/// Trim the working set once the destroyed webview has had time to exit.
+fn schedule_lightweight_maintenance(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        if idle && let Err(error) = theseus::multiplayer::stop().await {
-            tracing::debug!(
-                "Failed to stop multiplayer tunnels entering lightweight mode: {error}"
-            );
-        }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         // A restore may already have started during the grace period. Never
         // page out a live or rebuilding WebView, even on a rapid tray click.

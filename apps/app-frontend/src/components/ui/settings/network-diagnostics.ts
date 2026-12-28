@@ -116,15 +116,13 @@ export function useNetworkDiagnostics() {
         if (busy.value) return
         const run = ++generation
         const testMode = mode.value
-        const targets = target ? [target] : networkTargets.map(({ id }) => id)
-        targets.forEach((id) => {
-            probes.value[id].state = 'queued'
-        })
-        // One transfer at a time avoids having probes compete for the user's bandwidth.
-        for (const id of targets) {
-            if (run !== generation) break
-            await probe(id, run, testMode)
-        }
+        if (target) return probe(target, run, testMode)
+
+        // Keep the download sample separate from the API latency measurements.
+        probes.value.modrinth_cdn.state = 'queued'
+        const apis = networkTargets.filter(({ id }) => id !== 'modrinth_cdn')
+        await Promise.all(apis.map(({ id }) => probe(id, run, testMode)))
+        await probe('modrinth_cdn', run, testMode)
     }
 
     function stop() {

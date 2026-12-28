@@ -159,9 +159,6 @@ vi.mock('@/providers/server-install', async () => {
 vi.mock('@/components/browse/BrowseInstanceSelector.vue', () => ({
     default: { render: () => null },
 }))
-vi.mock('@/components/multiplayer/servers/modpack/CreateModpackServerModal.vue', () => ({
-    default: { render: () => null },
-}))
 vi.mock('@/components/ui/InstanceIndicator.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/components/ui/ContextMenu.vue', () => ({ default: { render: () => null } }))
 vi.mock('@/pages/project/UpgradeProjectReturnBar.vue', () => ({ default: { render: () => null } }))

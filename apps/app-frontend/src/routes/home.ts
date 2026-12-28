@@ -12,7 +12,6 @@ export const homeRoutes: RouteRecordRaw[] = [
         component: () => import('@/pages/Index.vue'),
         meta: {
             breadcrumb: [{ name: 'Home' }],
-            discordActivity: 'Idling...',
         },
     },
 ]
