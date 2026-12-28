@@ -61,20 +61,15 @@ jobs:
   compile:
     name: Compile macOS (${{ matrix.target }})
     needs: resources
+    # Use independent Intel hosts so Apple Silicon runner capacity cannot block a release.
+    runs-on: macos-26-intel
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-26
-            target: aarch64-apple-darwin
-            jobs: '2'
-          - runner: macos-26-intel
-            target: x86_64-apple-darwin
-            jobs: '4'
-    runs-on: ${{ matrix.runner }}
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     env:
       TARGET: ${{ matrix.target }}
-      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      CARGO_BUILD_JOBS: '4'
       AXOLOTL_BUILD_RESOURCES: ${{ github.workspace }}/target/build-resources
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -87,14 +82,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - name: Use the repository toolchain on a native runner
+      - name: Install the target on the Intel host
         run: |
           set -euo pipefail
           toolchain="$(sed -n 's/^channel = "\([0-9.]*\)"$/\1/p' rust-toolchain.toml)"
           [[ "$toolchain" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt
           rustup target add "$TARGET" --toolchain "$toolchain"
-          rustc -vV | grep -Fx "host: $TARGET"
+          rustc -vV | grep -Fx 'host: x86_64-apple-darwin'
           # Keep room for full LTO and swap on the hosted runner.
           if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
             active="$(rustup show active-toolchain | cut -d' ' -f1)"
@@ -107,16 +102,31 @@ jobs:
           fi
           df -h .
       - uses: ./.github/actions/setup-desktop-native
+      - name: Check the target linker before the full build
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-apple-darwin) arch=arm64 ;;
+            x86_64-apple-darwin) arch=x86_64 ;;
+            *) exit 1 ;;
+          esac
+          probe="$RUNNER_TEMP/target-check"
+          printf 'fn main() {}\n' | rustc --target "$TARGET" -C link-arg=-fuse-ld=lld -o "$probe" -
+          lipo "$probe" -verify_arch "$arch"
+          echo "MACOS_SLICE=$arch" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-resources
           path: target/build-resources
       - run: node scripts/axolotl/set-version.mjs "$RELEASE_TAG"
-      - name: Compile the native application with full LTO
+      - name: Compile the target application with full LTO
         env:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-        run: node scripts/axolotl/build-desktop.mjs --profile release --target "$TARGET"
+        run: |
+          set -euo pipefail
+          node scripts/axolotl/build-desktop.mjs --profile release --target "$TARGET"
+          lipo "target/$TARGET/release/Starlight Launcher" -verify_arch "$MACOS_SLICE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-${{ matrix.target }}
