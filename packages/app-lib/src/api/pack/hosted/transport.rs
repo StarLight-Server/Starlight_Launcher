@@ -339,6 +339,7 @@ pub(super) async fn response_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::http::client_builder;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tracing::instrument::WithSubscriber;
@@ -381,7 +382,7 @@ mod tests {
             tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        let client = Client::builder().no_proxy().build().unwrap();
+        let client = client_builder().no_proxy().build().unwrap();
         let logs = LogBuffer::default();
         let error = metadata_request(
             &client,
@@ -440,7 +441,7 @@ mod tests {
                 socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
-        let client = Client::builder().no_proxy().build().unwrap();
+        let client = client_builder().no_proxy().build().unwrap();
         let logs = LogBuffer::default();
         let response = metadata_request(
             &client,
@@ -500,7 +501,7 @@ mod tests {
                 socket.write_all(response.as_bytes()).await.unwrap();
             });
             let logs = LogBuffer::default();
-            let client = Client::builder().no_proxy().build().unwrap();
+            let client = client_builder().no_proxy().build().unwrap();
             let error = async {
                 let response = metadata_request(
                     &client,
@@ -546,7 +547,7 @@ mod tests {
             let (_socket, _) = listener.accept().await.unwrap();
             tokio::time::sleep(Duration::from_millis(500)).await;
         });
-        let client = Client::builder()
+        let client = client_builder()
             .no_proxy()
             .read_timeout(Duration::from_millis(50))
             .build()
@@ -642,7 +643,7 @@ mod tests {
                 }
                 requests
             });
-            let client = Client::builder().no_proxy().build().unwrap();
+            let client = client_builder().no_proxy().build().unwrap();
             let auth = "Bearer test-secret-never-display";
             let response =
                 metadata_request(&client, &format!("{base}/default"), auth)
@@ -697,7 +698,7 @@ mod tests {
                 );
                 socket.write_all(response.as_bytes()).await.unwrap();
             });
-            let client = Client::builder().no_proxy().build().unwrap();
+            let client = client_builder().no_proxy().build().unwrap();
             let auth = "Bearer test-secret-never-display";
             let response = metadata_request(
                 &client,

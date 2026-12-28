@@ -219,6 +219,7 @@ pub(super) async fn resolve_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::http::client_builder;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn discover_redirect(
@@ -264,7 +265,7 @@ mod tests {
     }
 
     fn client() -> reqwest::Client {
-        reqwest::Client::builder()
+        client_builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -511,7 +512,7 @@ mod tests {
         let route = official_route(&base, ResourceClass::Other);
         let authority = super::super::url_authority(&base).unwrap();
         super::super::record_authority_h2_failure_for(&authority, route.proxy);
-        let h2_only = reqwest::Client::builder()
+        let h2_only = client_builder()
             .no_proxy()
             .http2_prior_knowledge()
             .redirect(reqwest::redirect::Policy::none())
