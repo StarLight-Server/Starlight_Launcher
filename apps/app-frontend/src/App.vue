@@ -1131,7 +1131,7 @@ const messages = defineMessages({
     directoryMoveIncompleteBody: {
         id: 'app.directory-move.incomplete.body',
         defaultMessage:
-            'The launcher could not find {folders} in {source}. It is now using {destination}.',
+            'The launcher could not find or access {folders} in {source}. It is now using {destination}.',
     },
     updateInstalledToastTitle: {
         id: 'app.update.complete-toast.title',

@@ -184,6 +184,7 @@ const floatingControlsRight = computed(
 const floatingControlsStyle = computed(() => ({
     bottom: floatingControlsBottom.value,
     right: floatingControlsRight.value,
+    marginLeft: `calc(${pageContext.floatingActionBarOffsets?.left.value ?? '0px'} + 1rem)`,
 }))
 
 /*
@@ -454,7 +455,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
     <div class="home-floating-controls" :style="floatingControlsStyle">
         <button
             v-if="!isMinimal"
-            class="home-floating-action"
+            class="home-floating-action px-3 text-sm font-semibold"
             type="button"
             @click="switchStandardHome"
         >
@@ -474,7 +475,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
                 v-if="dashboardEditing"
                 v-tooltip="formatMessage(messages.resetWidgetLayout)"
                 type="button"
-                class="home-floating-action"
+                class="home-floating-action w-8 p-0"
                 :aria-label="formatMessage(messages.resetWidgetLayout)"
                 @click="resetDashboardConfig"
             >
@@ -487,7 +488,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
                     )
                 "
                 type="button"
-                class="home-floating-action"
+                class="home-floating-action w-8 p-0"
                 :class="{ 'is-active': dashboardEditing }"
                 :aria-label="
                     formatMessage(
@@ -525,14 +526,13 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
                     <MoveIcon />
                 </span>
             </button>
-            <span class="home-floating-divider" aria-hidden="true" />
         </template>
         <template v-else-if="isMinimal">
             <button
                 ref="minimalCustomizeButton"
                 v-tooltip="formatMessage(messages.customizeMinimal)"
                 type="button"
-                class="home-floating-action home-minimal-customize"
+                class="home-floating-action home-minimal-customize w-8 p-0"
                 :class="{ 'is-active': minimalCustomizerOpen }"
                 :aria-label="formatMessage(messages.customizeMinimal)"
                 :aria-expanded="minimalCustomizerOpen"
@@ -540,7 +540,6 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
             >
                 <PaletteIcon />
             </button>
-            <span class="home-floating-divider" aria-hidden="true" />
         </template>
         <button
             v-tooltip="
@@ -549,7 +548,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
             type="button"
             role="switch"
             class="home-layout-switch"
-            :class="{ 'is-minimal': isMinimal }"
+            :class="{ 'is-minimal': isMinimal, 'has-divider': isMinimal || showDashboard }"
             :disabled="switchingLayout"
             :aria-checked="isMinimal"
             :aria-label="formatMessage(messages.homeLayoutToggle)"
@@ -596,13 +595,14 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
     position: fixed;
     z-index: 40;
     display: flex;
-    height: 2.5rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 0.125rem;
-    padding: 0.25rem;
+    padding: calc(0.25rem - 1px) 0.25rem;
     box-sizing: border-box;
     border: 1px solid var(--color-divider);
-    border-radius: 9999px;
+    border-radius: 1.25rem;
     background: var(--surface-3);
     box-shadow:
         var(--shadow-button),
@@ -612,11 +612,11 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
 
 .home-floating-action {
     display: flex;
-    width: 2rem;
+    flex: none;
     height: 2rem;
     align-items: center;
     justify-content: center;
-    padding: 0;
+    white-space: nowrap;
     border: 0;
     border-radius: 9999px;
     background: transparent;
@@ -656,14 +656,12 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
 
 /* While editing, adding a widget is the main action: a labelled accent pill. */
 .home-floating-action.home-floating-add {
-    width: auto;
     gap: 0.375rem;
     padding: 0 0.875rem 0 0.625rem;
     background: var(--color-brand);
     color: var(--color-accent-contrast);
     font-size: 0.8125rem;
     font-weight: 700;
-    white-space: nowrap;
 }
 
 .home-floating-action.home-floating-add:hover {
@@ -672,11 +670,17 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
     filter: brightness(var(--hover-brightness));
 }
 
-.home-floating-divider {
+.home-layout-switch.has-divider {
+    margin-left: 0.5rem;
+}
+
+.home-layout-switch.has-divider::before {
+    position: absolute;
+    left: -0.3125rem;
     width: 1px;
     height: 1.25rem;
-    margin: 0 0.125rem;
     background: var(--color-divider);
+    content: '';
 }
 
 .home-layout-switch {
@@ -684,7 +688,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
     display: grid;
     grid-template-columns: repeat(2, 2rem);
     align-items: center;
-    /* width: 4.25rem; */ /* closes #210 */
+    flex: none;
     height: 2rem;
     margin: 0;
     padding: 0;

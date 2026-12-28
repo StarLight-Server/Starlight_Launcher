@@ -33,6 +33,33 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta3',
+		version: '1.1.0-beta3',
+		publishedAt: '2026-12-29',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta3',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta3',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'Home toolbar and skin preview buttons now keep their labels on one line and move to the next row when space is limited.',
+					'zh-CN': '修复首页工具栏和皮肤预览区按钮文字挤成多行的问题。空间不足时，整个按钮会移到下一行。',
+				},
+				{
+					'en-US':
+						'When moving the game library, the launcher now skips the old cache folder if access is denied and tells you which folders were left behind.',
+					'zh-CN': '迁移游戏库时，若无权访问旧缓存目录，启动器会跳过该目录，并提示哪些目录未迁移。',
+				},
+				{
+					'en-US': 'Fixed a crash that could occur on the first skin site login after startup.',
+					'zh-CN': '修复启动后首次登录皮肤站时可能崩溃的问题。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta2',
 		version: '1.1.0-beta2',
 		publishedAt: '2026-12-28',

@@ -237,6 +237,20 @@ impl MovePath {
     }
 }
 
+fn can_skip_unreadable_cache(source: &Path, error: &crate::Error) -> bool {
+    // Only skip the old cache root. A denied destination or a failure inside
+    // an otherwise readable tree must still stop the move before files move.
+    source.file_name() == Some(CACHES_FOLDER_NAME.as_ref())
+        && matches!(
+            error.raw.as_ref(),
+            crate::ErrorKind::IOError(crate::util::io::IOError::IOPathError {
+                source: cause,
+                path,
+            }) if cause.kind() == std::io::ErrorKind::PermissionDenied
+                && Path::new(path) == source
+        )
+}
+
 async fn collect_directory_move_paths(
     source: &Path,
     destination: &Path,
@@ -660,15 +674,24 @@ impl DirectoryInfo {
                 let mut missing_folders = Vec::new();
 
                 for &dir in MOVE_DIRS {
-                    if !collect_directory_move_paths(
-                        &prev_dir.join(dir),
+                    let source = prev_dir.join(dir);
+                    match collect_directory_move_paths(
+                        &source,
                         &move_dir.join(dir),
                         &mut paths,
                         &mut total_size,
                     )
-                    .await?
+                    .await
                     {
-                        missing_folders.push(dir);
+                        Ok(true) => {}
+                        Ok(false) => missing_folders.push(dir),
+                        Err(error)
+                            if can_skip_unreadable_cache(&source, &error) =>
+                        {
+                            tracing::warn!(%error, "Leaving inaccessible cache in the old storage directory");
+                            missing_folders.push(dir);
+                        }
+                        Err(error) => return Err(error),
                     }
                     emit_loading(
                         &loader_bar_id,
@@ -923,8 +946,8 @@ impl DirectoryInfo {
 #[cfg(test)]
 mod directory_move_tests {
     use super::{
-        collect_directory_move_paths, prepare_directory_move,
-        prepare_move_destination,
+        can_skip_unreadable_cache, collect_directory_move_paths,
+        prepare_directory_move, prepare_move_destination,
     };
 
     #[tokio::test]
@@ -1008,6 +1031,36 @@ mod directory_move_tests {
             tokio::fs::read(destination).await.unwrap(),
             b"existing data"
         );
+    }
+
+    #[test]
+    fn only_access_denied_on_the_old_cache_root_is_skippable() {
+        use std::io::ErrorKind;
+        use std::path::Path;
+        let cache = Path::new("old/caches");
+        let denied = |path: &Path| {
+            crate::util::io::IOError::with_path(
+                ErrorKind::PermissionDenied.into(),
+                path,
+            )
+            .into()
+        };
+        assert!(can_skip_unreadable_cache(cache, &denied(cache)));
+        for path in ["new/caches", "old/caches/content-store"] {
+            assert!(!can_skip_unreadable_cache(
+                cache,
+                &denied(Path::new(path))
+            ));
+        }
+        for path in ["old/profiles", "old/meta"] {
+            let path = Path::new(path);
+            assert!(!can_skip_unreadable_cache(path, &denied(path)));
+        }
+        let error = crate::util::io::IOError::with_path(
+            ErrorKind::InvalidData.into(),
+            cache,
+        );
+        assert!(!can_skip_unreadable_cache(cache, &error.into()));
     }
 
     #[tokio::test]

@@ -1390,7 +1390,7 @@ watch(offline, () => {
         :nametag-font-family="nametagFontFamily"
     />
     <div v-else-if="hasCurrentProfile || isAccountLoading" class="skin-layout box-border min-h-full p-4">
-        <div class="sticky top-6 self-start p-2 pt-0">
+        <div class="sticky top-6 ml-5 self-start p-2 pt-0">
             <h1 class="m-0 text-2xl font-bold flex items-center gap-2">
                 {{ formatMessage(messages.skinSelectorTitle) }}
             </h1>
@@ -1403,7 +1403,7 @@ watch(offline, () => {
             -->
             <div
                 ref="skinPreviewArea"
-                class="ml-5 mt-4 flex h-[calc(100dvh_-_var(--top-bar-height)_-_11rem)] min-h-[14rem] items-center justify-center"
+                class="mt-4 flex h-[calc(100dvh_-_var(--top-bar-height)_-_11rem)] min-h-[14rem] items-center justify-center"
             >
                 <SkinPreviewRenderer
                     v-if="selectedSkin"
@@ -1433,7 +1433,7 @@ watch(offline, () => {
                 flow they always get their own height, they never sit on the model, and
                 the preview above them does not move when one of them appears.
             -->
-            <div class="ml-5 mt-3 flex flex-wrap items-center justify-center gap-2">
+            <div class="mt-3 flex flex-wrap items-center justify-center gap-2 whitespace-nowrap">
                 <template v-if="hasPendingSkinChange">
                     <button
                         class="flex h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-[14px] border-0 bg-surface-4 px-4 py-2.5 text-base font-semibold leading-5 shadow-md transition-[filter,transform] duration-200 enabled:hover:brightness-[--hover-brightness] enabled:focus-visible:brightness-[--hover-brightness] enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 [&>svg]:size-5 [&>svg]:shrink-0"
@@ -1611,12 +1611,17 @@ watch(offline, () => {
 
 <style lang="scss" scoped>
 .skin-layout {
+    container-type: inline-size;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+    grid-template-columns: minmax(min(15rem, 50%), 1fr) minmax(0, 2.5fr);
     gap: 2.5rem;
 
-    @media (max-width: 700px) {
-        grid-template-columns: 1fr;
+    @container (max-width: 42rem) {
+        > div {
+            position: static;
+            grid-column: 1 / -1;
+            margin-left: 0;
+        }
     }
 }
 
