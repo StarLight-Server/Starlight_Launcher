@@ -1,0 +1,115 @@
+name: Verify isolated Linux tests
+
+on:
+  push:
+    branches: [codex/measure-launcher-builds]
+    paths: ['.github/workflows/measure-linux.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      SQLX_OFFLINE: true
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: pnpm/action-setup@008330803749db0355799c700092d9a85fd074e9 # v6.0.9
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: ./.github/actions/setup-desktop-native
+      - name: Restore Rust dependencies
+        if: runner.os != 'Windows'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          shared-key: desktop-${{ runner.os }}-${{ runner.arch }}
+      - name: Set up Rust compiler cache
+        if: runner.os != 'Windows'
+        id: sccache-setup
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.18.0
+      - name: Check Rust compiler cache availability
+        id: sccache
+        if: steps.sccache-setup.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          SCCACHE_GHA_ENABLED: 'true'
+        run: '"${SCCACHE_PATH}" "$(rustup which rustc)" -vV'
+      - name: Enable Rust compiler cache
+        if: steps.sccache.outcome == 'success'
+        shell: bash
+        run: |
+          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
+          echo 'SCCACHE_GHA_ENABLED=true' >> "$GITHUB_ENV"
+      - name: Report unavailable Rust compiler cache
+        if: steps.sccache-setup.outcome == 'failure' || steps.sccache.outcome == 'failure'
+        shell: bash
+        run: echo '::warning::Rust compiler cache is unavailable; this build will continue without compiler caching.'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Install Blockbench skin editor dependencies
+        run: npm ci
+        working-directory: third-party/blockbench
+      - uses: ./.github/actions/replace-gradle-mirror
+      - run: pnpm --filter @modrinth/app-frontend build
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: Test version metadata writes
+        run: cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib writing_version_info_creates_missing_parent_directory
+      - name: Check storage, hosted instances and upgrades in isolated processes
+        if: runner.os == 'Linux'
+        env:
+          RUST_MIN_STACK: '67108864'
+        run: |
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib curseforge
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib derived_db
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::db::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::db_backup::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::documents
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::store::tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib scheduler::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib install::critical_section
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib moves_derived_records_out_of_the_app_database
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib starlight_106_import_preserves_profiles_instance_settings_and_source
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib api::pack::hosted::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::playtime_clock
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::l0_separation_tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::process::stopped_detector_tests
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib store::tests::secrets
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib marks_whose_account_secrets_were_moved
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib content_refresh
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib remove_instance
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib resources
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --test java_build_cache
+      - name: Check isolated download and login fixtures
+        run: |
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib util::fetch::content_source::tests::
+          cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib state::minecraft_auth::yggdrasil::tests::
+      - run: cargo check --package theseus_gui --features updater
+      # Packaging uses the updater, so check the default local build separately.
+      - name: Check default Windows application
+        if: runner.os == 'Windows'
+        run: cargo check --locked --package theseus_gui
+      - name: Show Rust compiler cache statistics
+        if: always() && steps.sccache.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: '"${SCCACHE_PATH}" --show-stats'
