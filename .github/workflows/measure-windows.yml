@@ -61,7 +61,6 @@ jobs:
         run: echo '::warning::Rust compiler cache is unavailable; this build will continue without compiler caching.'
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-      - run: pnpm install --frozen-lockfile
       - name: Install Blockbench skin editor dependencies
         run: npm ci
         working-directory: third-party/blockbench
@@ -136,7 +135,6 @@ jobs:
           cache-bin: false
           cache-workspace-crates: false
           save-if: false
-      - run: pnpm install --frozen-lockfile
       - name: Install Blockbench skin editor dependencies
         run: npm ci
         working-directory: third-party/blockbench
