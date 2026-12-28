@@ -128,5 +128,3 @@ runs:
         # cc-rs supplies the MSVC SDK environment for clang-cl; cubiomes uses its own MinGW compiler.
         "CC_aarch64_pc_windows_msvc=$($clang.FullName)" >> $env:GITHUB_ENV
         "CXX_aarch64_pc_windows_msvc=$($clang.FullName)" >> $env:GITHUB_ENV
-    - shell: bash
-      run: pnpm install --frozen-lockfile

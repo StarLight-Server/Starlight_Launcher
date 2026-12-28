@@ -132,12 +132,25 @@ jobs:
           cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --lib resources
           cargo nextest run --locked --package theseus --no-fail-fast --no-tests=fail --test java_build_cache
       - run: cargo check --package theseus_gui --features updater
+      # The two NSIS installers ship the same updater-enabled executable.
+      # Also type-check the default local build without the updater.
+      - name: Check default Windows application
+        if: runner.os == 'Windows'
+        run: cargo check --locked --package theseus_gui
       - name: Compile Windows application with full LTO
         if: runner.os == 'Windows'
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_RELEASE_LTO: 'true'
         run: pnpm --filter @modrinth/app tauri build --no-bundle --config tauri-release.conf.json --config tauri-modern.conf.json
+      - name: Record compiled Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = (Get-Content apps/app/tauri.conf.json -Raw | ConvertFrom-Json).mainBinaryName
+          $binary = "target/release/$name.exe"
+          "WINDOWS_BINARY=$binary" >> $env:GITHUB_ENV
+          "WINDOWS_BINARY_SHA256=$((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
       - name: Build modern Windows installer
         if: runner.os == 'Windows'
         env:
@@ -148,25 +161,32 @@ jobs:
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File)
-          if ($installers.Count -ne 1) {
-            throw "Expected one modern NSIS installer, found $($installers.Count)"
+          if ($installers.Count -ne 1 -or !$installers[0].Length) {
+            throw "Expected one nonempty modern NSIS installer, found $($installers.Count)"
           }
           Write-Output "Built modern installer: $($installers[0].Name)"
+          "MODERN_SHA256=$((Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
           # Both variants use the same output name. Require a fresh native installer.
           Move-Item -LiteralPath $installers[0].FullName -Destination $env:RUNNER_TEMP
       - name: Build native NSIS Windows installer
         if: runner.os == 'Windows'
         env:
-          CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_RELEASE_LTO: 'true'
-        run: pnpm --filter @modrinth/app tauri build
+        # Exercise the default Windows template and native hooks without recompiling.
+        run: node scripts/axolotl/bundle-prebuilt.mjs build
       - name: Verify native NSIS Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem target/release/bundle/nsis -Filter '*-setup.exe' -File)
-          if ($installers.Count -ne 1) {
-            throw "Expected one native NSIS installer, found $($installers.Count)"
+          if ($installers.Count -ne 1 -or !$installers[0].Length) {
+            throw "Expected one nonempty native NSIS installer, found $($installers.Count)"
+          }
+          if ((Get-FileHash -LiteralPath $installers[0].FullName -Algorithm SHA256).Hash -eq $env:MODERN_SHA256) {
+            throw 'Native and modern installers must be different'
+          }
+          if ((Get-FileHash -LiteralPath $env:WINDOWS_BINARY -Algorithm SHA256).Hash -ne $env:WINDOWS_BINARY_SHA256) {
+            throw 'Packaging modified the compiled Windows application'
           }
           Write-Output "Built native NSIS installer: $($installers[0].Name)"
       - name: Show Rust compiler cache statistics
