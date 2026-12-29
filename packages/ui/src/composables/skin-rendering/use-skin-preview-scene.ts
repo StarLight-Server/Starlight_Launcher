@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { useGLTF } from '@tresjs/cientos'
-import { useTexture } from '@tresjs/core'
 import * as THREE from 'three'
 import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import {
@@ -17,12 +15,12 @@ import {
     watch,
 } from 'vue'
 
-import { isArmorPreviewMesh } from '#ui/utils/webgl/armor-preview-object.ts'
+import { removeArmorPreview } from '#ui/utils/webgl/armor-rendering'
 import {
     applyCapeTexture,
     applyTexture,
-    applyThreeDSkinLayers,
     createTransparentTexture,
+    loadModel as loadSkinModel,
     loadTexture as loadSkinTexture,
 } from '#ui/utils/webgl/skin-rendering.ts'
 
@@ -53,6 +51,8 @@ function cloneSceneForRenderer(source: THREE.Object3D) {
         const mesh = object as THREE.Mesh
         if (!mesh.isMesh || !mesh.material) return
 
+        // Cached GLTF geometry must not retain the renderer's dispose listeners.
+        mesh.geometry = mesh.geometry.clone()
         mesh.material = Array.isArray(mesh.material)
             ? mesh.material.map((material) => material.clone())
             : mesh.material.clone()
@@ -66,6 +66,7 @@ function cloneSceneForRenderer(source: THREE.Object3D) {
 function disposeSceneMaterials(root: THREE.Object3D | null) {
     if (!root) return
 
+    removeArmorPreview(root)
     const materials = new Set<THREE.Material>()
 
     root.traverse((object) => {
@@ -74,9 +75,8 @@ function disposeSceneMaterials(root: THREE.Object3D | null) {
 
         const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
         meshMaterials.forEach((material) => materials.add(material))
-        if (mesh.userData.threeDSkinLayersApplied || isArmorPreviewMesh(mesh)) {
-            mesh.geometry.dispose()
-        }
+        mesh.geometry.dispose()
+        if (mesh instanceof THREE.SkinnedMesh) mesh.skeleton.dispose()
         const sourceGeometry = mesh.userData.skinLayerSourceGeometry as
             THREE.BufferGeometry | undefined
         sourceGeometry?.dispose()
@@ -134,7 +134,6 @@ export function useSkinPreviewScene({
     const lastCapeSrc = ref<string | undefined>(undefined)
     const loadedModelSrc = ref<string | undefined>(undefined)
     const loadedTextureSrc = shallowRef<string | HTMLCanvasElement>()
-    let paintTexture: THREE.CanvasTexture | undefined
     let layerTimer: ReturnType<typeof setTimeout> | undefined
     const loadedCapeSrc = ref<string | undefined>(undefined)
     const texture = shallowRef<THREE.Texture | null>(null)
@@ -159,8 +158,7 @@ export function useSkinPreviewScene({
             return
         }
 
-        applyTexture(scene.value, texture.value)
-        applyThreeDSkinLayers(scene.value, texture.value)
+        applyTexture(scene.value, texture.value, true)
     }
 
     function applyCapeTextureToLoadedModel() {
@@ -173,17 +171,17 @@ export function useSkinPreviewScene({
         )
     }
 
-    async function loadModel(src: string) {
+    async function loadModel(src: string, initialTexture?: Promise<void>) {
         const loadVersion = ++modelLoadVersion
 
         try {
             isModelLoaded.value = false
-            const { scene: loadedScene, animations } = await useGLTF(src)
+            const [{ scene: loadedScene, animations }] = await Promise.all([
+                loadSkinModel(src),
+                initialTexture,
+            ])
+            if (isUnmounted || loadVersion !== modelLoadVersion) return
             const clonedScene = cloneSceneForRenderer(loadedScene)
-            if (isUnmounted || loadVersion !== modelLoadVersion) {
-                disposeSceneMaterials(clonedScene)
-                return
-            }
 
             const previousScene = scene.value
             cleanupAnimationState(previousScene)
@@ -213,8 +211,7 @@ export function useSkinPreviewScene({
         if (!src) return null
         // Live paint strokes share one GPU texture and never enter the URL cache.
         if (typeof src !== 'string') {
-            paintTexture?.dispose()
-            paintTexture = new THREE.CanvasTexture(src)
+            const paintTexture = new THREE.CanvasTexture(src)
             paintTexture.colorSpace = THREE.SRGBColorSpace
             paintTexture.flipY = false
             paintTexture.magFilter = paintTexture.minFilter = THREE.NearestFilter
@@ -223,16 +220,8 @@ export function useSkinPreviewScene({
         }
 
         try {
-            try {
-                return await loadSkinTexture(src)
-            } catch {
-                const tex = await useTexture([src])
-                tex.colorSpace = THREE.SRGBColorSpace
-                tex.flipY = false
-                tex.magFilter = THREE.NearestFilter
-                tex.minFilter = THREE.NearestFilter
-                return tex
-            }
+            // Share the decoded image, not the per-renderer GPU resource.
+            return (await loadSkinTexture(src)).clone()
         } catch (error) {
             console.error('Failed to load texture:', error)
             return null
@@ -249,8 +238,12 @@ export function useSkinPreviewScene({
         if (src) {
             loadedCapeTexture = await loadAndApplyTexture(src)
         }
-        if (isUnmounted || loadVersion !== capeLoadVersion) return
+        if (isUnmounted || loadVersion !== capeLoadVersion) {
+            loadedCapeTexture?.dispose()
+            return
+        }
 
+        capeTexture.value?.dispose()
         capeTexture.value = loadedCapeTexture
         loadedCapeSrc.value = src
         applyCapeTextureToLoadedModel()
@@ -285,50 +278,34 @@ export function useSkinPreviewScene({
     )
     if (textureRevision) {
         watch(textureRevision, () => {
-            if (!paintTexture || texture.value !== paintTexture) return
-            paintTexture.needsUpdate = true
+            if (!(texture.value instanceof THREE.CanvasTexture)) return
+            texture.value.needsUpdate = true
             // Rebuild the outer layer's voxel geometry after the brush pauses.
             clearTimeout(layerTimer)
             layerTimer = setTimeout(applyTextureToLoadedModel, 80)
         })
     }
-    watch(
-        () => textureSrc.value,
-        async (newSrc) => {
-            const loadVersion = ++textureLoadVersion
-
-            isTextureLoaded.value = false
-            const loadedTexture = await loadAndApplyTexture(newSrc)
-            if (isUnmounted || loadVersion !== textureLoadVersion) return
-
-            texture.value = loadedTexture
-            loadedTextureSrc.value = newSrc
-            applyTextureToLoadedModel()
-            isTextureLoaded.value = true
-        },
-    )
-    watch(
-        () => capeSrc.value,
-        async (newCapeSrc) => {
-            await loadAndApplyCapeTexture(newCapeSrc)
-        },
-    )
-
-    onBeforeMount(async () => {
-        try {
-            isTextureLoaded.value = false
-            texture.value = await loadAndApplyTexture(textureSrc.value)
-            loadedTextureSrc.value = textureSrc.value
-            isTextureLoaded.value = true
-
-            await loadModel(selectedModelSrc.value)
-
-            if (capeSrc.value) {
-                await loadAndApplyCapeTexture(capeSrc.value)
-            }
-        } catch (error) {
-            console.error('Failed to initialize skin preview:', error)
+    async function setTexture(newSrc: string | HTMLCanvasElement) {
+        const loadVersion = ++textureLoadVersion
+        clearTimeout(layerTimer)
+        isTextureLoaded.value = false
+        const loadedTexture = await loadAndApplyTexture(newSrc)
+        if (isUnmounted || loadVersion !== textureLoadVersion) {
+            loadedTexture?.dispose()
+            return
         }
+        texture.value?.dispose()
+        texture.value = loadedTexture
+        loadedTextureSrc.value = newSrc
+        applyTextureToLoadedModel()
+        isTextureLoaded.value = true
+    }
+    watch(textureSrc, setTexture)
+    watch(capeSrc, loadAndApplyCapeTexture)
+
+    onBeforeMount(() => {
+        void loadModel(selectedModelSrc.value, setTexture(textureSrc.value))
+        void loadAndApplyCapeTexture(capeSrc.value)
     })
 
     onUnmounted(() => {
@@ -341,7 +318,8 @@ export function useSkinPreviewScene({
         disposeSceneMaterials(scene.value)
         scene.value = null
         clearTimeout(layerTimer)
-        paintTexture?.dispose()
+        texture.value?.dispose()
+        capeTexture.value?.dispose()
         transparentTexture.dispose()
     })
 

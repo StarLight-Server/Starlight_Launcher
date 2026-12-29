@@ -80,7 +80,13 @@ import Button from '#ui/components/base/buttons/Button.vue'
 import EmptyState from '#ui/components/base/EmptyState.vue'
 import { useVIntl } from '#ui/composables/i18n'
 
-import { highlightLine, markSearchMatches, visibleLogText } from '../composables/log-highlight'
+import {
+    clearHighlightCache,
+    highlightLine,
+    markSearchMatches,
+    visibleLogText,
+} from '../composables/log-highlight'
+import { wrappedLogRows } from '../composables/log-wrapping'
 import { consoleMessages } from '../messages'
 import type { LogLine } from '../types'
 
@@ -123,13 +129,18 @@ const lineHeightPx = computed(() => Math.round(props.fontSize * 1.4))
 // wrap 折行估算：0.6em 为等宽字符平均宽，乘 0.9 留保守余量（行高宁高勿矮，避免内容溢出重叠）
 const charsPerLine = computed(() => {
     if (!viewportWidth.value) return 120
-    return Math.max(20, Math.floor((viewportWidth.value / (props.fontSize * 0.6)) * 0.9))
+    // The line number and horizontal padding don't carry log text.
+    return Math.max(1, Math.floor(((viewportWidth.value - 52 - 16) / (props.fontSize * 0.6)) * 0.9))
 })
 
 function estimateHeight(item: ViewportLine): number {
     if (!props.wrap) return lineHeightPx.value
-    const lines = Math.max(1, Math.ceil(visibleLogText(item.line.text).length / charsPerLine.value))
-    return lines * lineHeightPx.value
+    const cached = rowHeights.get(item.line)
+    if (cached !== undefined) return cached
+    const text = visibleLogText(item.line.text)
+    const height = wrappedLogRows(text, charsPerLine.value) * lineHeightPx.value
+    rowHeights.set(item.line, height)
+    return height
 }
 
 // 高度前缀和缓存：lines/wrap/fontSize 变化时重建（O(n)），滚动时二分查找（O(log n)）
@@ -146,7 +157,12 @@ const heightRevision = ref(0)
 function rebuildHeights() {
     const n = props.lines.length
     if (!props.wrap) {
-        heightPrefix = null
+        // Turning wrapping off must not retain a previous stream after a clear.
+        if (heightPrefix) {
+            heightPrefix = null
+            measuredLines = []
+            rowHeights = new WeakMap()
+        }
         heightTotal.value = n * lineHeightPx.value
         return
     }
@@ -167,12 +183,7 @@ function rebuildHeights() {
     for (let i = start; i < n; i++) {
         const item = props.lines[i]!
         prefix[i] = acc
-        let height = rowHeights.get(item.line)
-        if (height === undefined) {
-            height = estimateHeight(item)
-            rowHeights.set(item.line, height)
-        }
-        acc += height
+        acc += estimateHeight(item)
         measuredLines.push(item.line)
     }
     heightPrefix = prefix
@@ -192,6 +203,7 @@ watch(
             stickToBottom.value = true
         }
         if (lines.length === 0) {
+            if (previous?.[0].length) clearHighlightCache()
             // Reset the virtual window state along with the DOM scroll position;
             // browsers may clamp silently without firing a scroll event.
             scrollTop.value = 0
@@ -318,6 +330,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+    clearHighlightCache()
     resizeObserver?.disconnect()
     resizeObserver = null
     window.removeEventListener('resize', syncViewportSize)
@@ -358,11 +371,15 @@ defineExpose({
 }
 
 .log-viewport-wrap .log-line {
-    white-space: normal;
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    white-space: pre-wrap;
 }
 
 .log-viewport-wrap .log-line-content {
+    display: block;
     min-width: 0;
+    tab-size: 4;
 }
 
 /* The `-bg` tints are rungs of the opacity model and already carry the theme

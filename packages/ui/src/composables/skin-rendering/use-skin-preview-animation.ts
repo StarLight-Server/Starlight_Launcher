@@ -2,9 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { useRenderLoop } from '@tresjs/core'
 import * as THREE from 'three'
-import { computed, type ComputedRef, type Ref, ref, watch } from 'vue'
+import { computed, type ComputedRef, type Ref, ref, shallowRef, watch } from 'vue'
 
 import type { SkinPreviewAnimationConfig } from './types'
 
@@ -38,9 +37,10 @@ type MaybeReadonlyRef<T> = Ref<T> | ComputedRef<T>
 export function useSkinPreviewAnimation(
     animationConfig: MaybeReadonlyRef<SkinPreviewAnimationConfig | undefined>,
 ) {
-    const mixer = ref<THREE.AnimationMixer | null>(null)
-    const actions = ref<Record<string, THREE.AnimationAction>>({})
-    const clock = new THREE.Clock()
+    // Three mutates the entire animation graph on every tick. Only replacements
+    // need to be reactive, and finished events must see the original action.
+    const mixer = shallowRef<THREE.AnimationMixer | null>(null)
+    const actions = shallowRef<Record<string, THREE.AnimationAction>>({})
     const currentAnimation = ref<string>('')
     const randomAnimationTimer = ref<number | null>(null)
     const lastRandomAnimation = ref<string>('')
@@ -68,13 +68,12 @@ export function useSkinPreviewAnimation(
         }
 
         mixer.value = new THREE.AnimationMixer(loadedScene)
-        clock.start()
         actions.value = {}
 
-        clips.forEach((clip) => {
-            if (clip.name === INTERACT_ANIMATION_NAME) {
-                clip.duration = INTERACT_VISIBLE_DURATION_SECONDS
-            }
+        clips.forEach((source) => {
+            // Other previews and the thumbnail renderer share the source GLTF.
+            const clip = source.name === INTERACT_ANIMATION_NAME ? source.clone() : source
+            if (clip !== source) clip.duration = INTERACT_VISIBLE_DURATION_SECONDS
 
             const action = mixer.value!.clipAction(clip)
 
@@ -396,19 +395,14 @@ export function useSkinPreviewAnimation(
         { deep: true },
     )
 
-    const { onLoop } = useRenderLoop()
-    onLoop(() => {
-        const delta = clock.getDelta()
-
-        if (mixer.value) {
-            mixer.value.update(delta)
-        }
-
-        updateClickImpulse(delta)
-        updateDamageFlash(delta)
-    })
+    function updateAnimation(delta: number) {
+        mixer.value?.update(delta)
+        if (clickImpulseEnergy.value > 0) updateClickImpulse(delta)
+        if (damageFlashCooldownSeconds > 0) updateDamageFlash(delta)
+    }
 
     return {
+        updateAnimation,
         clickImpulseOffsetX,
         clickImpulseRotationZ,
         clickImpulseScaleX,

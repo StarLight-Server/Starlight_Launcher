@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
-use std::io::{BufRead, Read, SeekFrom};
+use std::io::{Read, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -135,7 +136,11 @@ pub struct CensoredString(String);
 impl CensoredString {
     pub fn censor(mut s: String, credentials_list: &[Credentials]) -> Self {
         for (pattern, replacement) in Self::replacements(credentials_list) {
-            s = s.replace(&pattern, replacement);
+            // str::replace allocates a complete copy even when there is no
+            // match. Most log windows contain none of the account fields.
+            if s.contains(&pattern) {
+                s = s.replace(&pattern, replacement);
+            }
         }
         Self(s)
     }
@@ -278,72 +283,29 @@ fn push_compacted_log_run(
     }
 }
 
-fn read_compacted_log<R: BufRead>(
-    reader: &mut R,
-) -> std::io::Result<CompactedLog> {
+fn compact_duplicate_lines(input: &str) -> CompactedLog {
     let mut output = String::new();
     let mut stats = LogCompactionStats::default();
-    let mut buffer = Vec::new();
-    let mut current_line: Option<String> = None;
-    let mut current_line_ending = String::new();
-    let mut current_count = 0usize;
+    let mut lines = input
+        .split_inclusive('\n')
+        .map(split_line_ending)
+        .peekable();
 
-    loop {
-        buffer.clear();
-        let bytes_read = reader.read_until(b'\n', &mut buffer)?;
-        if bytes_read == 0 {
-            break;
+    // Runs borrow from the input. Keep the original first line ending, including
+    // the existing behavior for a final occurrence with no trailing newline.
+    while let Some((line, ending)) = lines.next() {
+        let mut count = 1;
+        while lines.next_if(|(next, _)| *next == line).is_some() {
+            count += 1;
         }
-
-        let line = String::from_utf8_lossy(&buffer);
-        let (line, line_ending) = split_line_ending(&line);
-
-        match current_line.as_deref() {
-            Some(current) if current == line => {
-                current_count += 1;
-                if current_line_ending.is_empty() && !line_ending.is_empty() {
-                    current_line_ending = line_ending.to_string();
-                }
-            }
-            _ => {
-                if let Some(current) = current_line.take() {
-                    push_compacted_log_run(
-                        &mut output,
-                        &mut stats,
-                        &current,
-                        &current_line_ending,
-                        current_count,
-                    );
-                }
-
-                current_line = Some(line.to_string());
-                current_line_ending = line_ending.to_string();
-                current_count = 1;
-            }
-        }
+        push_compacted_log_run(&mut output, &mut stats, line, ending, count);
     }
 
-    if let Some(current) = current_line {
-        push_compacted_log_run(
-            &mut output,
-            &mut stats,
-            &current,
-            &current_line_ending,
-            current_count,
-        );
-    }
-
-    Ok(CompactedLog {
+    CompactedLog {
         output,
         stats,
         display_truncated: false,
-    })
-}
-
-fn compact_duplicate_lines(input: &str) -> CompactedLog {
-    let mut reader = std::io::Cursor::new(input.as_bytes());
-    read_compacted_log(&mut reader)
-        .expect("compacting an in-memory log should not fail")
+    }
 }
 
 #[cfg(test)]
@@ -351,9 +313,9 @@ fn compact_log_for_display(input: &str) -> CompactedLog {
     cap_log_for_display(compact_duplicate_lines(input), false)
 }
 
-fn truncate_display_text(value: &str, max_bytes: usize) -> String {
+fn truncate_display_text(value: &str, max_bytes: usize) -> Cow<'_, str> {
     if value.len() <= max_bytes {
-        return value.to_string();
+        return Cow::Borrowed(value);
     }
 
     let retained_bytes =
@@ -369,6 +331,7 @@ fn truncate_display_text(value: &str, max_bytes: usize) -> String {
         LOG_DISPLAY_TRUNCATION_MARKER,
         &value[suffix_start..]
     )
+    .into()
 }
 
 fn char_boundary_before(value: &str, mut index: usize) -> usize {
@@ -391,6 +354,19 @@ fn cap_log_for_display(
     mut compacted: CompactedLog,
     source_truncated: bool,
 ) -> CompactedLog {
+    let available = MAX_LOG_DISPLAY_BYTES - LOG_DISPLAY_TRUNCATION_MARKER.len();
+    if compacted.output.len() <= available
+        && compacted
+            .output
+            .split_inclusive('\n')
+            .all(|line| line.len() <= MAX_LOG_DISPLAY_LINE_BYTES)
+    {
+        if source_truncated {
+            compacted.output.push_str(LOG_DISPLAY_TRUNCATION_MARKER);
+        }
+        compacted.display_truncated = source_truncated;
+        return compacted;
+    }
     let mut output = String::with_capacity(
         compacted.output.len().min(MAX_LOG_DISPLAY_BYTES),
     );
@@ -400,10 +376,7 @@ fn cap_log_for_display(
         let line =
             truncate_display_text(original_line, MAX_LOG_DISPLAY_LINE_BYTES);
         truncated |= line.len() != original_line.len();
-        if output.len().saturating_add(line.len())
-            > MAX_LOG_DISPLAY_BYTES
-                .saturating_sub(LOG_DISPLAY_TRUNCATION_MARKER.len())
-        {
+        if output.len().saturating_add(line.len()) > available {
             truncated = true;
             break;
         }
@@ -421,7 +394,7 @@ fn cap_log_for_display(
 fn read_limited_compacted_log<R: Read>(
     reader: &mut R,
 ) -> std::io::Result<CompactedLog> {
-    let mut bytes = Vec::with_capacity(MAX_LOG_DISPLAY_BYTES);
+    let mut bytes = Vec::new();
     reader
         .take((MAX_LOG_DISPLAY_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
@@ -759,10 +732,10 @@ pub async fn get_live_log_buffer(
     instance_id: &str,
 ) -> crate::Result<CensoredString> {
     let state = State::get().await?;
-    let lines = crate::state::get_log_buffer(instance_id);
-    let joined = lines.join("\n");
-    let compacted =
-        cap_log_for_display(compact_duplicate_lines(&joined), false);
+    let compacted = cap_log_for_display(
+        compact_duplicate_lines(&crate::state::joined_log_buffer(instance_id)),
+        false,
+    );
 
     let credentials = Credentials::get_all(&state.data)
         .await?
@@ -836,18 +809,31 @@ pub async fn get_generic_live_log_cursor(
         cursor
     };
     let source_truncated = display_start != requested_start;
-    let mut buffer = Vec::with_capacity(MAX_LOG_DISPLAY_BYTES);
+    // Polls often have nothing to read. Avoid a full display window and a
+    // credentials query when the log has not grown.
+    if unread_bytes == 0 {
+        return Ok(LatestLogCursor {
+            cursor,
+            new_file,
+            output: CensoredString(String::new()),
+        });
+    }
+    let window_bytes = metadata.len() - display_start;
+    let mut buffer = Vec::with_capacity(window_bytes as usize);
     file.seek(SeekFrom::Start(display_start))
         .map_err(|e| IOError::with_path(e, &path))
         .await?; // Seek to cursor
-    file.take(MAX_LOG_DISPLAY_BYTES as u64)
+    file.take(window_bytes)
         .read_to_end(&mut buffer)
         .map_err(|e| IOError::with_path(e, &path))
         .await?; // Read to end of file
-    let output = String::from_utf8_lossy(&buffer); // Convert to String
-    let compacted =
-        cap_log_for_display(compact_duplicate_lines(&output), source_truncated);
-    let cursor = metadata.len(); // Consume skipped output as well as the display window.
+    let compacted = cap_log_for_display(
+        compact_duplicate_lines(&String::from_utf8_lossy(&buffer)),
+        source_truncated,
+    );
+    // Advance only over the snapshot read above, even if the file grew mid-read.
+    let cursor = display_start + buffer.len() as u64;
+    drop(buffer);
 
     let credentials = Credentials::get_all(&state.data)
         .await?
@@ -976,6 +962,38 @@ mod tests {
                 .exists(),
             "no profile directory may be created for a direct-link instance"
         );
+    }
+
+    #[test]
+    fn compacted_runs_preserve_endings_and_count_the_final_line() {
+        let input = format!("first\r\n\n{}same\r\ntail", "same\n".repeat(19));
+        let result = compact_log_for_display(&input);
+        assert_eq!(
+            result.output,
+            "first\r\n\nsame (x20 times - compacted by Starlight Launcher)\ntail"
+        );
+        assert_eq!(result.stats.compacted_runs, 1);
+        assert_eq!(result.stats.compacted_lines, 20);
+        assert!(!result.display_truncated);
+        let input = format!("{}重复", "重复\r\n".repeat(19));
+        let result = compact_log_for_display(&input);
+        assert_eq!(
+            result.output,
+            "重复 (x20 times - compacted by Starlight Launcher)\r\n"
+        );
+        assert_eq!(compact_log_for_display("a\nb\n").output, "a\nb\n");
+        assert_eq!(compact_log_for_display("").output, "");
+    }
+
+    #[test]
+    fn ordinary_logs_reuse_the_output_buffer_and_keep_source_truncation() {
+        let log = compact_duplicate_lines("first\nsecond");
+        let address = log.output.as_ptr();
+        let result = cap_log_for_display(log, false);
+        assert_eq!(address, result.output.as_ptr());
+        let truncated = cap_log_for_display(result, true);
+        assert!(truncated.display_truncated);
+        assert!(truncated.output.ends_with(LOG_DISPLAY_TRUNCATION_MARKER));
     }
 
     #[test]

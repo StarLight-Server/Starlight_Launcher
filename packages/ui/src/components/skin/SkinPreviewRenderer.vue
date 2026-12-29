@@ -3,8 +3,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
 <template>
-    <!-- Tres* tags are resolved by the TresJS Vite plugin, not package exports. -->
-    <!-- eslint-disable-next-line vue/no-undef-components -->
     <div
         ref="skinPreviewContainer"
         class="relative w-full h-full overflow-visible cursor-grab"
@@ -60,56 +58,16 @@
             </div>
         </div>
 
-        <TresCanvas
-            alpha
-            :antialias="true"
-            :dpr="rendererDpr"
-            :renderer-options="{
-                antialias: true,
-                outputColorSpace: THREE.SRGBColorSpace,
-                toneMapping: THREE.NoToneMapping,
-                toneMappingExposure: 10.0,
-            }"
-            class="transition-opacity duration-500"
+        <canvas
+            ref="canvas"
+            class="relative block h-full w-full touch-none transition-opacity duration-500"
             :class="{ 'opacity-0': !isPreviewVisible, 'opacity-100': isPreviewVisible }"
-            @pointerdown="onPointerDown"
+            @pointerdown="requestSmoothMotion(); onPointerDown($event)"
             @pointermove="onPointerMove"
             @pointerup="onPointerUp"
+            @pointercancel="onPointerUp"
             @pointerleave="onPointerUp"
-        >
-            <Suspense>
-                <Group
-                    :rotation="animatedModelGroupRotation"
-                    :position="animatedModelGroupPosition"
-                    :scale="animatedModelGroupScale"
-                >
-                    <Group :position="modelOffset">
-                        <primitive v-if="scene" :object="scene" />
-                    </Group>
-                </Group>
-            </Suspense>
-
-            <Suspense>
-                <TresMesh
-                    :position="spotlightPositionVector"
-                    :rotation="[-Math.PI / 2, 0, 0]"
-                    :scale="spotlightScaleVector"
-                >
-                    <TresCircleGeometry :args="[1, 128]" />
-                    <TresShaderMaterial v-bind="radialSpotlightShader" />
-                </TresMesh>
-            </Suspense>
-
-            <TresPerspectiveCamera
-                :make-default.camel="true"
-                :fov="cameraConfig.fov"
-                :position="cameraPositionVector"
-                :look-at="cameraConfig.target"
-            />
-
-            <TresAmbientLight :intensity="2" />
-            <TresDirectionalLight :position="directionalLightPosition" :intensity="1.2" />
-        </TresCanvas>
+        />
 
         <div v-if="showLoading" class="absolute inset-0 flex items-center justify-center">
             <div class="text-[var(--color-text-default)]">Loading...</div>
@@ -119,8 +77,6 @@
 
 <script setup lang="ts">
 import { ClassicPlayerModel, SlimPlayerModel, UnfoldHorizontalIcon } from '@modrinth/assets'
-import { TresCanvas } from '@tresjs/core'
-import * as THREE from 'three'
 import {
     computed,
     nextTick,
@@ -145,6 +101,7 @@ import {
     createDefaultArmorPreviewConfig,
     useArmorPreview,
     useSkinPreviewAnimation,
+    useSkinPreviewCanvas,
     useSkinPreviewControls,
     useSkinPreviewFit,
     useSkinPreviewLoading,
@@ -302,6 +259,7 @@ const {
     playAnimation,
     playClickInteraction,
     stopAnimations,
+    updateAnimation,
 } = useSkinPreviewAnimation(toRef(props, 'animationConfig'))
 
 const {
@@ -374,16 +332,10 @@ const {
     isModelLoaded,
 })
 
-const rendererDpr: [number, number] = [1, 2]
+const canvas = useTemplateRef<HTMLCanvasElement>('canvas')
 const radialSpotlightShader = createRadialSpotlightShader(isDarkPreviewTheme.value)
 const isReady = computed(() => isModelLoaded.value && isTextureLoaded.value && hasResolvedFit.value)
 const { isPreviewVisible, showLoading } = useSkinPreviewLoading(isReady)
-
-// TresJS types its transform props as three.js vectors rather than tuples.
-const spotlightPositionVector = computed(() => new THREE.Vector3(...spotlightPosition.value))
-const spotlightScaleVector = computed(() => new THREE.Vector3(...spotlightScale.value))
-const cameraPositionVector = computed(() => new THREE.Vector3(...cameraConfig.value.position))
-const directionalLightPosition = new THREE.Vector3(-3, 4, -2)
 
 onMounted(() => {
     observeSubtitleElement()
@@ -440,6 +392,21 @@ const animatedModelGroupScale = computed<SkinPreviewTuple>(() => {
     const [x, y, z] = modelGroupScale.value
     return [x * clickImpulseScaleX.value, y * clickImpulseScaleY.value, z]
 })
+
+const { requestSmoothMotion } = useSkinPreviewCanvas({
+    canvas,
+    scene,
+    cameraConfig,
+    spotlightShader: radialSpotlightShader,
+    spotlightPosition,
+    spotlightScale,
+    modelOffset,
+    rotation: animatedModelGroupRotation,
+    position: animatedModelGroupPosition,
+    scale: animatedModelGroupScale,
+    updateAnimation,
+})
+watch([modelRotation, () => props.textureRevision, clickImpulseRotationZ], requestSmoothMotion)
 
 defineExpose({
     playAnimation,

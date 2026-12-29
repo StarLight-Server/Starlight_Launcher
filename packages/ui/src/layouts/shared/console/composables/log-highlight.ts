@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only AND MIT
 
 import { AnsiUp } from 'ansi_up'
+import { LRUCache } from 'lru-cache'
 
 import type { LogLevel } from '../types'
 
@@ -113,39 +114,14 @@ const RE_ARGS_LINE = /(?:ModLauncher\s+running:\s*args|JVM\s*Args?:|^\s*--\w)/i
 
 const RE_ARG_FLAG = /(--[A-Za-z_][\w.-]*)/g
 
-class LRUCache<V> {
-    private capacity: number
-    private cache: Map<string, V>
-
-    constructor(capacity: number) {
-        this.capacity = capacity
-        this.cache = new Map()
-    }
-
-    get(key: string): V | undefined {
-        if (!this.cache.has(key)) return undefined
-        const value = this.cache.get(key)!
-        this.cache.delete(key)
-        this.cache.set(key, value)
-        return value
-    }
-
-    set(key: string, value: V): void {
-        if (this.cache.has(key)) {
-            this.cache.delete(key)
-        } else if (this.cache.size >= this.capacity) {
-            const firstKey = this.cache.keys().next().value
-            if (firstKey !== undefined) this.cache.delete(firstKey)
-        }
-        this.cache.set(key, value)
-    }
-
-    clear(): void {
-        this.cache.clear()
-    }
-}
-
-const formatCache = new LRUCache<string>(2000)
+// ANSI escape sequences can expand into very large HTML strings. Bound both
+// the number of lines and the combined UTF-16 size of the keys and results.
+const formatCache = new LRUCache<string, string>({
+    max: 2000,
+    maxSize: 2 * 1024 * 1024,
+    maxEntrySize: 128 * 1024,
+    sizeCalculation: (html, key) => 2 * (key.length + html.length),
+})
 
 class TrieNode {
     children: Map<string, TrieNode> = new Map()

@@ -449,6 +449,11 @@ jobs:
             release-check/release.json \
             "${GITHUB_REF_NAME}"
 
+      # Capture the tagged announcement catalog before switching to the website branch.
+      - name: Export website announcements from the release tag
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: node scripts/axolotl/create-website-release-catalog.mjs release-check/catalog.json
+
       - name: Check out website branch
         if: ${{ !contains(github.ref_name, '-') }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -464,8 +469,7 @@ jobs:
           node scripts/axolotl/create-website-release-metadata.mjs \
             release-check/release.json \
             apps/website/releases/latest.json
-          node scripts/axolotl/create-website-release-catalog.mjs \
-            apps/website/releases/catalog.json
+          cp release-check/catalog.json apps/website/releases/catalog.json
 
           git config user.name "Axolotl Release Bot"
           git config user.email "release@axolotl.local"

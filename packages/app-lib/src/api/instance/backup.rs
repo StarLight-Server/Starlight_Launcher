@@ -4752,20 +4752,48 @@ mod tests {
 
     #[tokio::test]
     async fn cancellation_is_rejected_after_snapshot_saving_starts() {
-        let operation_id = Uuid::new_v4();
-        let (cancellation, _cancellable) =
-            register_backup_operation(operation_id, "instance");
-        assert!(cancel_backup(operation_id).await.unwrap());
-        assert!(cancellation.is_cancelled());
-        BACKUP_CANCELLATIONS.remove(&operation_id);
-
-        let operation_id = Uuid::new_v4();
-        let (cancellation, cancellable) =
-            register_backup_operation(operation_id, "instance");
-        cancellable.store(false, Ordering::Release);
-        assert!(!cancel_backup(operation_id).await.unwrap());
-        assert!(!cancellation.is_cancelled());
-        BACKUP_CANCELLATIONS.remove(&operation_id);
+        // Match start_snapshot: register only after creating the operation.
+        // Otherwise cancellation depends on whether another test initialized State.
+        let _state = crate::state::test_fixtures::global_state().await;
+        for can_cancel in [true, false] {
+            let operation_id = Uuid::new_v4();
+            let instance_id = format!("backup-cancel-{operation_id}");
+            create_persisted_operation(
+                operation_id,
+                &instance_id,
+                BackupOperationType::Create,
+                None,
+            )
+            .await
+            .unwrap();
+            let (token, cancellable) =
+                register_backup_operation(operation_id, &instance_id);
+            if !can_cancel {
+                cancellable.store(false, Ordering::Release);
+            }
+            assert_eq!(cancel_backup(operation_id).await.unwrap(), can_cancel);
+            assert_eq!(token.is_cancelled(), can_cancel);
+            let rows =
+                list_operations(Some(&instance_id), false).await.unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].cancel_requested, can_cancel);
+            update_persisted_operation(
+                None,
+                operation_id,
+                if can_cancel {
+                    BackupOperationState::Cancelled
+                } else {
+                    BackupOperationState::Completed
+                },
+                None,
+                None,
+                Some(false),
+                None,
+                None,
+            )
+            .await;
+            unregister_backup_operation(&instance_id, operation_id);
+        }
     }
 
     #[test]

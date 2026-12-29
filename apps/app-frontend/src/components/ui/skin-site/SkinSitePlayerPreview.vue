@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { RefreshCwIcon, SpinnerIcon, UserIcon } from '@modrinth/assets'
 import { Button, commonMessages, defineMessages, useVIntl } from '@modrinth/ui'
-import SkinPreviewRenderer from '@modrinth/ui/src/components/skin/SkinPreviewRenderer.vue'
 import type { Ref } from 'vue'
-import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import type AccountsCard from '@/components/ui/AccountsCard.vue'
@@ -18,6 +17,10 @@ import { fetchImageAsDataUrl } from '@/helpers/skin-site-render'
 import { get_normalized_skin_texture } from '@/helpers/skins'
 
 import SkinSiteSelectionRail from './SkinSiteSelectionRail.vue'
+
+const SkinPreviewRenderer = defineAsyncComponent(
+	() => import('@modrinth/ui/src/components/skin/SkinPreviewRenderer.vue'),
+)
 
 const { formatMessage } = useVIntl()
 const router = useRouter()
@@ -230,15 +233,17 @@ async function select(id: string) {
         :class="{ 'has-players': players.length }"
         :aria-label="formatMessage(messages.players)"
     >
-        <SkinSiteSelectionRail
-            v-if="players.length"
-            :items="players"
-            :selected="selectedId"
-            :label="formatMessage(messages.players)"
-            vertical
-            :disabled="switching"
-            @select="select"
-        />
+		<!-- Let the preview determine the row height, even with many accounts. -->
+		<div v-if="players.length" class="flex h-0 min-h-full flex-col justify-center">
+			<SkinSiteSelectionRail
+				:items="players"
+				:selected="selectedId"
+				:label="formatMessage(messages.players)"
+				vertical
+				:disabled="switching"
+				@select="select"
+			/>
+		</div>
         <div
             class="preview-stage"
             :aria-busy="switching || loading || textureLoading || textureRetrying"
@@ -250,6 +255,8 @@ async function select(id: string) {
                 :variant="selectedPlayer.variant"
                 :nametag="selectedPlayer.label"
                 :initial-rotation="Math.PI / 8"
+				framing="modal"
+				:fit-padding="{ top: 0.28, bottom: 0.19 }"
                 fit
             />
             <div v-else class="preview-empty" role="status">
@@ -316,13 +323,14 @@ async function select(id: string) {
 
 <style scoped>
 .player-preview {
-    --player-preview-height: clamp(22rem, 57dvh, 38rem);
     position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: var(--player-preview-height) auto;
+	grid-template-rows: minmax(19rem, 1fr) auto;
+	height: 100%;
+	max-height: 42rem;
     align-items: start;
-    gap: 1.5rem;
+	gap: 0.75rem 1rem;
     min-width: 0;
 }
 .player-preview:not(.has-players) {
@@ -333,6 +341,7 @@ async function select(id: string) {
     min-width: 0;
     grid-column: -2 / -1;
     height: 100%;
+	contain: size;
 }
 .preview-actions {
     grid-column: -2 / -1;
@@ -375,10 +384,10 @@ async function select(id: string) {
     color: var(--color-brand);
     cursor: pointer;
 }
-@media (max-width: 720px) {
+@container (max-width: 36rem) {
     .player-preview {
-        --player-preview-height: clamp(20rem, 48dvh, 28rem);
-        gap: 0.75rem;
+		grid-template-rows: 19rem auto;
+		column-gap: 0.5rem;
     }
 }
 </style>

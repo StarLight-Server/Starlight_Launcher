@@ -33,6 +33,63 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta4',
+		version: '1.1.0-beta4',
+		publishedAt: '2026-12-29',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta4',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta4',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'Sign out of StarLight from the account card, including when your session has expired. Your saved Minecraft accounts and instances stay on this device.',
+					'zh-CN':
+						'可在账号卡片上退出 StarLight 登录，登录失效时也能操作。已保存的 Minecraft 账号和游戏实例会保留在本机。',
+				},
+			],
+			changed: [
+				{
+					'en-US':
+						'Home now fits the player preview, announcements, donations, join button and shortcuts into the available height. It scrolls when space runs out.',
+					'zh-CN':
+						'首页根据可用高度排列角色预览、公告、捐赠、加入服务器按钮和快捷入口，空间不足时才滚动。',
+				},
+				{
+					'en-US':
+						'Home loads secondary pages on demand. Skin previews pause when hidden and use fewer frames while idle.',
+					'zh-CN': '首页子页面按需加载。皮肤预览在不可见时暂停绘制，待机时降低帧率。',
+				},
+				{
+					'en-US':
+						'Repeated log lines share memory, and idle database connections are released after bursts of activity. Exported error reports now include the launcher version.',
+					'zh-CN':
+						'重复日志共享内存，集中读写后会回收闲置数据库连接。导出的错误报告也会注明启动器版本。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Fixed a memory leak when switching between Home and the dashboard. Skin and armor texture caches now have limits.',
+					'zh-CN': '修复首页与自定义面板反复切换时的内存泄漏，并限制皮肤和盔甲贴图的缓存大小。',
+				},
+				{
+					'en-US':
+						'The correct tab stays selected after reordering instance tabs. The console now accounts for wide characters and indentation when wrapping long lines.',
+					'zh-CN':
+						'调整实例标签页顺序后，能正确选中当前页面。控制台折行时会计入中文字符和缩进占用的空间。',
+				},
+				{
+					'en-US':
+						'Hosted packs now put CurseForge resource packs in resourcepacks and shaders in shaderpacks. The next sync corrects files previously installed in mods.',
+					'zh-CN':
+						'托管整合包会将 CurseForge 资源包安装到 resourcepacks，光影包安装到 shaderpacks。下次同步时会纠正此前误装到 mods 的文件。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta3',
 		version: '1.1.0-beta3',
 		publishedAt: '2026-12-29',
@@ -145,6 +202,69 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 				'Back up your launcher data and any custom game folders before upgrading or rolling back. If an older Beta has a pending update, save a copy before exiting. If instances are already missing, check earlier backups before copying or replacing any database.',
 			'zh-CN':
 				'升级或回退前，请备份启动器数据和自定义游戏目录。旧版 Beta 若有待安装的更新，退出前先另存一份。若实例已丢失，请先检查更早的备份，切勿用空库覆盖旧库。',
+		},
+	},
+	{
+		id: 'launcher-1.0.9',
+		version: '1.0.9',
+		publishedAt: '2026-12-29',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.9',
+			'zh-CN': 'Starlight Launcher 1.0.9',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'Hosted packs now install CurseForge resource packs in resourcepacks and shaders in shaderpacks. The next sync corrects files previously installed in mods.',
+					'zh-CN':
+						'托管整合包现在将 CurseForge 资源包安装到 resourcepacks，将光影安装到 shaderpacks。下次同步时会纠正此前误装到 mods 的文件。',
+				},
+			],
+		},
+	},
+	{
+		id: 'launcher-1.0.8',
+		version: '1.0.8',
+		publishedAt: '2026-12-28',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.8',
+			'zh-CN': 'Starlight Launcher 1.0.8',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'When moving launcher data, the launcher now leaves an inaccessible old cache folder in place and skips missing source folders. This fixes a startup failure on Windows.',
+					'zh-CN':
+						'修复了迁移数据时可能因 Windows 拒绝访问旧缓存目录而无法启动的问题。启动器会保留无法访问的旧缓存，并跳过不存在的旧目录。',
+				},
+			],
+			changed: [
+				{
+					'en-US': 'Exported error reports now include the launcher version.',
+					'zh-CN': '导出的错误报告现在包含启动器版本号。',
+				},
+			],
+		},
+	},
+	{
+		id: 'launcher-1.0.7',
+		version: '1.0.7',
+		publishedAt: '2026-12-27',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.7',
+			'zh-CN': 'Starlight Launcher 1.0.7',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'You can now sign out of your StarLight account from the sidebar. Your saved Minecraft accounts, instances and worlds stay on this device.',
+					'zh-CN':
+						'在侧栏「用户信息」中点击「退出登录」即可退出 StarLight 账号。已保存的 Minecraft 账号、实例和存档都会保留。',
+				},
+			],
 		},
 	},
 	{

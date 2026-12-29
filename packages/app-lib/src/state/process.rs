@@ -18,7 +18,8 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use serde::Deserialize;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, VecDeque, hash_map::Entry};
 use std::fmt::Debug;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -182,7 +183,8 @@ impl LogRingBuffer {
         }
     }
 
-    fn push(&mut self, line: String) {
+    fn push(&mut self, line: impl AsRef<str>) {
+        let line = line.as_ref();
         let line_len = line.len();
         while self.lines.len() >= LOG_BUFFER_CAPACITY
             || self.byte_len.saturating_add(line_len) > LOG_BUFFER_BYTE_CAPACITY
@@ -191,18 +193,40 @@ impl LogRingBuffer {
                 break;
             };
             self.byte_len = self.byte_len.saturating_sub(removed.len());
-            if let Some(count) = self.occurrences.get_mut(&removed) {
-                *count -= 1;
-                if *count == 0 {
-                    self.occurrences.remove(&removed);
+            if let Entry::Occupied(mut entry) = self.occurrences.entry(removed)
+            {
+                *entry.get_mut() -= 1;
+                if *entry.get() == 0 {
+                    entry.remove();
                 }
             }
         }
         self.byte_len += line_len;
-        let line: Arc<str> = line.into();
-        *self.occurrences.entry(line.clone()).or_default() += 1;
-        self.lines.push_back(line);
+        // Count logical bytes as before, but store one allocation per distinct
+        // line. Consecutive repeats do not even need a temporary allocation.
+        let candidate = self
+            .lines
+            .back()
+            .filter(|last| last.as_ref() == line)
+            .cloned()
+            .unwrap_or_else(|| Arc::from(line));
+        let entry = self.occurrences.entry(candidate);
+        self.lines.push_back(Arc::clone(entry.key()));
+        *entry.or_default() += 1;
         self.sequence += 1;
+    }
+
+    fn joined(&self) -> String {
+        let mut text = String::with_capacity(
+            self.byte_len + self.lines.len().saturating_sub(1),
+        );
+        for (index, line) in self.lines.iter().enumerate() {
+            if index != 0 {
+                text.push('\n');
+            }
+            text.push_str(line);
+        }
+        text
     }
 
     fn get_all(&self) -> Vec<String> {
@@ -237,11 +261,7 @@ impl LogRingBuffer {
     }
 
     fn clear(&mut self) {
-        self.lines.clear();
-        self.occurrences.clear();
-        self.byte_len = 0;
-        self.epoch = NEXT_LOG_EPOCH.fetch_add(1, Ordering::Relaxed);
-        self.sequence = 0;
+        *self = Self::new();
     }
 }
 
@@ -249,16 +269,24 @@ static LOG_BUFFERS: LazyLock<DashMap<String, LogRingBuffer>> =
     LazyLock::new(DashMap::new);
 
 pub fn push_log_line(instance_id: &str, line: String) {
-    let line = truncate_live_log_text(&line);
+    append_live_log_line(instance_id, &line);
+}
+
+fn append_live_log_line(instance_id: &str, line: &str) {
+    let line = truncate_live_log_text(line);
+    if let Some(mut buffer) = LOG_BUFFERS.get_mut(instance_id) {
+        buffer.push(line);
+        return;
+    }
     LOG_BUFFERS
         .entry(instance_id.to_string())
         .or_insert_with(LogRingBuffer::new)
         .push(line);
 }
 
-fn truncate_live_log_text(value: &str) -> String {
+fn truncate_live_log_text(value: &str) -> Cow<'_, str> {
     if value.len() <= MAX_LIVE_LOG_LINE_BYTES {
-        return value.to_string();
+        return Cow::Borrowed(value);
     }
 
     let retained_bytes =
@@ -274,6 +302,7 @@ fn truncate_live_log_text(value: &str) -> String {
         LOG_TRUNCATION_MARKER,
         &value[suffix_start..]
     )
+    .into()
 }
 
 fn char_boundary_before(value: &str, mut index: usize) -> usize {
@@ -311,6 +340,13 @@ fn append_bounded_log4j_content(buffer: &mut String, text: &str) {
     let end = char_boundary_before(text, available);
     buffer.push_str(&text[..end]);
     buffer.push_str(LOG_TRUNCATION_MARKER);
+}
+
+pub(crate) fn joined_log_buffer(instance_id: &str) -> String {
+    LOG_BUFFERS
+        .get(instance_id)
+        .map(|buffer| buffer.joined())
+        .unwrap_or_default()
 }
 
 pub fn get_log_buffer(instance_id: &str) -> Vec<String> {
@@ -852,16 +888,17 @@ impl Process {
                             b"log4j:Message" => {
                                 in_message = false;
                                 current_event.message =
-                                    Some(current_content.clone());
+                                    Some(std::mem::take(&mut current_content));
                             }
                             b"log4j:Throwable" => {
                                 in_throwable = false;
-                                current_event.throwable =
-                                    if current_content.is_empty() {
-                                        None
-                                    } else {
-                                        Some(current_content.clone())
-                                    };
+                                current_event.throwable = if current_content
+                                    .is_empty()
+                                {
+                                    None
+                                } else {
+                                    Some(std::mem::take(&mut current_content))
+                                };
 
                                 // Write log entry + throwable to file
                                 if let Some(formatted_log) =
@@ -893,7 +930,7 @@ impl Process {
 
                                 Self::emit_log4j_event(
                                     instance_id,
-                                    &current_event,
+                                    std::mem::take(&mut current_event),
                                 );
                             }
                             b"log4j:Event" => {
@@ -937,7 +974,7 @@ impl Process {
 
                                     Self::emit_log4j_event(
                                         instance_id,
-                                        &current_event,
+                                        std::mem::take(&mut current_event),
                                     );
                                 }
                             }
@@ -1053,18 +1090,22 @@ impl Process {
         ))
     }
 
-    fn emit_log4j_event(instance_id: &str, event: &Log4jEvent) {
-        let mut event = event.clone();
-        event.message = event.message.as_deref().map(truncate_live_log_text);
-        event.throwable =
-            event.throwable.as_deref().map(truncate_live_log_text);
+    fn emit_log4j_event(instance_id: &str, mut event: Log4jEvent) {
+        for value in [&mut event.message, &mut event.throwable]
+            .into_iter()
+            .flatten()
+        {
+            if value.len() > MAX_LIVE_LOG_LINE_BYTES {
+                *value = truncate_live_log_text(value).into_owned();
+            }
+        }
 
         if let Some(formatted) = Self::format_log4j_entry(&event) {
-            push_log_line(instance_id, formatted.trim_end().to_string());
+            append_live_log_line(instance_id, formatted.trim_end());
         }
         if let Some(ref throwable) = event.throwable {
             for line in throwable.lines().filter(|l| !l.is_empty()) {
-                push_log_line(instance_id, line.to_string());
+                append_live_log_line(instance_id, line);
             }
         }
 
@@ -1088,7 +1129,7 @@ impl Process {
 
     fn emit_legacy_log(instance_id: &str, message: &str) {
         let message = truncate_live_log_text(message);
-        push_log_line(instance_id, message.clone());
+        append_live_log_line(instance_id, &message);
 
         #[cfg(feature = "tauri")]
         {
@@ -1097,7 +1138,9 @@ impl Process {
                     "log",
                     LogPayload {
                         instance_id: instance_id.to_string(),
-                        event: LogEvent::Legacy { message },
+                        event: LogEvent::Legacy {
+                            message: message.into_owned(),
+                        },
                     },
                 );
             }
@@ -1654,6 +1697,40 @@ pub(crate) const LOG_RING_BUFFER_BYTE_CAPACITY: usize =
 #[cfg(test)]
 mod post_upgrade_tests {
     use super::*;
+
+    #[test]
+    fn repeated_log_lines_share_storage_but_keep_their_logical_size() {
+        let mut buffer = LogRingBuffer::new();
+        let line = "x".repeat(MAX_LIVE_LOG_LINE_BYTES);
+        let copies = LOG_BUFFER_BYTE_CAPACITY / line.len();
+        for _ in 0..=copies {
+            buffer.push(&line);
+        }
+        assert_eq!(buffer.lines.len(), copies);
+        assert_eq!(buffer.byte_len, LOG_BUFFER_BYTE_CAPACITY);
+        assert_eq!(buffer.occurrences.len(), 1);
+        assert!(
+            buffer
+                .lines
+                .iter()
+                .all(|entry| Arc::ptr_eq(entry, &buffer.lines[0]))
+        );
+        buffer.clear();
+        assert_eq!(buffer.lines.capacity(), 0);
+        assert_eq!(buffer.occurrences.capacity(), 0);
+    }
+
+    #[test]
+    fn joining_live_log_preserves_empty_and_nonconsecutive_lines() {
+        let mut buffer = LogRingBuffer::new();
+        assert_eq!(buffer.joined(), "");
+        for line in ["", "警告", "a\nb", "警告", ""] {
+            buffer.push(line);
+        }
+        assert!(Arc::ptr_eq(&buffer.lines[1], &buffer.lines[3]));
+        assert_eq!(buffer.joined(), buffer.get_all().join("\n"));
+        assert_eq!(buffer.joined(), "\n警告\na\nb\n警告\n");
+    }
 
     #[test]
     fn log_delta_tracks_rollover_clear_and_caught_up_cursors() {

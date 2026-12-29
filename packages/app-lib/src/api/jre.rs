@@ -2475,8 +2475,15 @@ pub async fn get_memory_status(
                 | crate::state::ModLoader::LiteLoader
                 | crate::state::ModLoader::LegacyFabric
         );
-        let path = state.directories.instance_game_dir(&context.instance);
-        (modded, count_mods(&path))
+        // The settings page polls this endpoint. A manual allocation never
+        // uses the mod count, so avoid enumerating a large mods directory.
+        let mod_count = if automatic {
+            let path = state.directories.instance_game_dir(&context.instance);
+            count_mods(&path)
+        } else {
+            0
+        };
+        (modded, mod_count)
     } else {
         (false, 0)
     };

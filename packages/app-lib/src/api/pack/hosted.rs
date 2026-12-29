@@ -150,6 +150,9 @@ pub struct Binding {
     pub sync_marker: Option<String>,
     #[serde(default)]
     pub resolved_external: Vec<PackFile>,
+    // Bindings from older launchers put every CurseForge file under mods/.
+    #[serde(default)]
+    pub classified_external: bool,
     /// Verified pre-existing Mods borrowed from AutoModSync or the user.
     #[serde(default)]
     pub borrowed_files: Vec<String>,
@@ -163,8 +166,28 @@ struct SyncState {
     marker: String,
 }
 
+fn external_folder(class_id: Option<u32>) -> crate::Result<&'static str> {
+    let folder = crate::api::curseforge::recognized_project_type(class_id)
+        .ok_or_else(|| invalid("Unknown CurseForge project type"))?
+        .get_folder();
+    match folder {
+        "mods" | "resourcepacks" | "shaderpacks" => Ok(folder),
+        _ => Err(invalid("Unsupported hosted CurseForge project type")),
+    }
+}
+
+fn external_file_path(folder: &str, name: &str) -> crate::Result<String> {
+    safe_path(name)?;
+    if name.contains('/') {
+        return Err(invalid("Invalid CurseForge filename"));
+    }
+    Ok(format!("{folder}/{name}"))
+}
+
 fn marker_matches(previous: &Binding, state: &SyncState) -> bool {
-    previous.sync_marker.as_deref() == Some(state.marker.as_str())
+    (previous.publication.manifest.external.is_empty()
+        || previous.classified_external)
+        && previous.sync_marker.as_deref() == Some(state.marker.as_str())
         && state.marker == format!("{}:{}", state.pack_id, state.release_id)
         && previous.publication.pack_id == state.pack_id
         && previous.publication.release_id == state.release_id
@@ -1186,15 +1209,25 @@ async fn synchronize_with_progress(
         }
     }
     // Resolve CurseForge references using the launcher's existing API and integrity checks.
-    for (external_index, external) in manifest.external.iter().enumerate() {
-        if pack_unchanged {
-            break;
-        }
+    let pending = if pack_unchanged {
+        &[][..]
+    } else {
+        manifest.external.as_slice()
+    };
+    let projects = crate::api::curseforge::get_modpack_projects(
+        pending.iter().map(|item| item.project_id).collect(),
+    )
+    .await?;
+    for (external_index, external) in pending.iter().enumerate() {
+        let project = projects
+            .get(&external.project_id)
+            .ok_or_else(|| invalid("Missing CurseForge project metadata"))?;
+        let folder = external_folder(project.class_id)?;
         progress.update(
             0,
             0,
             &format!(
-                "正在解析外部模组 {}/{}",
+                "正在解析外部文件 {}/{}",
                 external_index + 1,
                 manifest.external.len()
             ),
@@ -1208,11 +1241,7 @@ async fn synchronize_with_progress(
         if cf.mod_id != external.project_id || cf.id != external.file_id {
             return Err(invalid("CurseForge returned a mismatched file"));
         }
-        safe_path(&cf.file_name)?;
-        if cf.file_name.contains('/') {
-            return Err(invalid("Invalid CurseForge filename"));
-        }
-        let path = format!("mods/{}", cf.file_name);
+        let path = external_file_path(folder, &cf.file_name)?;
         if files.iter().any(|f| f.path.eq_ignore_ascii_case(&path)) {
             continue;
         } // overrides take precedence
@@ -1240,7 +1269,7 @@ async fn synchronize_with_progress(
                 })?,
             };
             let label = format!(
-                "外部模组 {}/{} · {}",
+                "外部文件 {}/{} · {}",
                 external_index + 1,
                 manifest.external.len(),
                 cf.file_name
@@ -1277,7 +1306,11 @@ async fn synchronize_with_progress(
         )
         .await?;
         let resolved = PackFile {
-            mod_ids: tagged::mod_ids(object).await?,
+            mod_ids: if folder == "mods" {
+                tagged::mod_ids(object).await?
+            } else {
+                Vec::new()
+            },
             external: Some(external.clone()),
             path,
             sha256,
@@ -1563,6 +1596,7 @@ async fn synchronize_with_progress(
         && metadata.instance.install_stage == InstanceInstallStage::Installed
         && previous.as_ref().is_some_and(|b| {
             b.sync_marker.as_deref() == Some(sync_marker.as_str())
+                && (manifest.external.is_empty() || b.classified_external)
                 && b.files == files
                 && b.resolved_external == resolved_external
                 && b.borrowed_files == borrowed_files
@@ -1640,7 +1674,7 @@ async fn synchronize_with_progress(
                 root.display()
             )))?;
         progress.update(0, 0, "正在完成安装", true);
-        write_json(&root, BINDING, &Binding { publication: publication.clone(), files, sync_marker: Some(sync_marker), resolved_external, borrowed_files })
+        write_json(&root, BINDING, &Binding { publication: publication.clone(), files, sync_marker: Some(sync_marker), classified_external: true, resolved_external, borrowed_files })
             .map_err(|error| error.with_context(format!(
                 "写入 StarLight 整合包绑定信息失败；实例目录：{}",
                 root.display()
@@ -1681,6 +1715,79 @@ async fn synchronize_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_curseforge_folders() {
+        assert_eq!(super::external_folder(Some(6)).unwrap(), "mods");
+        assert_eq!(super::external_folder(Some(12)).unwrap(), "resourcepacks");
+        assert_eq!(super::external_folder(Some(6552)).unwrap(), "shaderpacks");
+        assert!(super::external_folder(None).is_err());
+        assert!(super::external_folder(Some(17)).is_err());
+        assert!(external_file_path("mods", "nested/file.jar").is_err());
+        assert!(external_file_path("resourcepacks", "../file.zip").is_err());
+    }
+
+    #[tokio::test]
+    async fn hosted_curseforge_upgrade_places_files_and_can_be_rolled_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let cache = root.join(".starlight-pack-cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir(root.join("mods")).unwrap();
+        let cases = [
+            (6, "example.jar", "mods/example.jar"),
+            (12, "pack.zip", "resourcepacks/pack.zip"),
+            (6552, "shaders.zip", "shaderpacks/shaders.zip"),
+        ];
+        let mut actions = Vec::new();
+        for (class, name, _) in cases {
+            let folder = external_folder(Some(class)).unwrap();
+            let path = external_file_path(folder, name).unwrap();
+            let old_path = format!("mods/{name}");
+            std::fs::write(root.join(&old_path), name).unwrap();
+            let sha = hash(&root.join(&old_path)).await.unwrap().unwrap();
+            if path == old_path {
+                continue;
+            }
+            std::fs::write(cache.join(&sha), name).unwrap();
+            actions.push(Action {
+                path,
+                old_hash: None,
+                next_hash: Some(sha.clone()),
+            });
+            let old = PackFile {
+                path: old_path,
+                size: name.len() as u64,
+                sha256: sha.clone(),
+                mod_ids: vec![],
+                external: None,
+                force: true,
+                preserve: false,
+            };
+            assert!(obsolete_file_action(&old, sha.clone(), true).is_none());
+            assert!(
+                obsolete_file_action(&old, "edited".into(), false).is_none()
+            );
+            actions.push(obsolete_file_action(&old, sha, false).unwrap());
+        }
+        let backup = ".starlight-pack-backup-upgrade";
+        apply_files(root, &cache, backup, &actions).await.unwrap();
+        for (class, name, path) in cases {
+            assert_eq!(
+                std::fs::read(root.join(path)).unwrap(),
+                name.as_bytes()
+            );
+            assert_eq!(root.join("mods").join(name).exists(), class == 6);
+        }
+        restore_files(root, backup, &actions).await.unwrap();
+        for (class, name, path) in cases {
+            assert_eq!(
+                std::fs::read(root.join("mods").join(name)).unwrap(),
+                name.as_bytes()
+            );
+            assert_eq!(root.join(path).exists(), class == 6);
+        }
+    }
 
     pub(super) fn test_publication() -> Publication {
         serde_json::from_value(serde_json::json!({
@@ -1801,6 +1908,13 @@ mod tests {
         };
         assert!(!marker_matches(&binding, &state));
         binding.sync_marker = Some("pack:3".into());
+        assert!(marker_matches(&binding, &state));
+        binding.publication.manifest.external.push(External {
+            project_id: 42,
+            file_id: 7,
+        });
+        assert!(!marker_matches(&binding, &state));
+        binding.classified_external = true;
         assert!(marker_matches(&binding, &state));
         state.release_id = 4;
         assert!(!marker_matches(&binding, &state));

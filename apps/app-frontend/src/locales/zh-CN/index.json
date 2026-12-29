@@ -24335,8 +24335,11 @@
   "minecraft-account.skin-site.players.retry": {
     "message": "重试"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "退出登录"
+  },
   "minecraft-account.skin-site.signed-in": {
-    "message": "已登录 StarLight皮肤站"
+    "message": "StarLight 账号"
   },
   "minecraft-account.skin-site.sync-error": {
     "message": "暂时无法验证皮肤站登录状态，将自动重试。"

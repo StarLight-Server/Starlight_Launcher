@@ -28,7 +28,7 @@ pub(super) fn project_type_for_class(class_id: Option<u32>) -> &'static str {
     }
 }
 
-pub(super) fn recognized_project_type(
+pub(crate) fn recognized_project_type(
     class_id: Option<u32>,
 ) -> Option<ProjectType> {
     match class_id {

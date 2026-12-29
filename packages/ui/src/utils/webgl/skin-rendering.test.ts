@@ -7,7 +7,47 @@ import test from 'node:test'
 import * as THREE from 'three'
 
 import { ARMOR_PREVIEW_MARKER } from './armor-preview-object.ts'
-import { applyTexture, applyThreeDSkinLayers, configureSkinMaterial } from './skin-rendering.ts'
+import { applyTexture, applyThreeDSkinLayers, configureSkinMaterial, disposeCaches, loadTexture } from './skin-rendering.ts'
+
+function testTexture(size = 64) {
+    const texture = new THREE.Texture()
+    texture.image = { width: size, height: size }
+    return texture
+}
+
+test('skin textures share requests and evict old or oversized images', async (t) => {
+    t.after(disposeCaches)
+    const load = t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', async (url: string) =>
+        testTexture(url === 'huge' ? 2048 : 64),
+    )
+    const [first, second] = await Promise.all([loadTexture('a'), loadTexture('a')])
+    assert.equal(first, second)
+    assert.equal(first.flipY, false)
+    assert.equal(first.generateMipmaps, false)
+    assert.equal(load.mock.callCount(), 1)
+    let releases = 0
+    first.addEventListener('dispose', () => releases++)
+    for (let i = 0; i < 24; i++) await loadTexture(String(i))
+    assert.equal(releases, 1)
+    assert.notEqual(await loadTexture('a'), first)
+    assert.notEqual(await loadTexture('huge'), await loadTexture('huge'))
+})
+
+test('a late load cannot refill cleared textures or overwrite a new request', async (t) => {
+    t.after(disposeCaches)
+    let complete!: (value: THREE.Texture) => void
+    const old = new Promise<THREE.Texture>((resolve) => { complete = resolve })
+    const next = testTexture()
+    let calls = 0
+    t.mock.method(THREE.TextureLoader.prototype, 'loadAsync', () => ++calls === 1 ? old : Promise.resolve(next))
+    const pending = loadTexture('player')
+    disposeCaches()
+    assert.equal(await loadTexture('player'), next)
+    complete(testTexture())
+    await pending
+    assert.equal(await loadTexture('player'), next)
+    assert.equal(calls, 2)
+})
 
 function withMockSkinPixels(
     run: (texture: THREE.Texture, setPixels: (pixels: Uint8ClampedArray) => void) => void,

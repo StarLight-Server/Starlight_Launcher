@@ -52,7 +52,10 @@ type MemoryStatus = {
 
 const status = ref<MemoryStatus | null>(null)
 const optimizing = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
+let timer: ReturnType<typeof setTimeout> | undefined
+let active = false
+let refreshing = false
+let revision = 0
 
 const totalGiB = computed(() => (status.value?.total_bytes ?? 0) / 1024 ** 3)
 const availableGiB = computed(() => (status.value?.available_bytes ?? 0) / 1024 ** 3)
@@ -74,14 +77,25 @@ function formatGiB(value: number) {
 }
 
 async function refresh() {
+    clearTimeout(timer)
+    const request = ++revision
+    if (!active || document.hidden || refreshing) return
+    refreshing = true
     try {
-        status.value = await get_memory_status(
+        const result = await get_memory_status(
             props.instanceId ?? null,
             props.memory.maximum,
             props.memory.automatic,
         )
+        if (active && request === revision) status.value = result
     } catch {
         // The display retries on the next interval while the backend is starting.
+    } finally {
+        refreshing = false
+        if (active && !document.hidden) {
+            // Coalesce settings changes during a slow request into one fresh read.
+            timer = setTimeout(refresh, request === revision ? 1000 : 0)
+        }
     }
 }
 
@@ -113,12 +127,15 @@ watch(
 )
 
 onMounted(() => {
+    active = true
+    document.addEventListener('visibilitychange', refresh)
     void refresh()
-    timer = setInterval(() => void refresh(), 1000)
 })
 
 onBeforeUnmount(() => {
-    if (timer) clearInterval(timer)
+    active = false
+    document.removeEventListener('visibilitychange', refresh)
+    clearTimeout(timer)
 })
 </script>
 

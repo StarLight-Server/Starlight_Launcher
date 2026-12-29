@@ -100,8 +100,8 @@ onUnmounted(() => {
     width: 100%;
     min-width: 0;
     align-items: center;
-    gap: 1rem;
-    padding: 1.25rem;
+	gap: 0.75rem;
+	padding: 0.875rem 1rem;
     border: 1px solid var(--color-divider);
     border-radius: var(--radius-xl);
     background: var(--surface-3);
@@ -125,7 +125,7 @@ onUnmounted(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0.75rem;
+	padding: 0.5rem;
     border-radius: var(--radius-lg);
     background: var(--color-brand-highlight);
     color: var(--color-brand);
@@ -135,10 +135,10 @@ onUnmounted(() => {
     font-size: 1.25rem;
     white-space: nowrap;
 }
-@media (max-width: 520px) {
+@container (max-width: 42rem) {
     .donation-card {
         gap: 0.625rem;
-        padding: 1rem;
+		padding: 0.75rem;
     }
     .donation-amount {
         font-size: 1rem;

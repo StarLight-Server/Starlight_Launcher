@@ -1079,7 +1079,10 @@ async fn open_with_retired(
         // must not consume every slot needed by an active writer's readers.
         .max_connections(100)
         .min_connections(1)
-        .idle_timeout(None)
+        // Each connection owns a worker and page caches for every attached
+        // database. Release bursts after two idle minutes. The in-memory
+        // recovery pool below must keep its only connection open.
+        .idle_timeout(Duration::from_secs(120))
         .max_lifetime(None)
         .after_connect(move |connection, _| {
             let root = root.clone();

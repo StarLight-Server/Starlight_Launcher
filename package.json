@@ -101,7 +101,8 @@
       "qs": "6.16.1"
     },
     "patchedDependencies": {
-      "readable-stream@2.3.8": "patches/readable-stream@2.3.8.patch"
+      "readable-stream@2.3.8": "patches/readable-stream@2.3.8.patch",
+      "three@0.185.1": "patches/three@0.185.1.patch"
     },
     "peerDependencyRules": {
       "allowedVersions": {

@@ -1,0 +1,16 @@
+diff --git a/build/three.module.js b/build/three.module.js
+--- a/build/three.module.js
++++ b/build/three.module.js
+@@ -16420,1 +16420,4 @@
+-		let utils, bindingStates, uniformsGroups;
++		let utils, bindingStates, uniformsGroups;
++		// Share the LUT pixels, but keep dispose listeners local to this renderer.
++		// A listener on the global texture retains the WebGL context and canvas.
++		let dfgLUT;
+@@ -17077,1 +17080,2 @@
+-			properties.dispose();
++			dfgLUT?.dispose();
++			properties.dispose();
+@@ -18697,1 +18701,1 @@
+-				m_uniforms.dfgLUT.value = getDFGLUT();
++				m_uniforms.dfgLUT.value = dfgLUT ??= getDFGLUT().clone();

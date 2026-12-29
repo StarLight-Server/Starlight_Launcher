@@ -65,13 +65,14 @@ vi.mock('vue-router', () => ({ useRoute: () => ({ fullPath: '/' }) }))
 vi.mock('@/components/ui/MinecraftLoginModal.vue', () => ({ default: { render: () => null } }))
 vi.mock('@modrinth/ui', async () => {
     const { h, defineComponent } = await import('vue')
+    const { default: Accordion } = await import('@modrinth/ui/src/components/base/Accordion.vue')
     const container = defineComponent({
         setup(_, { slots }) {
             return () => h('div', [slots.title?.(), slots.default?.()])
         },
     })
     return {
-        Accordion: container,
+        Accordion,
         Admonition: container,
         Avatar: defineComponent({
             props: ['src'],
@@ -145,6 +146,13 @@ function mountCard() {
     return wrapper
 }
 
+async function openAccountList(wrapper: ReturnType<typeof mountCard>) {
+    await flushPromises()
+    expect(wrapper.findComponent(Draggable).exists()).toBe(false)
+    await wrapper.get('button.button-base').trigger('click')
+    await vi.waitFor(() => expect(wrapper.findComponent(Draggable).exists()).toBe(true))
+}
+
 it.each(['session_only', 'keyring'] as const)(
     'only warns about restarting after a %s login',
     async (persistence) => {
@@ -192,10 +200,10 @@ it('picks up an outside selection that lands during its own failed write', async
     const write = deferred<void>()
     vi.mocked(set_default_user).mockReturnValue(write.promise)
     const wrapper = mountCard()
-    await flushPromises()
+    await openAccountList(wrapper)
 
     await wrapper
-        .findAll('button')
+        .findAll('.accordion-content button')
         .find((button) => button.text().includes('BeforeOutsideChange'))!
         .trigger('click')
     await flushPromises()
@@ -284,7 +292,7 @@ it('renders accounts in the order saved between starts', async () => {
     ])
     backend.heads.mockResolvedValue('data:image/png;base64,avatar')
     const wrapper = mountCard()
-    await flushPromises()
+    await openAccountList(wrapper)
 
     const names = wrapper
         .findAll('p')
@@ -301,9 +309,11 @@ it('moves an account with the keyboard handle', async () => {
     ])
     backend.heads.mockResolvedValue('data:image/png;base64,avatar')
     const wrapper = mountCard()
-    await flushPromises()
+    await openAccountList(wrapper)
 
-    const row = wrapper.findAll('button').find((button) => button.text().includes('Alpha'))!
+    const row = wrapper
+        .findAll('.accordion-content button')
+        .find((button) => button.text().includes('Alpha'))!
     await row.trigger('keydown', { key: 'ArrowDown', altKey: true })
     await flushPromises()
 
@@ -319,7 +329,7 @@ it('persists the order a drag leaves behind without selecting an account', async
     ])
     backend.heads.mockResolvedValue('data:image/png;base64,avatar')
     const wrapper = mountCard()
-    await flushPromises()
+    await openAccountList(wrapper)
 
     const draggable = wrapper.findComponent(Draggable)
     const list = draggable.props('list') as Array<{ account_id: string }>
@@ -343,7 +353,7 @@ it('does not pin the default order when a drag lands where it started', async ()
     ])
     backend.heads.mockResolvedValue('data:image/png;base64,avatar')
     const wrapper = mountCard()
-    await flushPromises()
+    await openAccountList(wrapper)
 
     const draggable = wrapper.findComponent(Draggable)
     draggable.vm.$emit('start')

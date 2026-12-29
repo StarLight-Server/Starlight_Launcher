@@ -3,22 +3,29 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
 <template>
-    <div v-if="skinSiteUser" class="flex items-center gap-3 mt-2 p-3 rounded-xl bg-surface-4">
-        <Avatar :src="axolotlLogo" size="36px" />
-        <div class="flex min-w-0 flex-col">
+	<div
+		v-if="skinSiteUser || skinSiteStatus === 'error'"
+		class="mt-2 flex items-center gap-2 rounded-xl bg-surface-4 p-3"
+	>
+		<Avatar v-if="skinSiteUser" :src="axolotlLogo" size="36px" />
+		<div v-if="skinSiteUser" class="flex min-w-0 flex-1 flex-col">
             <span class="truncate font-semibold text-[var(--color-text-primary)]">{{
                 skinSiteUser.username
             }}</span>
-            <span class="text-[var(--color-text-tertiary)] text-xs">{{
+            <span class="truncate text-xs text-[var(--color-text-tertiary)]">{{
                 formatMessage(messages.skinSiteSignedIn)
             }}</span>
         </div>
-    </div>
+		<p v-else class="m-0 min-w-0 flex-1 text-sm text-[var(--color-text-tertiary)]">
+			{{ formatMessage(messages.skinSiteSyncError) }}
+		</p>
+		<Button type="quiet" size="sm" class="shrink-0 whitespace-nowrap" @click="signOutOfStarLight">
+			<LogOutIcon aria-hidden="true" />
+			{{ formatMessage(messages.skinSiteSignOut) }}
+		</Button>
+	</div>
     <p v-else-if="skinSiteStatus === 'checking'" class="text-sm text-[var(--color-text-tertiary)]">
         {{ formatMessage(messages.skinSiteChecking) }}
-    </p>
-    <p v-else-if="skinSiteStatus === 'error'" class="text-sm text-[var(--color-text-tertiary)]">
-        {{ formatMessage(messages.skinSiteSyncError) }}
     </p>
     <Button
         v-if="!offline && !skinSiteUser"
@@ -72,6 +79,7 @@
         class="w-full mt-2 bg-surface-4 border border-solid border-surface-5 rounded-xl overflow-clip"
         button-class="button-base w-full bg-transparent px-3 py-2 border-0 cursor-pointer"
         :open-by-default="false"
+		@on-open="accountListOpened = true"
     >
         <template #title>
             <div class="flex gap-2 w-full min-w-0">
@@ -100,7 +108,10 @@
                 </div>
             </div>
         </template>
-        <div class="bg-surface-4 pt-1 pb-2 border-0 border-t border-solid border-surface-5">
+        <div
+			v-if="accountListOpened"
+			class="bg-surface-4 pt-1 pb-2 border-0 border-t border-solid border-surface-5"
+		>
             <Draggable
                 v-if="accounts.length > 0"
                 :list="accounts"
@@ -244,6 +255,7 @@
 import {
     CopyIcon,
     LogInIcon,
+	LogOutIcon,
     PlusIcon,
     RadioButtonCheckedIcon,
     RadioButtonIcon,
@@ -262,9 +274,8 @@ import {
 import { useQueryClient } from '@tanstack/vue-query'
 import { listen } from '@tauri-apps/api/event'
 import type { Ref } from 'vue'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import Draggable from 'vuedraggable'
 
 import axolotlLogo from '@/assets/netherstar.png'
 import SkinSiteLoginModal from '@/components/ui/skin-site/SkinSiteLoginModal.vue'
@@ -272,12 +283,14 @@ import {
     requestSkinSitePlayers,
     selectedSkinSitePlayerId,
     selectSkinSitePlayer,
+	signOutSkinSite,
     skinSitePlayers,
     skinSitePlayersStatus,
     skinSiteStatus,
     skinSiteUser,
 } from '@/composables/skin-site-session'
 import { authenticateInstancePlayer } from '@/helpers/instance-player'
+import { clearHostedSession } from '@/helpers/hosted-packs'
 import steveSkinTexture from '@/assets/skins/steve.png?inline'
 import MinecraftLoginModal from '@/components/ui/MinecraftLoginModal.vue'
 import { useScopedEventListeners } from '@/composables/use-scoped-event-listeners'
@@ -315,6 +328,10 @@ import type { Skin } from '@/helpers/skins'
 import { get_available_skins } from '@/helpers/skins'
 import { handleSevereError, useError } from '@/store/error.js'
 
+// Keep the list mounted after the first open so collapse transitions and
+// reordering keep their state. Most launches only show the selected account.
+const Draggable = defineAsyncComponent(() => import('vuedraggable'))
+const accountListOpened = ref(false)
 const { formatMessage } = useVIntl()
 const { handleError, addNotification } = injectNotificationManager()
 const { offline, refreshBrowserOffline } = useNetworkStatus()
@@ -394,6 +411,12 @@ async function goToSkinSiteLogin() {
 function onSkinSiteSignedIn() {
     void requestSkinSitePlayers().catch(() => {})
 }
+
+async function signOutOfStarLight() {
+	signOutSkinSite()
+	await clearHostedSession().catch(handleError)
+}
+
 const STARLIGHT_YGGDRASIL_API_ROOT = 'https://skin.starlight.cool/yggdrasil'
 const accountSelectionPending = ref(false)
 const storedAccounts = ref<MinecraftCredential[]>([])
@@ -1104,9 +1127,13 @@ const messages = defineMessages({
         id: 'minecraft-account.add-microsoft-account',
         defaultMessage: 'Add Microsoft account',
     },
+	skinSiteSignOut: {
+		id: 'minecraft-account.skin-site.sign-out',
+		defaultMessage: 'Sign out',
+	},
     skinSiteSignedIn: {
         id: 'minecraft-account.skin-site.signed-in',
-        defaultMessage: 'Signed in to StarLight Skin Site',
+        defaultMessage: 'StarLight account',
     },
     skinSiteChecking: {
         id: 'minecraft-account.skin-site.checking',

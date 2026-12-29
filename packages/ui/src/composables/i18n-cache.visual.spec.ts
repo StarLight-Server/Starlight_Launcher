@@ -29,6 +29,15 @@ function format(message: string, locale: string, values: Record<string, unknown>
 }
 
 describe('message compiler cache', () => {
+    it('skips ICU parsing for plain labels and still interprets quoting', () => {
+        constructions.count = 0
+        expect(format('管理皮肤', 'zh-CN', {})).toBe('管理皮肤')
+        expect(format('Launch', 'en-US', {})).toBe('Launch')
+        expect(constructions.count).toBe(0)
+        expect(format("You''re ready", 'en-US', {})).toBe("You're ready")
+        expect(constructions.count).toBe(1)
+    })
+
     it('reuses a formatter for the same locale and message', () => {
         const message = '{count, plural, one {# item} other {# items}}'
         constructions.count = 0

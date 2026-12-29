@@ -124,13 +124,13 @@ useResizeObserver(rail, () => updateIndicator())
 	gap: 0.375rem;
 }
 .selection-rail:not(.vertical) {
-	container-type: inline-size;
+	container: navigation / inline-size;
 }
 .selection-button {
 	position: relative;
 	z-index: 1;
 	display: flex;
-	flex: 1;
+	flex: auto;
 	min-width: 0;
 	align-items: center;
 	justify-content: center;
@@ -201,9 +201,29 @@ useResizeObserver(rail, () => updateIndicator())
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-@container (max-width: 40rem) {
+@container navigation (max-width: 52rem) {
+	.selection-button {
+		gap: 0.375rem;
+		padding-inline: 0.25rem;
+	}
+}
+@container navigation (max-width: 45rem) {
+	.selection-button {
+		flex-direction: column;
+		gap: 0.125rem;
+		padding-block: 0.375rem;
+		font-size: 0.75rem;
+	}
+	.selection-label {
+		max-width: 100%;
+	}
+}
+@container navigation (max-width: 29rem) {
 	.selection-label {
 		display: none;
+	}
+	.selection-button {
+		padding-block: 0.625rem;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

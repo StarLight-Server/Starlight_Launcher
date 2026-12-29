@@ -231,10 +231,11 @@ function findSelection(
     links: Tab[],
     queryProp?: string,
 ): Selection {
+    const decodedPath = queryProp ? '' : decodeURIComponent(location.path)
+    let parent: Selection | undefined
+    let parentLength = -1
     for (let i = links.length - 1; i >= 0; i--) {
         const link = links[i]
-        const decodedPath = decodeURIComponent(location.path)
-        const decodedHref = decodeURIComponent(link.href.split('?')[0])
 
         if (queryProp) {
             const queryValue = location.query[queryProp]
@@ -244,6 +245,7 @@ function findSelection(
             continue
         }
 
+        const decodedHref = decodeURIComponent(link.href.split('?')[0])
         if (decodedPath === decodedHref) {
             return { index: i, href: link.href, isSubpage: false }
         }
@@ -254,12 +256,14 @@ function findSelection(
                     decodedPath[decodedHref.length] === '/')) ||
             link.subpages?.some((subpage) => decodedPath.includes(subpage))
 
-        if (isSubpageMatch) {
-            return { index: i, href: link.href, isSubpage: true }
+        // Users can reorder tabs. Keep scanning for an exact match or a closer parent.
+        if (isSubpageMatch && decodedHref.length > parentLength) {
+            parent = { index: i, href: link.href, isSubpage: true }
+            parentLength = decodedHref.length
         }
     }
 
-    return { index: -1, href: null, isSubpage: false }
+    return parent ?? { index: -1, href: null, isSubpage: false }
 }
 
 function selectionForIndex(index: number, isSubpage = false): Selection {

@@ -172,6 +172,7 @@ class BatchSkinRenderer {
 
         if (this.renderer) {
             this.renderer.dispose()
+            this.renderer.forceContextLoss()
         }
 
         this.renderer = null

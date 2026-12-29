@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { LRUCache } from 'lru-cache'
 import * as THREE from 'three'
 
 import {
@@ -53,9 +54,21 @@ const ARMOR_PARTS: Record<ArmorSlot, readonly ArmorPartDefinition[]> = {
     ],
 }
 
-const textureCache = new Map<string, Promise<THREE.Texture>>()
-const imageCache = new Map<string, Promise<HTMLImageElement>>()
-const trimTextureCache = new Map<string, Promise<THREE.Texture>>()
+const textureCache = new LRUCache<string, Promise<THREE.Texture>>({ max: 24 })
+const imageCache = new LRUCache<string, Promise<HTMLImageElement>>({ max: 32 })
+const trimTextureCache = new LRUCache<string, Promise<THREE.Texture>>({ max: 24 })
+
+function cacheAsset<T>(
+    cache: LRUCache<string, Promise<T>>,
+    key: string,
+    pending: Promise<T>,
+) {
+    cache.set(key, pending)
+    void pending.catch(() => {
+        if (cache.peek(key) === pending) cache.delete(key)
+    })
+    return pending
+}
 
 function textureLayerForSlot(slot: ArmorSlot): ArmorTextureLayer {
     return slot === 'leggings' ? 'leggings' : 'humanoid'
@@ -77,8 +90,7 @@ function loadTexture(url: string): Promise<THREE.Texture> {
         texture.generateMipmaps = false
         return texture
     })
-    textureCache.set(url, promise)
-    return promise
+    return cacheAsset(textureCache, url, promise)
 }
 
 function loadImage(url: string): Promise<HTMLImageElement> {
@@ -92,8 +104,7 @@ function loadImage(url: string): Promise<HTMLImageElement> {
         image.onerror = () => reject(new Error(`Failed to load armor preview image: ${url}`))
         image.src = url
     })
-    imageCache.set(url, promise)
-    return promise
+    return cacheAsset(imageCache, url, promise)
 }
 
 function imagePixels(image: CanvasImageSource, width: number, height: number): ImageData {
@@ -181,8 +192,7 @@ async function createTrimTexture(patternUrl: string, paletteUrl: string): Promis
         texture.needsUpdate = true
         return texture
     })
-    trimTextureCache.set(cacheKey, promise)
-    return promise
+    return cacheAsset(trimTextureCache, cacheKey, promise)
 }
 
 function usesDarkerTrim(material: ArmorMaterial, trimMaterial: ArmorTrimMaterial): boolean {
@@ -241,7 +251,8 @@ function createArmorMaterial(
     options: { color?: number; polygonOffset?: number; renderOrder: number },
 ): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial({
-        map: texture,
+        // Share image data only. Each renderer releases its own WebGL listeners.
+        map: texture.clone(),
         alphaTest: 0.1,
         color: options.color ?? 0xffffff,
         depthTest: true,
@@ -325,7 +336,10 @@ export function removeArmorPreview(root: THREE.Object3D): void {
         mesh.parent?.remove(mesh)
         mesh.geometry.dispose()
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-        materials.forEach((material) => material.dispose())
+        for (const material of materials) {
+            if (material instanceof THREE.MeshStandardMaterial) material.map?.dispose()
+            material.dispose()
+        }
     }
 }
 

@@ -1,25 +1,26 @@
 <script setup lang="ts">
 import { Button, defineMessages, useVIntl } from '@modrinth/ui'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { skinSiteUser } from '@/composables/skin-site-session'
 
-import SkinSiteAdminView from './SkinSiteAdminView.vue'
 import SkinSiteAnnouncements from './SkinSiteAnnouncements.vue'
 import SkinSiteBugCreateModal from './SkinSiteBugCreateModal.vue'
-import SkinSiteBugDetailView from './SkinSiteBugDetailView.vue'
-import SkinSiteBugListView from './SkinSiteBugListView.vue'
-import SkinSiteBugNotificationsView from './SkinSiteBugNotificationsView.vue'
 import SkinSiteDonationCard from './SkinSiteDonationCard.vue'
-import SkinSiteDownloadsView from './SkinSiteDownloadsView.vue'
-import SkinSiteMapView from './SkinSiteMapView.vue'
 import SkinSiteNavCards from './SkinSiteNavCards.vue'
 import SkinSitePlayerPreview from './SkinSitePlayerPreview.vue'
 import SkinSiteProfileModal from './SkinSiteProfileModal.vue'
-import SkinSiteProfileView from './SkinSiteProfileView.vue'
 import SkinSiteQuickJoin from './SkinSiteQuickJoin.vue'
-import SkinSiteReviewView from './SkinSiteReviewView.vue'
-import WikiView from './WikiView.vue'
+
+const SkinSiteAdminView = defineAsyncComponent(() => import('./SkinSiteAdminView.vue'))
+const SkinSiteBugDetailView = defineAsyncComponent(() => import('./SkinSiteBugDetailView.vue'))
+const SkinSiteBugListView = defineAsyncComponent(() => import('./SkinSiteBugListView.vue'))
+const SkinSiteBugNotificationsView = defineAsyncComponent(() => import('./SkinSiteBugNotificationsView.vue'))
+const SkinSiteDownloadsView = defineAsyncComponent(() => import('./SkinSiteDownloadsView.vue'))
+const SkinSiteMapView = defineAsyncComponent(() => import('./SkinSiteMapView.vue'))
+const SkinSiteProfileView = defineAsyncComponent(() => import('./SkinSiteProfileView.vue'))
+const SkinSiteReviewView = defineAsyncComponent(() => import('./SkinSiteReviewView.vue'))
+const WikiView = defineAsyncComponent(() => import('./WikiView.vue'))
 
 const { formatMessage } = useVIntl()
 const messages = defineMessages({
@@ -70,7 +71,10 @@ function onBugCreated(id: number) {
 
 <template>
     <div class="flex h-full min-h-0 w-full flex-col overflow-y-auto">
-        <div class="skin-site-home mx-auto flex w-full max-w-6xl flex-col gap-6 p-6">
+		<div
+			class="skin-site-home mx-auto flex w-full max-w-6xl flex-col"
+			:class="view === 'home' ? 'gap-3 p-4' : 'gap-6 p-6'"
+		>
             <template v-if="view === 'players'">
                 <div v-if="skinSiteUser" class="flex flex-wrap justify-end gap-2">
                     <Button @click="profileModal?.show()">
@@ -106,26 +110,29 @@ function onBugCreated(id: number) {
                 @back="backToBugList"
             />
 
-            <template v-else>
-                <div class="home-overview">
-                    <SkinSitePlayerPreview />
-                    <div class="flex h-full flex-col justify-between gap-6">
-                        <SkinSiteAnnouncements />
-                        <SkinSiteQuickJoin />
-                    </div>
-                </div>
-
-                <SkinSiteDonationCard />
-            </template>
-            <div class="home-toolbar">
-                <SkinSiteNavCards
-                    :active="view === 'bug-detail' || view === 'bug-notifications' ? 'bugs' : view"
-                    @navigate="(target) => (view = target === view ? 'home' : target)"
-                />
-            </div>
+			<div v-else class="home-overview grow shrink-0">
+				<SkinSitePlayerPreview />
+				<div class="flex min-w-0 flex-col gap-3">
+					<SkinSiteAnnouncements />
+					<SkinSiteDonationCard />
+					<SkinSiteQuickJoin />
+				</div>
+			</div>
+			<div
+				class="home-toolbar flex flex-wrap items-center gap-3"
+				:class="{ 'pt-3': view !== 'home' }"
+			>
+				<div class="min-w-0 flex-[1_1_19rem]">
+					<SkinSiteNavCards
+						:active="view === 'bug-detail' || view === 'bug-notifications' ? 'bugs' : view"
+						@navigate="(target) => (view = target === view ? 'home' : target)"
+					/>
+				</div>
+				<slot />
+			</div>
         </div>
-        <SkinSiteBugCreateModal ref="bugCreateModal" @created="onBugCreated" />
-        <SkinSiteProfileModal ref="profileModal" />
+		<SkinSiteBugCreateModal v-if="view === 'bugs'" ref="bugCreateModal" @created="onBugCreated" />
+		<SkinSiteProfileModal v-if="view === 'players'" ref="profileModal" />
     </div>
 </template>
 
@@ -137,22 +144,21 @@ function onBugCreated(id: number) {
 }
 .home-overview {
     display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    gap: 2rem;
-    align-items: start;
+	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+	gap: 1.25rem;
+	align-items: center;
 }
 .home-toolbar {
     position: sticky;
     bottom: 0;
     z-index: 10;
     margin-top: auto;
-    padding-top: 0.75rem;
     background: var(--color-bg);
 }
-@container (max-width: 48rem) {
+@container (max-width: 36rem) {
     .home-overview {
         grid-template-columns: minmax(0, 1fr);
-        gap: 1.5rem;
+		gap: 1rem;
     }
 }
 </style>

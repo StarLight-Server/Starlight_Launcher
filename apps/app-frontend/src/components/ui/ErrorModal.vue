@@ -221,8 +221,8 @@ const supportLink = ref(AxolotlBrandConfig.supportUrl)
 const metadata = ref({})
 
 defineExpose({
+    /** @param {string | null} [source] */
     async show(errorVal, context, canClose = true, source = null) {
-        console.log(errorVal, context, canClose, source)
         closable.value = canClose
 
         if (errorVal.message && errorVal.message.includes('Minecraft authentication error:')) {

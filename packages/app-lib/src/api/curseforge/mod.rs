@@ -35,6 +35,7 @@ pub use self::dto::*;
 pub use self::install::CurseForgeModrinthFallbackPreview;
 pub use self::install::*;
 pub use self::manual::*;
+pub(crate) use self::mapping::recognized_project_type;
 pub use self::modpack::get_modpack_target;
 pub use self::modpack::*;
 pub use self::preview::*;

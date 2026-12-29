@@ -93,7 +93,7 @@ onUnmounted(() => {
 
 <template>
 	<section class="announcements">
-		<header class="flex items-center gap-2 border-0 border-b border-solid border-surface-5 pb-4">
+		<header class="flex items-center gap-2 border-0 border-b border-solid border-surface-5 pb-2">
 			<NewspaperIcon class="size-5 text-brand" />
 			<h2 class="m-0 text-base font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.title) }}</h2>
 			<button
@@ -150,8 +150,7 @@ onUnmounted(() => {
 	display: flex;
 	min-width: 0;
 	flex-direction: column;
-	gap: 0.5rem;
-	padding: 1.5rem;
+	padding: 1rem;
 	border: 1px solid var(--color-divider);
 	border-radius: var(--radius-xl);
 	background: var(--surface-3);
@@ -159,8 +158,8 @@ onUnmounted(() => {
 .announcement-entry {
 	display: flex;
 	flex-direction: column;
-	gap: 0.625rem;
-	padding: 1.25rem 0;
+	gap: 0.25rem;
+	padding: 0.75rem 0;
 	border: 0;
 	border-bottom: 1px solid var(--color-divider);
 	background: transparent;
@@ -176,6 +175,15 @@ onUnmounted(() => {
 }
 .announcement-entry:active {
 	transform: scale(0.99);
+}
+@media (max-height: 43rem) {
+	.announcements {
+		padding-block: 0.75rem;
+	}
+	.announcement-entry {
+		gap: 0.125rem;
+		padding-block: 0.5rem;
+	}
 }
 .announcement-entry:last-child {
 	border-bottom: 0;

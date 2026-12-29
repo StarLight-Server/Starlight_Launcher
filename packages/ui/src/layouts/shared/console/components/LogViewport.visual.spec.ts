@@ -156,6 +156,39 @@ it('rebuilds wrapped offsets when filtering replaces interior rows with the same
     }
 })
 
+it('keeps large logs virtualized and drops wrapped offsets when the console is cleared', async () => {
+    const host = document.createElement('div')
+    // Constrain the extra wrapper added by Vue Test Utils like the real console pane.
+    host.style.cssText = 'height:300px;width:400px;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr)'
+    document.body.append(host)
+    const lines = Array.from({ length: 5000 }, (_, originalIndex) => ({
+        line: { text: `${originalIndex}\t${'启动器日志'.repeat(14)}`, level: 'info' as const },
+        originalIndex,
+    }))
+    const wrapper = await mountThemed(LogViewport, { lines, wrap: true }, 'dark', { attachTo: host })
+    try {
+        const height = () =>
+            Number.parseFloat((wrapper.get('.log-viewport-spacer').element as HTMLElement).style.height)
+        expect(wrapper.get('.log-viewport').element.clientHeight).toBe(300)
+        await expect.poll(height).toBeGreaterThan(lines.length * 17)
+        expect(wrapper.findAll('.log-line').length).toBeLessThan(100)
+        await expect.poll(() => wrapper.find('[data-line="5000"]').exists()).toBe(true)
+        await wrapper.setProps({ wrap: false })
+        expect(height()).toBe(lines.length * 17)
+        await wrapper.setProps({ lines: [] })
+        expect(wrapper.find('.log-line').exists()).toBe(false)
+        await wrapper.setProps({
+            wrap: true,
+            lines: [{ line: { text: 'restart', level: 'info' }, originalIndex: 0 }],
+        })
+        expect(height()).toBe(17)
+        expect(wrapper.get('.log-line-content').text()).toBe('restart')
+    } finally {
+        wrapper.unmount()
+        host.remove()
+    }
+})
+
 it('measures ANSI-heavy wrapped rows like their visible plain-text equivalents', async () => {
     const host = document.createElement('div')
     host.style.cssText = 'height:300px;width:400px;position:relative'

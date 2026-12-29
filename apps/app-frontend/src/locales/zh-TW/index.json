@@ -10154,8 +10154,11 @@
   "minecraft-account.skin-site.players.retry": {
     "message": "重試"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "登出"
+  },
   "minecraft-account.skin-site.signed-in": {
-    "message": "已登入 StarLight皮膚站"
+    "message": "StarLight 帳號"
   },
   "minecraft-account.skin-site.sync-error": {
     "message": "暫時無法驗證皮膚站登入狀態，將自動重試。"

@@ -291,6 +291,12 @@ export function buildLocaleMessages(
 const fallbackFormatterCache = new LRUCache<string, IntlMessageFormat>({ max: 500 })
 const messageFormatterCache = new LRUCache<string, IntlMessageFormat>({ max: 1000 })
 
+// Ordinary labels need no ICU parser, locale resolution or formatter cache.
+// Leave quoting, tags and placeholders to IntlMessageFormat.
+function isPlainMessage(message: string) {
+    return !/[{}'<]/.test(message)
+}
+
 function getCachedFormatter(
     cache: LRUCache<string, IntlMessageFormat>,
     locale: string,
@@ -322,6 +328,7 @@ export function createMessageCompiler(): MessageCompiler {
             return () => key
         }
 
+        if (isPlainMessage(messageString)) return () => messageString
         try {
             const formatter = getCachedFormatter(messageFormatterCache, locale, messageString)
             return (ctx: MessageContext) => {
@@ -367,12 +374,10 @@ export function useVIntl(): VIntlFormatters & { locale: Ref<string> } {
             // Fallback to defaultMessage if key not found
             const defaultMsg = descriptor.defaultMessage ?? key
             try {
-                const formatter = getCachedFormatter(
-                    fallbackFormatterCache,
-                    locale.value,
-                    defaultMsg,
-                )
-                result = formatter.format(values ?? {}) as string
+                result = isPlainMessage(defaultMsg)
+                    ? defaultMsg
+                    : (getCachedFormatter(fallbackFormatterCache, locale.value, defaultMsg)
+                          .format(values ?? {}) as string)
             } catch {
                 result = defaultMsg
             }

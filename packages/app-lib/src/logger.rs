@@ -512,8 +512,11 @@ fn filter_log_entries<F>(contents: &[u8], keep: F) -> Option<Vec<u8>>
 where
     F: Fn(chrono::DateTime<chrono::FixedOffset>, u8) -> bool,
 {
-    let mut kept = Vec::with_capacity(contents.len());
-    let mut changed = false;
+    // Most active log segments are entirely within the retention window.
+    // Keep ranges borrowed until the first line actually has to be dropped.
+    let mut kept = Vec::new();
+    let mut start = 0;
+    let mut offset = 0;
     let mut keep_entry = true;
 
     for line in contents.split_inclusive(|byte| *byte == b'\n') {
@@ -526,14 +529,18 @@ where
             None => {}
         }
 
-        if keep_entry {
-            kept.extend_from_slice(line);
-        } else {
-            changed = true;
+        if !keep_entry {
+            kept.extend_from_slice(&contents[start..offset]);
+            start = offset + line.len();
         }
+        offset += line.len();
     }
 
-    changed.then_some(kept)
+    if start == 0 {
+        return None;
+    }
+    kept.extend_from_slice(&contents[start..]);
+    Some(kept)
 }
 
 /// Drops log lines that fall outside the retention ladder.

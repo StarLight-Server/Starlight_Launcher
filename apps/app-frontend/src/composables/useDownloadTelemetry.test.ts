@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { effectScope, ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 
 import type { InstallJobStatus } from '../helpers/install.ts'
 import { useDownloadTelemetry } from './useDownloadTelemetry.ts'
@@ -27,6 +27,26 @@ afterEach(() => {
 })
 
 describe('useDownloadTelemetry', () => {
+    it('only schedules sampling while at least one download is running', async () => {
+        vi.useFakeTimers()
+        const scope = effectScope()
+        const jobs = ref<ReturnType<typeof job>[]>([])
+        const display = scope.run(() => useDownloadTelemetry(jobs))!
+        expect(vi.getTimerCount()).toBe(0)
+        jobs.value = [job()]
+        await nextTick()
+        expect(vi.getTimerCount()).toBe(1)
+        expect(display(jobs.value[0])?.speed_bytes_per_second).toBe(10)
+        jobs.value[0].status = 'succeeded'
+        await nextTick()
+        expect(vi.getTimerCount()).toBe(0)
+        jobs.value = [job(), job('second')]
+        await nextTick()
+        expect(vi.getTimerCount()).toBe(1)
+        scope.stop()
+        expect(vi.getTimerCount()).toBe(0)
+    })
+
     it('samples the latest speed and ETA once per second while progress remains live', () => {
         vi.useFakeTimers()
         const scope = effectScope()

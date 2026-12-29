@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { onScopeDispose, type Ref, shallowRef } from 'vue'
+import { type Ref, shallowRef, watch } from 'vue'
 
 import type { InstallJobSnapshot } from '@/helpers/install'
 
@@ -30,11 +30,19 @@ export function useDownloadTelemetry(jobs: Readonly<Ref<TelemetryJob[]>>) {
         )
     }
 
-    const telemetry = shallowRef(sample())
-    const timer = setInterval(() => {
-        telemetry.value = sample()
-    }, 1000)
-    onScopeDispose(() => clearInterval(timer))
+    const telemetry = shallowRef(new Map<string, DownloadTelemetry>())
+    watch(
+        () => jobs.value.some((job) => job.status === 'running'),
+        (running, _, onCleanup) => {
+            telemetry.value = sample()
+            if (!running) return
+            const timer = setInterval(() => {
+                telemetry.value = sample()
+            }, 1000)
+            onCleanup(() => clearInterval(timer))
+        },
+        { immediate: true },
+    )
 
     return (job?: TelemetryJob): DownloadTelemetry | undefined => {
         if (!job || job.status !== 'running') return undefined

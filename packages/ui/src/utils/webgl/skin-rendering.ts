@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { LRUCache } from 'lru-cache'
 import * as THREE from 'three'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -179,9 +180,12 @@ function hasTranslucentSkinPixels(pixels: Uint8ClampedArray | null): boolean {
     return false
 }
 
-export function applyThreeDSkinLayers(model: THREE.Object3D, texture?: THREE.Texture): void {
+export function applyThreeDSkinLayers(
+    model: THREE.Object3D,
+    texture?: THREE.Texture,
+    pixels = texture ? readSkinPixels(texture) : null,
+): void {
     offsetNonLegModelParts(model)
-    const pixels = texture ? readSkinPixels(texture) : null
     const hasTranslucentPixels = hasTranslucentSkinPixels(pixels)
     if (!pixels || !texture) return
     model.traverse((child) => {
@@ -230,37 +234,32 @@ export function applyThreeDSkinLayers(model: THREE.Object3D, texture?: THREE.Tex
     })
 }
 
-const modelCache: Map<string, GLTF> = new Map()
-const modelPromiseCache: Map<string, Promise<GLTF>> = new Map()
-const textureCache: Map<string, THREE.Texture> = new Map()
+// Classic and slim share the same cached source across all previews.
+const modelCache = new LRUCache<string, Promise<GLTF>>({ max: 2 })
+// Texture keys can contain an entire data URL. Limit both the number of
+// cached players and the approximate decoded pixels plus key storage.
+const textureCache = new LRUCache<string, THREE.Texture>({
+	max: 24,
+	maxSize: 4 * 1024 * 1024,
+	sizeCalculation(texture, key) {
+		const image = texture.image as { width: number; height: number }
+		return image.width * image.height * 4 + key.length * 2
+	},
+	dispose: (texture) => texture.dispose(),
+})
 const texturePromiseCache: Map<string, Promise<THREE.Texture>> = new Map()
 
 export async function loadModel(modelUrl: string): Promise<GLTF> {
-    if (modelCache.has(modelUrl)) {
-        return modelCache.get(modelUrl)!
+    const cached = modelCache.get(modelUrl)
+    if (cached) return cached
+    const promise = new GLTFLoader().loadAsync(modelUrl)
+    modelCache.set(modelUrl, promise)
+    try {
+        return await promise
+    } catch (error) {
+        if (modelCache.peek(modelUrl) === promise) modelCache.delete(modelUrl)
+        throw error
     }
-
-    if (modelPromiseCache.has(modelUrl)) {
-        return modelPromiseCache.get(modelUrl)!
-    }
-
-    const loader = new GLTFLoader()
-    const promise = new Promise<GLTF>((resolve, reject) => {
-        loader.load(
-            modelUrl,
-            (gltf) => {
-                modelCache.set(modelUrl, gltf)
-                resolve(gltf)
-            },
-            undefined,
-            reject,
-        )
-    }).finally(() => {
-        modelPromiseCache.delete(modelUrl)
-    })
-
-    modelPromiseCache.set(modelUrl, promise)
-    return promise
 }
 
 export async function loadTexture(
@@ -269,36 +268,29 @@ export async function loadTexture(
 ): Promise<THREE.Texture> {
     const cacheKey = `${textureUrl}_${JSON.stringify(config)}`
 
-    if (textureCache.has(cacheKey)) {
-        return textureCache.get(cacheKey)!
-    }
+    const cached = textureCache.get(cacheKey)
+    if (cached) return cached
 
-    if (texturePromiseCache.has(cacheKey)) {
-        return texturePromiseCache.get(cacheKey)!
-    }
+    const pending = texturePromiseCache.get(cacheKey)
+    if (pending) return pending
 
-    const textureLoader = new THREE.TextureLoader()
-    const promise = new Promise<THREE.Texture>((resolve, reject) => {
-        textureLoader.load(
-            textureUrl,
-            (texture) => {
-                texture.colorSpace = config.textureColorSpace ?? THREE.SRGBColorSpace
-                texture.flipY = config.textureFlipY ?? false
-                texture.magFilter = config.textureMagFilter ?? THREE.NearestFilter
-                texture.minFilter = config.textureMinFilter ?? THREE.NearestFilter
-
-                textureCache.set(cacheKey, texture)
-                resolve(texture)
-            },
-            undefined,
-            reject,
-        )
-    }).finally(() => {
-        texturePromiseCache.delete(cacheKey)
-    })
-
+    const promise = new THREE.TextureLoader().loadAsync(textureUrl)
     texturePromiseCache.set(cacheKey, promise)
-    return promise
+    try {
+        const texture = await promise
+        texture.colorSpace = config.textureColorSpace ?? THREE.SRGBColorSpace
+        texture.flipY = config.textureFlipY ?? false
+        texture.magFilter = config.textureMagFilter ?? THREE.NearestFilter
+        texture.minFilter = config.textureMinFilter ?? THREE.NearestFilter
+        if (texture.minFilter === THREE.NearestFilter || texture.minFilter === THREE.LinearFilter) {
+            texture.generateMipmaps = false
+        }
+        // A cleared cache may already have a new request for the same URL.
+        if (texturePromiseCache.get(cacheKey) === promise) textureCache.set(cacheKey, texture)
+        return texture
+    } finally {
+        if (texturePromiseCache.get(cacheKey) === promise) texturePromiseCache.delete(cacheKey)
+    }
 }
 
 function applyMap(mat: THREE.MeshStandardMaterial, texture: THREE.Texture | null): boolean {
@@ -374,8 +366,9 @@ function setCommonMaterialProperties(mat: THREE.MeshStandardMaterial): void {
     }
 }
 
-export function applyTexture(model: THREE.Object3D, texture: THREE.Texture): void {
-    const hasTranslucentPixels = hasTranslucentSkinPixels(readSkinPixels(texture))
+export function applyTexture(model: THREE.Object3D, texture: THREE.Texture, withLayers = false): void {
+    const pixels = readSkinPixels(texture)
+    const hasTranslucentPixels = hasTranslucentSkinPixels(pixels)
     model.traverse((child) => {
         if ((child as THREE.Mesh).isMesh) {
             const mesh = child as THREE.Mesh
@@ -407,6 +400,7 @@ export function applyTexture(model: THREE.Object3D, texture: THREE.Texture): voi
             })
         }
     })
+    if (withLayers) applyThreeDSkinLayers(model, texture, pixels)
 }
 
 export function applyCapeTexture(
@@ -490,8 +484,7 @@ export async function setupSkinModel(
     ])
 
     const model = gltf.scene.clone()
-    applyTexture(model, texture)
-    applyThreeDSkinLayers(model, texture)
+    applyTexture(model, texture, true)
 
     const capeTexture = capeTextureUrl
         ? await loadTexture(capeTextureUrl, config).catch((error) => {
@@ -507,12 +500,7 @@ export async function setupSkinModel(
 }
 
 export function disposeCaches(): void {
-    Array.from(textureCache.values()).forEach((texture) => {
-        texture.dispose()
-    })
-
     textureCache.clear()
     texturePromiseCache.clear()
     modelCache.clear()
-    modelPromiseCache.clear()
 }

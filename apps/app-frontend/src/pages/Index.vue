@@ -22,7 +22,7 @@ import {
 } from '@modrinth/ui'
 import { useQueryClient } from '@tanstack/vue-query'
 import { onClickOutside } from '@vueuse/core'
-import { computed, inject, onUnmounted, provide, type Ref, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, onUnmounted, provide, type Ref, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
@@ -48,16 +48,14 @@ import HomeAnnouncementEntry from '@/components/home/HomeAnnouncementEntry.vue'
 import HomeLaunchProgress from '@/components/home/HomeLaunchProgress.vue'
 import SkinSiteHome from '@/components/ui/skin-site/SkinSiteHome.vue'
 import HomeDailyChallenge from '@/components/home/HomeDailyChallenge.vue'
-import HomeDashboard from '@/components/home/HomeDashboard.vue'
 import HomeGreetingAccountModal from '@/components/home/HomeGreetingAccountModal.vue'
 import HomeInstancePickerModal from '@/components/home/HomeInstancePickerModal.vue'
 import HomeMinecraftNews from '@/components/home/HomeMinecraftNews.vue'
-import HomeMinimal from '@/components/home/HomeMinimal.vue'
-import HomeMinimalCustomizer from '@/components/home/HomeMinimalCustomizer.vue'
 import HomePlayInsights from '@/components/home/HomePlayInsights.vue'
 import { useHomeInstanceSelection } from '@/components/home/use-home-instance-selection'
 import { useInstanceList } from '@/composables/instances/use-instance-list'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
+import { skinSiteUser } from '@/composables/skin-site-session'
 import { get_default_user, users } from '@/helpers/auth'
 import {
     appSettingsKeys,
@@ -67,6 +65,10 @@ import {
 import { useBreadcrumbs } from '@/store/breadcrumbs'
 import { useTheming } from '@/store/state'
 import type { FeatureFlag, HomeLayout } from '@/store/theme'
+
+const HomeDashboard = defineAsyncComponent(() => import('@/components/home/HomeDashboard.vue'))
+const HomeMinimal = defineAsyncComponent(() => import('@/components/home/HomeMinimal.vue'))
+const HomeMinimalCustomizer = defineAsyncComponent(() => import('@/components/home/HomeMinimalCustomizer.vue'))
 
 const { handleError } = injectNotificationManager()
 const route = useRoute()
@@ -420,6 +422,7 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
 
 <template>
     <HomeInstancePickerModal
+        v-if="!showServerHome"
         ref="instancePicker"
         :instances="instances"
         :selected-instance-id="selectedInstanceId"
@@ -427,14 +430,14 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
         :save-selection="selectMinimalInstance"
     />
     <HomeGreetingAccountModal
+        v-if="!showServerHome"
         ref="greetingAccountModal"
         :account-name="playerName"
         :can-edit-nickname="playerAccountId !== null"
         @save="saveGreetingOverride"
         @closed="greetingEditorOpen = false"
     />
-    <SkinSiteHome v-if="showServerHome" />
-    <div v-else class="min-h-full">
+	<div v-if="!showServerHome" class="min-h-full">
         <HomeDashboard
             v-if="!isMinimal && dashboardConfig"
             ref="dashboard"
@@ -452,120 +455,133 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
             :layout="minimalLayout"
         />
     </div>
-    <div class="home-floating-controls" :style="floatingControlsStyle">
-        <button
-            v-if="!isMinimal"
-            class="home-floating-action px-3 text-sm font-semibold"
-            type="button"
-            @click="switchStandardHome"
-        >
-            {{ formatMessage(showServerHome ? messages.dashboardHome : messages.serverHome) }}
-        </button>
-        <template v-if="!isMinimal && showDashboard">
-            <button
-                v-if="dashboardEditing"
-                type="button"
-                class="home-floating-action home-floating-add"
-                @click="openWidgetPicker"
-            >
-                <PlusIcon aria-hidden="true" />
-                {{ formatMessage(messages.addWidget) }}
-            </button>
-            <button
-                v-if="dashboardEditing"
-                v-tooltip="formatMessage(messages.resetWidgetLayout)"
-                type="button"
-                class="home-floating-action w-8 p-0"
-                :aria-label="formatMessage(messages.resetWidgetLayout)"
-                @click="resetDashboardConfig"
-            >
-                <RotateCounterClockwiseIcon />
-            </button>
-            <button
-                v-tooltip="
-                    formatMessage(
-                        dashboardEditing ? messages.doneEditing : messages.customizeWidgets,
-                    )
-                "
-                type="button"
-                class="home-floating-action w-8 p-0"
-                :class="{ 'is-active': dashboardEditing }"
-                :aria-label="
-                    formatMessage(
-                        dashboardEditing ? messages.doneEditing : messages.customizeWidgets,
-                    )
-                "
-                :aria-pressed="dashboardEditing"
-                @click="toggleDashboardEditing"
-            >
-                <CheckIcon v-if="dashboardEditing" />
-                <PencilIcon v-else />
-            </button>
-            <button
-                v-if="dashboardEditing"
-                v-tooltip="
-                    formatMessage(
-                        isFreeWidgetLayout
-                            ? messages.switchToGridWidgetLayout
-                            : messages.switchToFreeWidgetLayout,
-                    )
-                "
-                type="button"
-                role="switch"
-                class="home-layout-switch home-widget-layout-switch"
-                :class="{ 'is-free': isFreeWidgetLayout }"
-                :aria-checked="isFreeWidgetLayout"
-                :aria-label="formatMessage(messages.widgetLayoutToggle)"
-                @click="toggleWidgetLayout"
-            >
-                <span class="home-layout-switch-option home-widget-layout-grid" aria-hidden="true">
-                    <GridIcon />
-                </span>
-                <span class="home-layout-switch-thumb" aria-hidden="true" />
-                <span class="home-layout-switch-option home-widget-layout-free" aria-hidden="true">
-                    <MoveIcon />
-                </span>
-            </button>
-        </template>
-        <template v-else-if="isMinimal">
-            <button
-                ref="minimalCustomizeButton"
-                v-tooltip="formatMessage(messages.customizeMinimal)"
-                type="button"
-                class="home-floating-action home-minimal-customize w-8 p-0"
-                :class="{ 'is-active': minimalCustomizerOpen }"
-                :aria-label="formatMessage(messages.customizeMinimal)"
-                :aria-expanded="minimalCustomizerOpen"
-                @click="minimalCustomizerOpen = !minimalCustomizerOpen"
-            >
-                <PaletteIcon />
-            </button>
-        </template>
-        <button
-            v-tooltip="
-                formatMessage(isMinimal ? messages.switchToInformation : messages.switchToMinimal)
-            "
-            type="button"
-            role="switch"
-            class="home-layout-switch"
-            :class="{ 'is-minimal': isMinimal, 'has-divider': isMinimal || showDashboard }"
-            :disabled="switchingLayout"
-            :aria-checked="isMinimal"
-            :aria-label="formatMessage(messages.homeLayoutToggle)"
-            @click="toggleHomeLayout"
-        >
-            <span
-                class="home-layout-switch-option home-layout-switch-information"
-                aria-hidden="true"
-            >
-                <LayoutTemplateIcon />
-            </span>
-            <span class="home-layout-switch-thumb" aria-hidden="true" />
-            <span class="home-layout-switch-option home-layout-switch-minimal" aria-hidden="true">
-                <MinimizeIcon />
-            </span>
-        </button>
-    </div>
+	<component
+		:is="showServerHome ? SkinSiteHome : 'div'"
+		:key="showServerHome ? skinSiteUser?.uuid ?? 'signed-out' : 'dashboard'"
+		:class="{
+			contents: !showServerHome,
+			'pb-10': showServerHome && themeStore.getFeatureFlag('page_path'),
+		}"
+	>
+		<div
+			class="home-floating-controls"
+			:class="showServerHome ? 'ml-auto' : 'fixed'"
+			:style="showServerHome ? undefined : floatingControlsStyle"
+		>
+			<button
+				v-if="!isMinimal"
+				class="home-floating-action px-3 text-sm font-semibold"
+				type="button"
+				@click="switchStandardHome"
+			>
+				{{ formatMessage(showServerHome ? messages.dashboardHome : messages.serverHome) }}
+			</button>
+			<template v-if="!isMinimal && showDashboard">
+				<button
+					v-if="dashboardEditing"
+					type="button"
+					class="home-floating-action home-floating-add"
+					@click="openWidgetPicker"
+				>
+					<PlusIcon aria-hidden="true" />
+					{{ formatMessage(messages.addWidget) }}
+				</button>
+				<button
+					v-if="dashboardEditing"
+					v-tooltip="formatMessage(messages.resetWidgetLayout)"
+					type="button"
+					class="home-floating-action w-8 p-0"
+					:aria-label="formatMessage(messages.resetWidgetLayout)"
+					@click="resetDashboardConfig"
+				>
+					<RotateCounterClockwiseIcon />
+				</button>
+				<button
+					v-tooltip="
+						formatMessage(
+							dashboardEditing ? messages.doneEditing : messages.customizeWidgets,
+						)
+					"
+					type="button"
+					class="home-floating-action w-8 p-0"
+					:class="{ 'is-active': dashboardEditing }"
+					:aria-label="
+						formatMessage(
+							dashboardEditing ? messages.doneEditing : messages.customizeWidgets,
+						)
+					"
+					:aria-pressed="dashboardEditing"
+					@click="toggleDashboardEditing"
+				>
+					<CheckIcon v-if="dashboardEditing" />
+					<PencilIcon v-else />
+				</button>
+				<button
+					v-if="dashboardEditing"
+					v-tooltip="
+						formatMessage(
+							isFreeWidgetLayout
+								? messages.switchToGridWidgetLayout
+								: messages.switchToFreeWidgetLayout,
+						)
+					"
+					type="button"
+					role="switch"
+					class="home-layout-switch home-widget-layout-switch"
+					:class="{ 'is-free': isFreeWidgetLayout }"
+					:aria-checked="isFreeWidgetLayout"
+					:aria-label="formatMessage(messages.widgetLayoutToggle)"
+					@click="toggleWidgetLayout"
+				>
+					<span class="home-layout-switch-option home-widget-layout-grid" aria-hidden="true">
+						<GridIcon />
+					</span>
+					<span class="home-layout-switch-thumb" aria-hidden="true" />
+					<span class="home-layout-switch-option home-widget-layout-free" aria-hidden="true">
+						<MoveIcon />
+					</span>
+				</button>
+			</template>
+			<template v-else-if="isMinimal">
+				<button
+					ref="minimalCustomizeButton"
+					v-tooltip="formatMessage(messages.customizeMinimal)"
+					type="button"
+					class="home-floating-action home-minimal-customize w-8 p-0"
+					:class="{ 'is-active': minimalCustomizerOpen }"
+					:aria-label="formatMessage(messages.customizeMinimal)"
+					:aria-expanded="minimalCustomizerOpen"
+					@click="minimalCustomizerOpen = !minimalCustomizerOpen"
+				>
+					<PaletteIcon />
+				</button>
+			</template>
+			<button
+				v-tooltip="
+					formatMessage(isMinimal ? messages.switchToInformation : messages.switchToMinimal)
+				"
+				type="button"
+				role="switch"
+				class="home-layout-switch"
+				:class="{ 'is-minimal': isMinimal, 'has-divider': isMinimal || showDashboard }"
+				:disabled="switchingLayout"
+				:aria-checked="isMinimal"
+				:aria-label="formatMessage(messages.homeLayoutToggle)"
+				@click="toggleHomeLayout"
+			>
+				<span
+					class="home-layout-switch-option home-layout-switch-information"
+					aria-hidden="true"
+				>
+					<LayoutTemplateIcon />
+				</span>
+				<span class="home-layout-switch-thumb" aria-hidden="true" />
+				<span class="home-layout-switch-option home-layout-switch-minimal" aria-hidden="true">
+					<MinimizeIcon />
+				</span>
+			</button>
+		</div>
+	</component>
     <HomeMinimalCustomizer
         v-if="isMinimal && minimalCustomizerOpen"
         ref="minimalCustomizer"
@@ -592,7 +608,6 @@ if (!loadedInstances || loadedInstances.length > 0) void fetchPlayerName()
 
 <style scoped>
 .home-floating-controls {
-    position: fixed;
     z-index: 40;
     display: flex;
     flex-wrap: wrap;

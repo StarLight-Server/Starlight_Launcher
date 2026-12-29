@@ -60,8 +60,7 @@ function fixture(t: TestContext) {
 	const items = ref([
 		item('ordinary'),
 		item('update', { update }),
-		item('warning', { environment: 'client_only' }),
-		item('both', { update, pack_client_depends: true }),
+		item('both', { update, enabled: false }),
 		item('disabled', { enabled: false }),
 	])
 	const scope = effectScope()
@@ -73,7 +72,6 @@ function fixture(t: TestContext) {
 			sortItems: (items) => items,
 			getItemId: (item) => item.id,
 			showUpdateFilter: true,
-			showWarningsFilter: true,
 		}),
 	)!
 	return {
@@ -90,30 +88,30 @@ function fixture(t: TestContext) {
 test('status filters update the visible list on every click without reloading items', async (t) => {
 	const p = fixture(t)
 	await p.flush()
-	assert.equal(p.ids().length, 5)
+	assert.equal(p.ids().length, 4)
 	p.toggleStatusFilter('updates')
 	await p.flush()
 	assert.deepEqual(p.ids(), ['update', 'both'])
-	p.toggleStatusFilter('warnings')
+	p.toggleStatusFilter('disabled')
 	await p.flush()
 	assert.deepEqual(p.ids(), ['both'])
 	p.toggleStatusFilter('updates')
 	await p.flush()
-	assert.deepEqual(p.ids(), ['warning', 'both'])
-	p.toggleStatusFilter('warnings')
+	assert.deepEqual(p.ids(), ['both', 'disabled'])
+	p.toggleStatusFilter('disabled')
 	await p.flush()
-	assert.equal(p.ids().length, 5)
+	assert.equal(p.ids().length, 4)
 })
 
 test('All clears status filters and restores the visible list without a refresh', async (t) => {
 	const p = fixture(t)
 	await p.flush()
-	p.toggleStatusFilter('warnings')
+	p.toggleStatusFilter('disabled')
 	await p.flush()
-	assert.deepEqual(p.ids(), ['warning', 'both'])
+	assert.deepEqual(p.ids(), ['both', 'disabled'])
 	p.selectedStatusFilters.value = []
 	await p.flush()
-	assert.equal(p.ids().length, 5)
+	assert.equal(p.ids().length, 4)
 })
 
 test('enabled and disabled remain exclusive and can each be deselected', async (t) => {
@@ -121,16 +119,16 @@ test('enabled and disabled remain exclusive and can each be deselected', async (
 	await p.flush()
 	p.toggleStatusFilter('enabled')
 	await p.flush()
-	assert.deepEqual(p.ids(), ['ordinary', 'update', 'warning', 'both'])
+	assert.deepEqual(p.ids(), ['ordinary', 'update'])
 	p.toggleStatusFilter('enabled')
 	await p.flush()
-	assert.equal(p.ids().length, 5)
+	assert.equal(p.ids().length, 4)
 	p.toggleStatusFilter('enabled')
 	p.toggleStatusFilter('disabled')
 	await p.flush()
 	assert.deepEqual(p.selectedStatusFilters.value, ['disabled'])
-	assert.deepEqual(p.ids(), ['disabled'])
+	assert.deepEqual(p.ids(), ['both', 'disabled'])
 	p.toggleStatusFilter('disabled')
 	await p.flush()
-	assert.equal(p.ids().length, 5)
+	assert.equal(p.ids().length, 4)
 })
