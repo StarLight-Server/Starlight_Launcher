@@ -24335,8 +24335,11 @@
   "minecraft-account.skin-site.players.retry": {
     "message": "Retry"
   },
+  "minecraft-account.skin-site.sign-out": {
+    "message": "Sign out"
+  },
   "minecraft-account.skin-site.signed-in": {
-    "message": "Signed in to StarLight Skin Site"
+    "message": "StarLight account"
   },
   "minecraft-account.skin-site.sync-error": {
     "message": "Could not verify the skin site session. Retrying automatically."
