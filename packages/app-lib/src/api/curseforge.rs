@@ -8247,7 +8247,9 @@ fn project_type_for_class(class_id: Option<u32>) -> &'static str {
     }
 }
 
-pub(crate) fn recognized_project_type(class_id: Option<u32>) -> Option<ProjectType> {
+pub(crate) fn recognized_project_type(
+    class_id: Option<u32>,
+) -> Option<ProjectType> {
     match class_id {
         Some(6) => Some(ProjectType::Mod),
         Some(12) => Some(ProjectType::ResourcePack),
