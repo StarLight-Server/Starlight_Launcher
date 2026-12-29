@@ -69,16 +69,21 @@ Starlight 的产品改动主要位于：
 
 ## 发布新版本
 
-发布流程由 [`.github/workflows/axolotl-release.yml`](.github/workflows/axolotl-release.yml) 自动完成。版本号以 Git 标签为准，必须符合[语义化版本格式](https://semver.org/lang/zh-CN/)。
+本地和 [GitHub 发布工作流](.github/workflows/build-on-tag.yml) 共用[预检脚本](scripts/axolotl/release-preflight.mjs)。先提交项目改动和对应版本的中英文公告，确保本机已登录 GitHub CLI，并可使用项目指定的 Node.js、pnpm、Cargo 和 rustfmt。
 
-打标签并推送到远端即可触发发布工作流：
+从仓库根目录执行以下命令。将示例版本号换为本次版本。任何一步失败都要先修复并重新预检。
 
 ```powershell
-git tag -a v1.2.3 -m "Starlight Launcher 1.2.3"
+git fetch origin --tags
+if ($LASTEXITCODE) { throw '获取标签失败' }
+pnpm install --frozen-lockfile
+if ($LASTEXITCODE) { throw '依赖安装失败' }
+node scripts/axolotl/release-preflight.mjs v1.2.3 --create-tag
+if ($LASTEXITCODE) { throw '预检或创建标签失败' }
 git push origin v1.2.3
 ```
 
-预发布版本请使用带后缀的标签（如 `v1.2.3-beta.1`）。
+预发布版本使用带后缀的标签（如 `v1.2.3-beta3`）。省略 `--create-tag` 可只做检查。脚本会核对必要的祖先提交和已发布版本的迁移历史，检查品牌、翻译、发布测试和 Rust 格式，并生成发布说明。全部通过后才会创建新标签，不覆盖已有标签。签名密钥配置由 GitHub Actions 单独检查。
 
 **自动发布工作流执行步骤**：
 1. 将标签版本写入桌面应用构建配置。

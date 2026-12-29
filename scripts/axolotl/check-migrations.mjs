@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
 const migrationsDirectories = ['packages/app-lib/migrations', 'packages/app-lib/backup_migrations']
-const repository = process.env.GITHUB_REPOSITORY ?? 'ApTx2012/Starlight_Lancher'
+const repository = process.env.GITHUB_REPOSITORY ?? 'StarLight-Server/Starlight_Launcher'
 // Starlight's first release anchors the immutable migration history in this fork.
 const canonicalBootstrap = {
     ref: '71a8e65085c60eeb4154dd3fc39c0d84ed6fd18c',
