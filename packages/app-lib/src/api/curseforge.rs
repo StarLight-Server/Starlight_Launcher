@@ -72,7 +72,7 @@ fn unique_metadata_chunks(mut ids: Vec<u32>) -> Vec<Vec<u32>> {
         .collect()
 }
 
-async fn get_modpack_projects(
+pub(crate) async fn get_modpack_projects(
     project_ids: Vec<u32>,
 ) -> crate::Result<HashMap<u32, CurseForgeProject>> {
     let chunks = unique_metadata_chunks(project_ids);
@@ -8247,7 +8247,7 @@ fn project_type_for_class(class_id: Option<u32>) -> &'static str {
     }
 }
 
-fn recognized_project_type(class_id: Option<u32>) -> Option<ProjectType> {
+pub(crate) fn recognized_project_type(class_id: Option<u32>) -> Option<ProjectType> {
     match class_id {
         Some(6) => Some(ProjectType::Mod),
         Some(12) => Some(ProjectType::ResourcePack),

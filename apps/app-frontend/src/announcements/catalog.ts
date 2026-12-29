@@ -33,6 +33,25 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.0.9',
+		version: '1.0.9',
+		publishedAt: '2026-12-29',
+		title: {
+			'en-US': 'Starlight Launcher 1.0.9',
+			'zh-CN': 'Starlight Launcher 1.0.9',
+		},
+		changes: {
+			fixed: [
+				{
+					'en-US':
+						'Hosted packs now install CurseForge resource packs in resourcepacks and shaders in shaderpacks. The next sync corrects files previously installed in mods.',
+					'zh-CN':
+						'托管整合包现在将 CurseForge 资源包安装到 resourcepacks，将光影安装到 shaderpacks。下次同步时会纠正此前误装到 mods 的文件。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.0.8',
 		version: '1.0.8',
 		publishedAt: '2026-12-28',
