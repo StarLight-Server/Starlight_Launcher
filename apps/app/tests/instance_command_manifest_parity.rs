@@ -239,17 +239,18 @@ fn player_skin_lookup_is_registered_and_allowed_for_main_window() {
     );
 }
 
+fn manifest_plugin<'a>(source: &'a str, plugin: &str) -> Option<&'a str> {
+    let prefix = format!("\"{plugin}\",");
+    source
+        .split(".plugin(")
+        .skip(1)
+        .map(str::trim_start)
+        .find(|entry| entry.starts_with(&prefix))
+}
+
 fn manifest_commands<'a>(source: &'a str, plugin: &str) -> BTreeSet<&'a str> {
-    let instance_plugin = source
-        .match_indices(".plugin(")
-        .find(|(index, _)| {
-            source[index + ".plugin(".len()..]
-                .trim_start()
-                .starts_with(&format!("\"{plugin}\","))
-        })
-        .map(|(index, _)| index)
-        .expect("missing InlinedPlugin");
-    bracket_contents_after(&source[instance_plugin..], ".commands(&[")
+    let entry = manifest_plugin(source, plugin).expect("missing InlinedPlugin");
+    bracket_contents_after(entry, ".commands(&[")
         .split(',')
         .map(str::trim)
         .filter_map(|command| command.strip_prefix('"')?.strip_suffix('"'))
@@ -362,42 +363,32 @@ fn instance_runtime_handlers_are_registered_in_build_manifest() {
 }
 
 #[test]
-fn server_log_delta_is_registered_and_allowed_for_the_main_window() {
-    let runtime = runtime_commands(include_str!("../src/api/servers.rs"));
-    let manifest = manifest_commands(include_str!("../build.rs"), "servers");
-    assert!(runtime.contains("servers_get_log_delta"));
-    assert!(manifest.contains("servers_get_log_delta"));
-    for command in [
-        "servers_get_console_delta",
-        "servers_send_console_input",
-        "servers_resize_console",
-        "servers_kill",
-        "servers_update_settings",
-        "servers_install_neoforge",
-        "servers_install_modpack",
-    ] {
-        assert!(runtime.contains(command));
-        assert!(manifest.contains(command));
-    }
-    assert!(runtime.difference(&manifest).next().is_none());
+fn synced_servers_remain_available_without_local_server_management() {
+    let build = include_str!("../build.rs");
+    let main = include_str!("../src/main.rs");
+    let runtime = runtime_commands(include_str!("../src/api/instance.rs"));
+    let frontend = include_str!("../../app-frontend/src/helpers/instance.ts");
+    let command = "instance_list_synced_servers";
+    assert!(runtime.contains(command));
+    assert!(manifest_commands(build, "instance").contains(command));
+    assert!(main.contains(".plugin(api::instance::init())"));
+    assert!(frontend.contains(&format!("plugin:instance|{command}")));
+    assert!(manifest_plugin(build, "servers").is_none());
+    assert!(!main.contains("api::servers::"));
+
     let capabilities: serde_json::Value =
         serde_json::from_str(include_str!("../capabilities/plugins.json"))
             .unwrap();
     assert!(capabilities.get("windows").is_none());
-    assert!(
-        capabilities["webviews"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|window| window == "main")
-    );
-    assert!(
-        capabilities["permissions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|permission| permission == "servers:default")
-    );
+    assert_eq!(capabilities["webviews"], serde_json::json!(["main"]));
+    let permissions = capabilities["permissions"].as_array().unwrap();
+    assert!(permissions.iter().any(|p| p == "instance:default"));
+    assert!(!permissions.iter().any(|p| {
+        p.get("identifier")
+            .unwrap_or(p)
+            .as_str()
+            .is_some_and(|name| name.starts_with("servers:"))
+    }));
 }
 
 #[test]
