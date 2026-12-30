@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { afterEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
-import { defineComponent, effectScope, h, nextTick, ref } from 'vue'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
+import { type Component, defineComponent, effectScope, h, nextTick, ref } from 'vue'
 
+import Button from '../components/base/buttons/Button.vue'
 import Combobox from '../components/base/Combobox.vue'
 import MultiSelect from '../components/base/MultiSelect.vue'
 import MultiStageModal from '../components/base/MultiStageModal.vue'
@@ -51,6 +52,64 @@ async function modal(
     await waitFor(() => getComputedStyle(document.querySelector('.modal-body')!).opacity === '1')
     return { wrapper, vm }
 }
+
+it('separates and end-aligns direct modal buttons, including when they wrap', async () => {
+	const { innerWidth, innerHeight } = window
+	onTestFinished(() => page.viewport(innerWidth, innerHeight))
+	await page.viewport(1100, 700)
+	await modal(
+		h('p', { class: 'm-0' }, '即将启动 StarLight 客户端，是否继续？'),
+		{ header: '一键加入 StarLight 服务器' },
+		{
+			actions: () => [
+				h(Button as Component, { id: 'cancel' }, () => '取消'),
+				h(
+					Button as Component,
+					{ id: 'continue', type: 'colored', color: 'brand' },
+					() => '继续',
+				),
+			],
+		},
+	)
+	await document.fonts.ready
+	const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+	const title = document.getElementById(dialog.getAttribute('aria-labelledby')!)!
+	expect(title.clientHeight).toBeCloseTo(parseFloat(getComputedStyle(title).lineHeight), 0)
+	const cancel = document.querySelector<HTMLButtonElement>('#cancel')!
+	const proceed = document.querySelector<HTMLButtonElement>('#continue')!
+	const row = proceed.parentElement!
+	const end = () => row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight)
+	const gap = proceed.getBoundingClientRect().left - cancel.getBoundingClientRect().right
+	expect(gap).toBeCloseTo(parseFloat(getComputedStyle(document.documentElement).fontSize) / 2, 0)
+	expect(proceed.getBoundingClientRect().top).toBeCloseTo(cancel.getBoundingClientRect().top, 0)
+	expect(proceed.getBoundingClientRect().right).toBeCloseTo(end(), 0)
+
+	row.style.width = '7rem'
+	expect(proceed.getBoundingClientRect().top).toBeGreaterThan(cancel.getBoundingClientRect().bottom)
+	expect(proceed.getBoundingClientRect().right).toBeCloseTo(end(), 0)
+	expect(row.scrollWidth).toBe(row.clientWidth)
+})
+
+it('leaves the layout of grouped modal actions to the caller', async () => {
+	await modal(
+		h('p'),
+		{},
+		{
+			actions: () =>
+				h('div', { id: 'group', class: 'flex justify-between' }, [
+					h('button', 'Back'),
+					h('button', 'Next'),
+				]),
+		},
+	)
+	const group = document.querySelector<HTMLElement>('#group')!
+	const row = group.parentElement!
+	const style = getComputedStyle(row)
+	expect(group.clientWidth).toBeCloseTo(
+		row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+		0,
+	)
+})
 
 function escape(target: Element) {
     target.dispatchEvent(
@@ -578,7 +637,7 @@ it('restores focus to the previously focused element when the modal closes', asy
     cleanup.push(() => trigger.remove())
     trigger.focus()
     const { vm } = await modal(h('button', 'Inside'))
-    await waitFor(() => document.querySelector('.modal-body')?.contains(document.activeElement))
+	await waitFor(() => !!document.querySelector('.modal-body')?.contains(document.activeElement))
     await vm.hide()
     expect(document.activeElement).toBe(trigger)
 })

@@ -964,11 +964,33 @@ pub(crate) async fn maintain_backups(
     Ok(())
 }
 
+/// A restarting launcher can still hold the lock briefly after closing its
+/// window. Retry only the lock, never migration, restore or database writes.
+async fn acquire_startup_ownership(
+    path: &Path,
+) -> crate::Result<Arc<dyn std::any::Any + Send + Sync>> {
+    use crate::state::db::acquire_domain_ownership;
+    for delay_ms in [50, 100, 200, 400, 800, 1600] {
+        match acquire_domain_ownership(path).await {
+            Err(error)
+                if matches!(
+                    error.raw.as_ref(),
+                    crate::ErrorKind::DatabaseInUse(_)
+                ) =>
+            {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            }
+            result => return result,
+        }
+    }
+    acquire_domain_ownership(path).await
+}
+
 /// All connections attach only the relational instance and ownership files.
 /// Independent documents, history and derived databases are never attachments.
 pub(crate) async fn open(settings_dir: &Path) -> crate::Result<SqlitePool> {
     if tokio::fs::try_exists(settings_dir.join(layout::RESTORE_INTENT)).await? {
-        let _ownership = crate::state::db::acquire_domain_ownership(
+        let _ownership = acquire_startup_ownership(
             &directory(settings_dir).join("system.db"),
         )
         .await?;
@@ -1044,10 +1066,7 @@ async fn open_with_retired(
         .parent()
         .expect("core database directory")
         .to_owned();
-    let ownership = Arc::new(
-        crate::state::db::acquire_domain_ownership(system_path.as_ref())
-            .await?,
-    );
+    let ownership = acquire_startup_ownership(system_path.as_ref()).await?;
     super::maintenance::finish_restore(settings_dir).await?;
     let initialized = verify_core_files(settings_dir).await?;
     let options = SqliteConnectOptions::new()

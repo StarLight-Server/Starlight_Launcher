@@ -2558,6 +2558,12 @@
   "app.error.space-title": {
     "message": "空间不足"
   },
+  "app.error.state-database-busy-description": {
+    "message": "另一个启动器正在使用这个游戏库。请切换到已打开的窗口，或完全退出另一个启动器后重试。"
+  },
+  "app.error.state-database-busy-title": {
+    "message": "星光启动器已在运行"
+  },
   "app.error.state-database-newer-description": {
     "message": "数据库最后一次是被较新版本的 Starlight 打开的，它将其升级为当前版本无法读取的格式。你的实例与设置仍然保留。"
   },
@@ -2803,6 +2809,9 @@
   },
   "app.files.error.in-use": {
     "message": "文件正被占用，请关闭游戏或其他占用该文件的程序后重试。"
+  },
+  "app.files.error.read-only-recovery": {
+    "message": "游戏库处于只读恢复模式，仍可浏览和启动已有实例。如需修改，请确认数据目录可以正常访问，然后重启启动器。"
   },
   "app.gc-notice.fallback": {
     "message": "Java 不接受 {preferred}，已改用 {chosen}。"

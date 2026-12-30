@@ -67,6 +67,15 @@ const messages = defineMessages({
         id: 'app.error.state-title',
         defaultMessage: 'Error initializing Starlight Launcher',
     },
+	stateDatabaseBusyTitle: {
+		id: 'app.error.state-database-busy-title',
+		defaultMessage: 'Starlight Launcher is already running',
+	},
+	stateDatabaseBusyDescription: {
+		id: 'app.error.state-database-busy-description',
+		defaultMessage:
+			'Another launcher is using this game library. Switch to the open window, or fully quit the other launcher and try again.',
+	},
     networkIssues: { id: 'app.error.network-issues', defaultMessage: 'Network issues' },
     networkDescription: {
         id: 'app.error.network-description',
@@ -225,7 +234,10 @@ defineExpose({
     async show(errorVal, context, canClose = true, source = null) {
         closable.value = canClose
 
-        if (errorVal.message && errorVal.message.includes('Minecraft authentication error:')) {
+		if (errorVal.code === 'databaseInUse') {
+			title.value = formatMessage(messages.stateDatabaseBusyTitle)
+			errorType.value = 'state_db_busy'
+		} else if (errorVal.message && errorVal.message.includes('Minecraft authentication error:')) {
             title.value = formatMessage(messages.minecraftAuthTitle)
             errorType.value = 'minecraft_auth'
             supportLink.value = AxolotlBrandConfig.supportUrl
@@ -471,6 +483,9 @@ async function exportLogs() {
                         </button>
                     </div>
                 </div>
+				<template v-else-if="errorType === 'state_db_busy'">
+					<p>{{ formatMessage(messages.stateDatabaseBusyDescription) }}</p>
+				</template>
                 <template v-else-if="errorType === 'state_db_newer'">
                     <p>
                         {{ formatMessage(messages.stateDatabaseNewerDescription) }}

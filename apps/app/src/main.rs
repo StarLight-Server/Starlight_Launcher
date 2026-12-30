@@ -41,6 +41,8 @@ mod portable;
 #[path = "../../installer-ui/src/portable_update.rs"]
 mod portable_update;
 mod seed_map;
+#[cfg(windows)]
+mod startup_lock;
 mod window_frame;
 
 #[derive(Serialize)]
@@ -1080,6 +1082,20 @@ fn main() {
                 .nth(1)
                 .map(|arg| arg.to_string_lossy().into_owned()),
         ))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // A second launch must restore the launcher UI. The main window
+            // may be hidden or destroyed when the app is in lightweight mode,
+            // so focusing it is not enough (see #490).
+            let app = app.clone();
+            let commands = args.into_iter().skip(1).take(1).collect();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) =
+                    lightweight_mode::open_commands(app, commands, true).await
+                {
+                    tracing::warn!(%error, "Could not handle the second launcher invocation");
+                }
+            });
+        }))
         .register_uri_scheme_protocol(
             "axolotl-skin",
             move |context, request| {
@@ -1140,20 +1156,6 @@ fn main() {
                 ))
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // A second launch must restore the launcher UI. The main window
-            // may be hidden or destroyed when the app is in lightweight mode,
-            // so focusing it is not enough (see #490).
-            let app = app.clone();
-            let commands = args.into_iter().skip(1).take(1).collect();
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) =
-                    lightweight_mode::open_commands(app, commands, true).await
-                {
-                    tracing::warn!(%error, "Could not handle the second launcher invocation");
-                }
-            });
-        }))
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1306,7 +1308,12 @@ fn main() {
 
     tracing::debug!("Initializing app...");
     startup_phase("tauri_build_started");
+    #[cfg(windows)]
+    let startup_lock =
+        startup_lock::acquire(&tauri_context.config().identifier);
     let app = builder.build(tauri_context);
+    #[cfg(windows)]
+    drop(startup_lock);
 
     match app {
         Ok(app) => {

@@ -22,6 +22,16 @@ function formatter(locale: 'en-US' | 'zh-CN') {
         )
 }
 
+it('explains read-only instance recovery without displaying the serialized backend error', () => {
+	const error = {
+		field_name: 'Theseus',
+		message: 'Invalid input: Instance database is unavailable; recovery copies allow browsing and launching only',
+	}
+	expect(fileOperationError(error, 'windows', formatter('zh-CN'))).toContain('只读恢复模式')
+	expect(fileOperationError(error.message, 'linux', formatter('en-US'))).toContain('read-only recovery mode')
+	expect(error.message).toContain('Instance database is unavailable')
+})
+
 it('localizes serialized rename failures without changing the original diagnostics', () => {
     const message =
         'moving "mods/example.jar" to "mods/example.removing" on same disk\n\nCaused by:\n    另一个程序正在使用此文件，进程无法访问。 (os error 32), path: mods/example.jar'

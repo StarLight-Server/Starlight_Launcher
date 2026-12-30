@@ -50,10 +50,16 @@ vi.mock('@/helpers/remote-announcements', () => ({
 }))
 vi.mock('@/helpers/skins', () => ({ get_normalized_skin_texture: vi.fn() }))
 vi.mock('@/helpers/skin-site-render', () => ({ fetchImageAsDataUrl: vi.fn() }))
-vi.mock('./SkinSiteDonationModal.vue', () => ({ default: { render: () => null } }))
-vi.mock('./SkinSiteBugCreateModal.vue', () => ({ default: { render: () => null } }))
-vi.mock('./SkinSiteProfileModal.vue', () => ({ default: { render: () => null } }))
-vi.mock('./SkinSiteQuickJoin.vue', async () => {
+vi.mock('@/components/ui/skin-site/SkinSiteDonationModal.vue', () => ({
+	default: { render: () => null },
+}))
+vi.mock('@/components/ui/skin-site/SkinSiteBugCreateModal.vue', () => ({
+	default: { render: () => null },
+}))
+vi.mock('@/components/ui/skin-site/SkinSiteProfileModal.vue', () => ({
+	default: { render: () => null },
+}))
+vi.mock('@/components/ui/skin-site/SkinSiteQuickJoin.vue', async () => {
 	const { h } = await import('vue')
 	return { default: () => h('button', { style: 'height: 2.5rem' }, '一键加入 StarLight 服务器') }
 })

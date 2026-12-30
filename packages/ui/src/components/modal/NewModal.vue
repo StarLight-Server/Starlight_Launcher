@@ -140,7 +140,7 @@
                         :class="{
                             'pt-4 border-0 border-t border-solid border-surface-5': actionsDivider,
                         }"
-                        class="p-4"
+                        class="modal-actions p-4"
                     >
                         <slot name="actions" />
                     </div>
@@ -417,6 +417,10 @@ defineOptions({
 </script>
 
 <style lang="scss" scoped>
+.modal-actions:has(> button) {
+	@apply flex flex-wrap items-center justify-end gap-2;
+}
+
 .modal-body-fill {
     > [data-tauri-drag-region] {
         flex: 0 0 auto;

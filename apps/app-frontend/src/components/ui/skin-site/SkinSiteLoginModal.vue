@@ -7,7 +7,7 @@ import {
 	StyledInput,
 	useVIntl,
 } from '@modrinth/ui'
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 
 import { signInSkinSite } from '@/composables/skin-site-session'
 
@@ -39,6 +39,8 @@ const messages = defineMessages({
 
 const PASSWORD_RE = /^(?=.*\d)(?=.*[a-z])(?=.*[A-Z]).{6,50}$/
 
+const formId = useId()
+let composing = false
 const modal = ref<InstanceType<typeof NewModal>>()
 const captchaModal = ref<InstanceType<typeof SkinSiteCaptchaModal>>()
 const registerModal = ref<InstanceType<typeof SkinSiteRegisterModal>>()
@@ -70,6 +72,7 @@ const passwordValid = computed(() => PASSWORD_RE.test(password.value))
 const canSubmit = computed(() => usernameValid.value && passwordValid.value && !working.value)
 
 function reset() {
+	composing = false
 	username.value = ''
 	password.value = ''
 	working.value = false
@@ -80,8 +83,8 @@ function show() {
 	modal.value?.show()
 }
 
-async function beginSignIn() {
-	if (!canSubmit.value) return
+function beginSignIn() {
+	if (composing || !canSubmit.value) return
 	captchaModal.value?.show()
 }
 
@@ -122,7 +125,13 @@ defineExpose({ show })
 
 <template>
 	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="reset">
-		<div class="flex flex-col gap-4">
+		<form
+			:id="formId"
+			class="flex flex-col gap-4"
+			@compositionstart="composing = true"
+			@compositionend="composing = false"
+			@submit.prevent="beginSignIn"
+		>
 			<label class="flex flex-col gap-1">
 				<span class="font-semibold text-[var(--color-text-primary)]">{{ formatMessage(messages.username) }}</span>
 				<StyledInput v-model="username" type="text" autocomplete="username" />
@@ -142,7 +151,7 @@ defineExpose({ show })
 					{{ formatMessage(messages.forgotPassword) }}
 				</button>
 			</div>
-		</div>
+		</form>
 
 		<template #actions>
 			<div class="flex justify-end gap-2">
@@ -154,10 +163,10 @@ defineExpose({ show })
 					{{ formatMessage(commonMessages.cancelButton) }}
 				</button>
 				<button
-					type="button"
+					type="submit"
+					:form="formId"
 					class="rounded-full bg-brand px-4 py-2 font-semibold text-[var(--color-text-primary)] disabled:opacity-50"
 					:disabled="!canSubmit"
-					@click="beginSignIn"
 				>
 					{{ formatMessage(working ? messages.signingIn : messages.signIn) }}
 				</button>

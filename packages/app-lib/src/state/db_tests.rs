@@ -39,6 +39,47 @@ async fn database_pool_retains_exclusive_file_ownership_until_dropped() {
     assert!(files::Ownership::acquire(&database).await.is_ok());
 }
 
+#[tokio::test]
+async fn startup_ownership_contention_never_enters_read_only_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let owner = connect_at(root).await.unwrap();
+    let error = connect_at(root).await.unwrap_err();
+    assert!(matches!(
+        error.raw.as_ref(),
+        crate::ErrorKind::DatabaseInUse(_)
+    ));
+    assert!(!crate::state::store::recovery_mode::can_recover(&error));
+    assert!(error.to_string().contains("in use by another launcher"));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT 1")
+            .fetch_one(&owner)
+            .await
+            .unwrap(),
+        1
+    );
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn startup_ownership_handoff_opens_the_real_writable_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let owner = connect_at(root).await.unwrap();
+    let (result, ()) = tokio::join!(connect_at(root), async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        owner.close().await;
+        drop(owner);
+    });
+    let pool = result.unwrap();
+    assert!(crate::state::store::recovery_mode::root(&pool).is_none());
+    sqlx::query("CREATE TABLE ownership_handoff (id INTEGER)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
 async fn seed_starlight_106(database: &Path, with_instance: bool) {
     // 1.0.6 shipped 116 migrations. Upstream additions start after this prefix.
     let previous = Migrator {

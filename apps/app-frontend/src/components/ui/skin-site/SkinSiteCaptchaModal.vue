@@ -6,7 +6,7 @@ import {
 	NewModal,
 	useVIntl,
 } from '@modrinth/ui'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import { requestCaptcha, verifyCaptcha } from '@/helpers/skin-site-api'
 
@@ -31,47 +31,57 @@ const submitting = ref(false)
 const image = ref('')
 const challengeClientId = ref('')
 const degree = ref(0)
+let generation = 0
 
 /** The image is rotated by the server; the slider counter-rotates the preview. */
 const previewRotation = computed(() => `${degree.value}deg`)
 
 function resetState() {
+	// A response from a dismissed challenge must not sign in or replace a newer challenge.
+	generation++
+	loading.value = false
+	submitting.value = false
 	degree.value = 0
 	image.value = ''
 	challengeClientId.value = ''
 }
 
+onBeforeUnmount(resetState)
+
 async function loadCaptcha() {
+	const current = generation
 	loading.value = true
 	try {
 		const result = await requestCaptcha()
+		if (current !== generation) return
 		if (!result.success) throw new Error(result.errorMessage)
 		image.value = result.payload.image ?? ''
 		challengeClientId.value = result.payload.clientId
 		degree.value = 0
 	} catch (error) {
+		if (current !== generation) return
 		handleError(error)
 		modal.value?.hide()
 		emit('cancel')
 	} finally {
-		loading.value = false
+		if (current === generation) loading.value = false
 	}
 }
 
-async function show() {
-	resetState()
+function show() {
 	modal.value?.show()
-	await loadCaptcha()
 }
 
 async function submit() {
-	if (submitting.value || !challengeClientId.value) return
+	if (loading.value || submitting.value || !challengeClientId.value) return
+	const current = generation
 	submitting.value = true
 	try {
 		const result = await verifyCaptcha({
 			clientId: challengeClientId.value,
 			degree: degree.value,
 		})
+		if (current !== generation) return
 		if (!result.success) {
 			handleError(new Error(result.errorMessage))
 			await loadCaptcha()
@@ -80,9 +90,9 @@ async function submit() {
 		modal.value?.hide()
 		emit('verified', result.payload)
 	} catch (error) {
-		handleError(error)
+		if (current === generation) handleError(error)
 	} finally {
-		submitting.value = false
+		if (current === generation) submitting.value = false
 	}
 }
 
@@ -95,7 +105,12 @@ defineExpose({ show })
 </script>
 
 <template>
-	<NewModal ref="modal" :header="formatMessage(messages.title)" @hide="resetState">
+	<NewModal
+		ref="modal"
+		:header="formatMessage(messages.title)"
+		@show="loadCaptcha"
+		@hide="resetState"
+	>
 		<div class="flex flex-col items-center gap-6">
 			<p class="m-0 text-center text-[var(--color-text-tertiary)]">{{ formatMessage(messages.subtitle) }}</p>
 

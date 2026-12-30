@@ -113,8 +113,15 @@ macro_rules! impl_serialize {
                         theseus::observability::record_error("ipc", "theseus");
                         $crate::error::display_tracing_error(theseus_error);
 
-                        let mut state = serializer.serialize_struct("Theseus", 2)?;
+                        let in_use = matches!(
+                            theseus_error.raw.as_ref(),
+                            theseus::ErrorKind::DatabaseInUse(_)
+                        );
+                        let mut state = serializer.serialize_struct("Theseus", 2 + usize::from(in_use))?;
                         state.serialize_field("field_name", "Theseus")?;
+                        if in_use {
+                            state.serialize_field("code", "databaseInUse")?;
+                        }
                         state.serialize_field(
                             "message",
                             &theseus_error.user_facing_message(),
@@ -167,4 +174,23 @@ impl_serialize! {
     Updater => "updater",
     Http => "http",
     SearchCancelled => "search_cancelled",
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_live_database_owner_reports_database_in_use() {
+        let serialize = |kind: theseus::ErrorKind| {
+            serde_json::to_value(TheseusSerializableError::Theseus(kind.into()))
+                .unwrap()
+        };
+        let busy =
+            serialize(theseus::ErrorKind::DatabaseInUse("system.db".into()));
+        assert_eq!(busy["field_name"], "Theseus");
+        assert_eq!(busy["code"], "databaseInUse");
+        let missing = serialize(theseus::ErrorKind::FSError("missing".into()));
+        assert!(missing.get("code").is_none());
+    }
 }

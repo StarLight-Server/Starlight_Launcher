@@ -34,6 +34,9 @@ pub enum ErrorKind {
     #[error("Filesystem error: {0}")]
     FSError(String),
 
+    #[error("Database {} is in use by another launcher. Close it before opening or replacing this database", .0.display())]
+    DatabaseInUse(std::path::PathBuf),
+
     #[error("Serialization error (INI): {0}")]
     INIError(#[from] serde_ini::de::Error),
 

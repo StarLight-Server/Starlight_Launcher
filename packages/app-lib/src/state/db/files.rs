@@ -30,11 +30,10 @@ impl Ownership {
             .open(sidecar(database, ".ownership.lock"))
             .await?;
         if !file.try_lock_exclusive()? {
-            return Err(crate::ErrorKind::FSError(format!(
-                "Database {} is in use by another launcher. Close it before opening or replacing this database",
-                database.display()
-            ))
-            .into());
+            // A live owner must never fall through to read-only instance recovery.
+            return Err(
+                crate::ErrorKind::DatabaseInUse(database.to_owned()).into()
+            );
         }
         Ok(Self { _file: file })
     }

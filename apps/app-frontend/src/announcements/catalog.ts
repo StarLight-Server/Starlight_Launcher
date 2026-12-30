@@ -33,6 +33,45 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta6',
+		version: '1.1.0-beta6',
+		publishedAt: '2026-12-30',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta6',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta6',
+		},
+		changes: {
+			added: [
+				{
+					'en-US':
+						'Press Enter in the username or password field to start signing in to StarLight. Confirming text with an input method will not submit the form.',
+					'zh-CN':
+						'登录 StarLight 时，在用户名或密码框按回车即可进入验证。使用输入法选词时，按回车不会提交登录。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Fixed a Windows issue where opening the launcher several times in quick succession could put the game library into read-only recovery mode. The launcher now retries briefly if the library is still in use during a restart.',
+					'zh-CN':
+						'修复 Windows 上连续打开启动器可能导致游戏库误入只读恢复模式的问题。重启时如果游戏库仍被占用，启动器会短暂等待并重试。',
+				},
+				{
+					'en-US':
+						'Pressing Enter repeatedly opens just one captcha. If you cancel verification, delayed responses can no longer sign you in or replace a newer captcha.',
+					'zh-CN':
+						'连续按回车只会加载一次验证码。取消验证后，即使旧请求稍后返回，也不会继续登录或覆盖新的验证码。',
+				},
+				{
+					'en-US':
+						'Spaced out the buttons in confirmation dialogs for joining StarLight, switching versions and discarding image edits. Buttons now align to the right and wrap when space is limited.',
+					'zh-CN':
+						'修复一键加入服务器、切换版本和放弃图片修改等弹窗中按钮紧贴的问题。按钮统一右对齐，空间不足时自动换行。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta5',
 		version: '1.1.0-beta5',
 		publishedAt: '2026-12-30',

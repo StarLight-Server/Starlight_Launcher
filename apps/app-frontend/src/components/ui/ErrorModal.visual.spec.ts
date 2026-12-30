@@ -43,6 +43,24 @@ vi.mock('@modrinth/ui', async () => {
     }
 })
 
+it('points a second launcher to the running copy without suggesting reinstall or repair', async () => {
+	const wrapper = mount(ErrorModal, { global: { directives: { tooltip: () => {} } } })
+	try {
+		await wrapper.vm.show(
+			{ field_name: 'Theseus', code: 'databaseInUse', message: 'locked system.db' },
+			null,
+			true,
+			'state_init',
+		)
+		await nextTick()
+		expect(wrapper.text()).toContain('Switch to the open window')
+		expect(wrapper.text()).not.toContain('Download and install the app again')
+		expect(wrapper.text()).not.toContain('locked system.db')
+	} finally {
+		wrapper.unmount()
+	}
+})
+
 it('explains incomplete imports without directing users to reinstall', async () => {
     const wrapper = mount(ErrorModal, { global: { directives: { tooltip: () => {} } } })
     try {

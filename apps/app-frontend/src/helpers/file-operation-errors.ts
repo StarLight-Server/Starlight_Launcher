@@ -11,16 +11,22 @@ const fileInUseMessage = defineMessage({
         'This file is in use. Close the game or any other program using it, then try again.',
 })
 
+const readOnlyRecovery = defineMessage({
+	id: 'app.files.error.read-only-recovery',
+	defaultMessage:
+		'The game library is in read-only recovery mode. You can browse or launch existing instances. Check that the data folder is accessible, then restart the launcher to make changes.',
+})
+
 export function fileOperationError(
     error: unknown,
     os: string,
     formatMessage: ReturnType<typeof useVIntl>['formatMessage'],
 ): string | null {
-    // A bare string is matched directly; anything else has to carry a message,
-    // and this returns null rather than a fallback because the caller only asks
-    // whether the failure is a locked file.
     const message = typeof error === 'string' ? error : errorMessage(error)
     if (message === null) return null
+	if (message.includes('Instance database is unavailable; recovery copies allow browsing and launching only')) {
+		return formatMessage(readOnlyRecovery)
+	}
 
     const hasLockDetails = /\bFile locked by:\s*\n\s*PID \d+ - /i.test(message)
     const hasWindowsLockCode =
