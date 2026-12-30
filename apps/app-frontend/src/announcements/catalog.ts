@@ -33,6 +33,37 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta5',
+		version: '1.1.0-beta5',
+		publishedAt: '2026-12-30',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta5',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta5',
+		},
+		changes: {
+			changed: [
+				{
+					'en-US':
+						'When space is tight, Home moves the account sidebar into a drawer. Click the arrow to open it or press Esc to close it. Widening the window restores your sidebar preference.',
+					'zh-CN':
+						'首页空间不足时，账号侧栏会自动收起。点击右侧箭头可展开，按 Esc 可收起。窗口变宽后会恢复原来的侧栏设置。',
+				},
+				{
+					'en-US': 'The player preview now shrinks on shorter screens so more of Home fits without scrolling.',
+					'zh-CN': '窗口较矮时，角色预览会适当缩小，减少首页滚动。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Fixed the Join StarLight button text overflowing at high zoom and the scroll-to-top button covering the Home layout switch.',
+					'zh-CN':
+						'修复高缩放下“一键加入 StarLight 服务器”文字越界，以及“回到顶部”按钮遮挡首页布局开关的问题。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta4',
 		version: '1.1.0-beta4',
 		publishedAt: '2026-12-29',

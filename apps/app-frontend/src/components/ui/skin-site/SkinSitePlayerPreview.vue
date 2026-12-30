@@ -326,7 +326,7 @@ async function select(id: string) {
     position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-	grid-template-rows: minmax(19rem, 1fr) auto;
+	grid-template-rows: minmax(16rem, 1fr) auto;
 	height: 100%;
 	max-height: 42rem;
     align-items: start;

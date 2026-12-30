@@ -70,7 +70,10 @@ it('fits Home in a desktop pane, keeps long account lists local and scrolls a sm
 	const wrapper = mount(
 		() => h(Suspense, null, {
 			default: () => h(SkinSiteHome, null, {
-				default: () => h('button', { style: 'width: 10rem; height: 2.25rem' }, '自定义面板'),
+				default: () => h('button', {
+					class: 'home-floating-controls ml-auto',
+					style: 'width: 10rem; height: 2.25rem',
+				}, '自定义面板'),
 			}),
 		}),
 		{ attachTo: document.body, global: { provide: { accountsCard }, directives: { tooltip: {} } } },
@@ -93,6 +96,8 @@ it('fits Home in a desktop pane, keeps long account lists local and scrolls a sm
 		expect(pane.scrollWidth).toBe(pane.clientWidth)
 		pane.scrollTop = pane.scrollHeight
 		expect(pane.scrollTop).toBeGreaterThan(0)
+		const controls = wrapper.get('.home-floating-controls').element.getBoundingClientRect()
+		expect(pane.getBoundingClientRect().right - controls.right).toBeGreaterThanOrEqual(72)
 		expect(wrapper.get('.home-toolbar').element.getBoundingClientRect().bottom)
 			.toBeLessThanOrEqual(pane.getBoundingClientRect().bottom + 1)
 	} finally {

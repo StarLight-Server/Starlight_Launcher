@@ -160,5 +160,9 @@ function onBugCreated(id: number) {
         grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
     }
+    /* Leave room for the fixed scroll-to-top button alongside the layout switch. */
+    .home-toolbar :slotted(.home-floating-controls) {
+        margin-inline-end: 4rem;
+    }
 }
 </style>

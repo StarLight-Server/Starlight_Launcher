@@ -56,6 +56,7 @@ import { listen } from '@tauri-apps/api/event'
 import { Effect, getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { type as getOsType } from '@tauri-apps/plugin-os'
+import { useMediaQuery } from '@vueuse/core'
 import {
     computed,
     defineAsyncComponent,
@@ -69,8 +70,12 @@ import {
 import { type RouteLocationNormalizedLoaded, RouterView, useRoute, useRouter } from 'vue-router'
 
 import { getAnnouncementByVersion } from '@/announcements/catalog'
+import HostedInstallErrorModal from '@/components/instance/HostedInstallErrorModal.vue'
+import InstancePlayerModal from '@/components/instance/InstancePlayerModal.vue'
+import TaggedModDownloadsModal from '@/components/instance/TaggedModDownloadsModal.vue'
 import InstanceExportModal from '@/components/lab/recipe-generator/InstanceExportModal.vue'
 import AccountsCard from '@/components/ui/AccountsCard.vue'
+import AnniversaryCelebration from '@/components/ui/AnniversaryCelebration.vue'
 import UpdateAnnouncementModal from '@/components/ui/announcement/UpdateAnnouncementModal.vue'
 import AppActionBar from '@/components/ui/AppActionBar.vue'
 import AppTitlebar from '@/components/ui/AppTitlebar.vue'
@@ -103,26 +108,16 @@ import NetworkStatusBar from '@/components/ui/network/NetworkStatusBar.vue'
 import OfflineAccountRestrictionModal from '@/components/ui/OfflineAccountRestrictionModal.vue'
 import { createOobeController } from '@/components/ui/oobe/useOobe'
 import QuickInstanceSwitcher from '@/components/ui/QuickInstanceSwitcher.vue'
-import HostedInstallErrorModal from '@/components/instance/HostedInstallErrorModal.vue'
-import InstancePlayerModal from '@/components/instance/InstancePlayerModal.vue'
-import TaggedModDownloadsModal from '@/components/instance/TaggedModDownloadsModal.vue'
-import AnniversaryCelebration from '@/components/ui/AnniversaryCelebration.vue'
 import RemoteAnnouncements from '@/components/ui/RemoteAnnouncements.vue'
-import StartupAnnouncementModal from '@/components/ui/StartupAnnouncementModal.vue'
-import { initSkinSiteSession } from '@/composables/skin-site-session'
-import {
-    releaseUnusedUpdate,
-    shouldDelayAppUpdate,
-    startAppUpdatePolling,
-} from '@/helpers/app-update-policy'
-import { installUiScale, setUiScale } from '@/helpers/ui-scale'
 import ResourceOperationPreviewModal from '@/components/ui/ResourceOperationPreviewModal.vue'
 import { themeSuiteMessages } from '@/components/ui/settings/theme-suite/messages'
 import SplashScreen from '@/components/ui/SplashScreen.vue'
+import StartupAnnouncementModal from '@/components/ui/StartupAnnouncementModal.vue'
 import UnsavedSelectionModal from '@/components/ui/UnsavedSelectionModal.vue'
 import WindowControls from '@/components/ui/WindowControls.vue'
 import { useInstanceListUpdates } from '@/composables/instances/use-instance-list'
 import { useCheckDisableMouseover } from '@/composables/macCssFix.js'
+import { initSkinSiteSession } from '@/composables/skin-site-session'
 import { isOfflineAccountRestrictedError } from '@/composables/useAntiPiracyStatus'
 import { useDropImport } from '@/composables/useDropImport'
 import { minecraftLaunchErrorKey } from '@/composables/useMinecraftLaunchError'
@@ -135,6 +130,11 @@ import { startMcpStateSync } from '@/features/mcp/runtime'
 import { trackEvent } from '@/helpers/analytics'
 import { openManualAppUpdate } from '@/helpers/app-update-download'
 import { createUpdateFailureConsumer } from '@/helpers/app-update-failure'
+import {
+    releaseUnusedUpdate,
+    shouldDelayAppUpdate,
+    startAppUpdatePolling,
+} from '@/helpers/app-update-policy'
 import { get_version } from '@/helpers/cache.js'
 import { configureCurseForgeManualDownloadWatcher } from '@/helpers/curseforge'
 import { applySettingChanges, type PrivilegedSettingChange } from '@/helpers/deep-link-settings.ts'
@@ -189,7 +189,7 @@ import {
     type ShortcutAction,
 } from '@/helpers/shortcut-actions'
 import { resolveAllBindings } from '@/helpers/shortcut-bindings'
-import { getSidebarExpanded, setSidebarExpanded } from '@/helpers/sidebar-state.ts'
+import { useSidebarExpansion } from '@/helpers/sidebar-state.ts'
 import { createStartupProgress } from '@/helpers/startup-progress'
 import { type DirectoryMoveWarning, initialize_state } from '@/helpers/state'
 import { applyThemeRuntime, reapplyThemeRuntime } from '@/helpers/theme-pack-runtime'
@@ -199,6 +199,7 @@ import {
     type ThemePackNavPage,
 } from '@/helpers/theme-packs'
 import { consumeThirdPartyAuthorizationReturn } from '@/helpers/third-party-accounts'
+import { installUiScale, setUiScale } from '@/helpers/ui-scale'
 import { shouldWarnAboutUnsavedSelection } from '@/helpers/unsaved-selection'
 import {
     areUpdatesEnabled,
@@ -334,11 +335,24 @@ function getPageTransitionKey(route: RouteLocationNormalizedLoaded) {
     return `${transitionGroup}:`
 }
 const APP_SIDEBAR_WIDTH = 300
-const sidebarToggled = ref(getSidebarExpanded())
+// Keep 22rem for Home. On short screens also avoid pushing its two columns
+// below the 36rem container breakpoint just to fit the 300px account sidebar.
+const narrowWindow = useMediaQuery(
+    '(max-width: 46rem), (max-width: 61.5rem) and (max-height: 50rem)',
+)
+const homeDrawerMode = computed(() => route.name === 'Home' && narrowWindow.value)
+const {
+    expanded: sidebarToggled,
+    drawerOpen: homeDrawerOpen,
+    toggle: toggleSidebar,
+    closeDrawer: closeHomeDrawer,
+} = useSidebarExpansion(homeDrawerMode)
+const sidebarToggleButton = ref<HTMLButtonElement>()
 
-function toggleSidebar() {
-    sidebarToggled.value = !sidebarToggled.value
-    setSidebarExpanded(sidebarToggled.value)
+function dismissHomeDrawer(event: Event) {
+    if (!homeDrawerOpen.value || event.defaultPrevented || hasModal.value) return
+    closeHomeDrawer()
+    sidebarToggleButton.value?.focus({ preventScroll: true })
 }
 
 const forceSidebar = computed(
@@ -3329,6 +3343,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
         :class="{
             invisible: oobeVisible,
             'sidebar-enabled': sidebarVisible,
+            'home-drawer': homeDrawerMode,
             'studio-mode': route.name === 'FileStudio',
             'disable-advanced-rendering': !themeStore.advancedRendering,
             'has-custom-background':
@@ -3336,7 +3351,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
             'has-transparent-background': themeStore.transparentBackground,
         }"
     >
-        <div class="app-viewport flex-grow router-view" tabindex="-1">
+        <div class="app-viewport flex-grow router-view" tabindex="-1" :inert="homeDrawerOpen">
             <div
                 class="loading-indicator-container h-8 fixed z-50 pointer-events-none"
                 :style="{
@@ -3409,17 +3424,29 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
             </div>
             <ScrollToTopButton v-if="themeStore.showScrollTop" />
         </div>
+        <button
+            v-if="homeDrawerOpen"
+            class="absolute inset-0 z-10 border-0 bg-black/30"
+            type="button"
+            tabindex="-1"
+            :aria-label="formatMessage(messages.collapseSidebar)"
+            @click="dismissHomeDrawer"
+        />
         <div
             class="app-sidebar mt-px shrink-0 flex flex-col border-0 border-l-[1px] border-[--brand-gradient-border] border-solid"
+            @keydown.esc="dismissHomeDrawer"
         >
             <button
                 v-if="!forceSidebar && !forceSidebarHidden && !hideSidebarForPage"
+                ref="sidebarToggleButton"
                 v-tooltip.left="
                     sidebarToggled
                         ? formatMessage(messages.collapseSidebar)
                         : formatMessage(messages.expandSidebar)
                 "
                 class="sidebar-toggle-handle"
+                aria-controls="app-sidebar-content"
+                :aria-expanded="sidebarToggled"
                 :aria-label="
                     sidebarToggled
                         ? formatMessage(messages.collapseSidebar)
@@ -3434,6 +3461,7 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
                 />
             </button>
             <div
+                id="app-sidebar-content"
                 v-overlay-scrollbars="sidebarOverlayScrollbarsOptions"
                 class="app-sidebar-scrollable relative min-h-0 flex-1"
                 data-overlayscrollbars-initialize
@@ -3909,6 +3937,20 @@ provideAppUpdateDownloadProgress(appUpdateDownload)
 
     &.sidebar-enabled {
         --right-bar-width: 300px;
+    }
+
+    &.home-drawer {
+        grid-template-columns: minmax(0, 1fr) 0;
+
+        .app-viewport {
+            --right-bar-width: 0px;
+            isolation: isolate;
+        }
+
+        .app-sidebar {
+            right: var(--right-bar-width);
+            background-color: var(--surface-1-opaque);
+        }
     }
 
     &.has-custom-background,

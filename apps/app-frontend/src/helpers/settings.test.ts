@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { expect, it } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
 
 import {
     getLastBrowseContentDisplayMode,
@@ -15,7 +16,7 @@ import {
     setLastInstanceLibraryDisplayMode,
     setLastLibraryDisplayMode,
 } from './library-display-mode.ts'
-import { getSidebarExpanded, setSidebarExpanded } from './sidebar-state.ts'
+import { getSidebarExpanded, setSidebarExpanded, useSidebarExpansion } from './sidebar-state.ts'
 
 const storageKey = 'axolotl-browse-content-display-mode'
 const projectTypeStorageKey = 'axolotl-browse-content-project-type'
@@ -137,6 +138,40 @@ it('right sidebar expansion persists and defaults to expanded', () => {
         values.set(sidebarStorageKey, 'invalid')
         expect(getSidebarExpanded()).toBe(true)
     } finally {
+        restoreStorage()
+    }
+})
+
+it.each([true, false])('narrow Home keeps the desktop sidebar preference %s', async (initial) => {
+    const values = installMemoryStorage()
+    const scope = effectScope()
+    try {
+        setSidebarExpanded(initial)
+        const narrow = ref(false)
+        const sidebar = scope.run(() => useSidebarExpansion(narrow))!
+        expect(sidebar.expanded.value).toBe(initial)
+
+        narrow.value = true
+        await nextTick()
+        expect(sidebar.expanded.value).toBe(false)
+        sidebar.toggle()
+        expect(sidebar.expanded.value).toBe(true)
+        sidebar.closeDrawer()
+        expect(sidebar.expanded.value).toBe(false)
+        sidebar.toggle()
+        expect(values.get(sidebarStorageKey)).toBe(String(initial))
+
+        narrow.value = false
+        await nextTick()
+        expect(sidebar.drawerOpen.value).toBe(false)
+        expect(sidebar.expanded.value).toBe(initial)
+        sidebar.toggle()
+        expect(getSidebarExpanded()).toBe(!initial)
+        narrow.value = true
+        await nextTick()
+        expect(sidebar.expanded.value).toBe(false)
+    } finally {
+        scope.stop()
         restoreStorage()
     }
 })
