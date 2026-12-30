@@ -2558,6 +2558,12 @@
   "app.error.space-title": {
     "message": "Not enough space"
   },
+  "app.error.state-database-busy-description": {
+    "message": "Another launcher is using this game library. Switch to the open window, or fully quit the other launcher and try again."
+  },
+  "app.error.state-database-busy-title": {
+    "message": "Starlight Launcher is already running"
+  },
   "app.error.state-database-newer-description": {
     "message": "The database was last opened by a newer version of Starlight, which upgraded it to a format this version cannot read. Your instances and settings are still there."
   },
@@ -2803,6 +2809,9 @@
   },
   "app.files.error.in-use": {
     "message": "This file is in use. Close the game or any other program using it, then try again."
+  },
+  "app.files.error.read-only-recovery": {
+    "message": "The game library is in read-only recovery mode. You can browse or launch existing instances. Check that the data folder is accessible, then restart the launcher to make changes."
   },
   "app.gc-notice.fallback": {
     "message": "Java did not accept {preferred}; using {chosen}."
