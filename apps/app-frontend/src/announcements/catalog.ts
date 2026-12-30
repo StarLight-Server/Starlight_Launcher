@@ -60,6 +60,11 @@ export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 					'zh-CN':
 						'修复高缩放下“一键加入 StarLight 服务器”文字越界，以及“回到顶部”按钮遮挡首页布局开关的问题。',
 				},
+				{
+					'en-US':
+						'Fixed overlapping date tooltips in the dashboard calendar when switching from the mouse to the arrow keys.',
+					'zh-CN': '修复在自定义面板的日历上交替使用鼠标和方向键时，日期提示框重叠的问题。',
+				},
 			],
 		},
 	},

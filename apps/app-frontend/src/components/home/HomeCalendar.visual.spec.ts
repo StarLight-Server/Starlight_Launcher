@@ -152,10 +152,10 @@ it('switches tooltip ownership between dates and cleans up on period change and 
         trigger.focus()
         await waitFor(() => tip()?.parentElement?.dataset.state === 'open')
     }
-    const oldId = tip()!.id
+    const oldText = tip()!.textContent
     const next = dateKeys()[1].element as HTMLButtonElement
     next.focus()
-    await waitFor(() => !!tip() && tip()!.id !== oldId)
+    await waitFor(() => !!tip() && tip()!.textContent !== oldText)
     expect(trigger.hasAttribute('aria-describedby')).toBe(false)
     expect(next.getAttribute('aria-describedby')).toBe(tip()!.id)
     wrapper
@@ -189,6 +189,30 @@ async function heatmap(size: string, width: number, height: number) {
     await waitFor(() => wrapper.findAll('[data-date-key]').length > 0, { label: 'squares' })
     return wrapper
 }
+
+it.each([
+    ['1x1', 240, 160, 'ArrowRight'],
+    ['1x2', 240, 336, 'ArrowRight'],
+    ['2x2', 496, 336, 'ArrowDown'],
+] as const)(
+    'shows one date tooltip when the pointer stays behind keyboard focus in %s',
+    async (size, width, height, key) => {
+        const wrapper = await heatmap(size, width, height)
+        const [first, second] = wrapper.findAll<HTMLButtonElement>('[data-date-key]')
+        first.element.dispatchEvent(new MouseEvent('mouseenter'))
+        first.element.focus()
+        await waitFor(() => tip()?.parentElement?.dataset.state === 'open')
+        const surface = tip()!
+        const previousText = surface.textContent
+
+        await first.trigger('keydown', { key })
+        expect(document.activeElement).toBe(second.element)
+        expect(first.element.hasAttribute('aria-describedby')).toBe(false)
+        expect(second.attributes('aria-describedby')).toBe(surface.id)
+        expect(surface.textContent).not.toBe(previousText)
+        expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
+    },
+)
 
 it('colours each day of the month by its share of the busiest day, and rings today', async () => {
     playtime.days = {
