@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Axolotl Team
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { OOBE_STEP_IDS } from '@/components/ui/oobe/step-ids'
 import type { AppSettings } from '@/helpers/settings'
 import type { TranslationSettings } from '@/helpers/translation'
 import { type ColorTheme, DEFAULT_FEATURE_FLAGS, THEME_OPTIONS } from '@/store/theme'
@@ -40,6 +41,10 @@ const settings: AppSettings = {
     accent_color: 'pink',
     locale: 'zh-CN',
     default_game_language: '',
+    ui_scale: 100,
+    force_unicode_font: false,
+    skin_site_nav_order: [],
+    instance_tab_order: [],
     default_page: 'Home',
     collapsed_navigation: false,
     hide_nametag_skins_page: false,
@@ -72,9 +77,7 @@ const settings: AppSettings = {
     telemetry_consent_version: 1,
     allow_external_scheme: true,
     allow_privileged_scheme: false,
-    onboarded: true,
-    onboarding_version: 99,
-    onboarding_instance_tour_completed: true,
+    oobe_completed_steps: [...OOBE_STEP_IDS],
 
     extra_launch_args: [],
     custom_env_vars: [],
@@ -85,6 +88,7 @@ const settings: AppSettings = {
     hide_on_process_start: false,
     enter_lightweight_mode_on_game_launch: false,
     auto_set_java_high_performance_mode: true,
+    minecraft_use_console_java: false,
     hooks: {} as AppSettings['hooks'],
 
     custom_dir: null,
@@ -136,13 +140,19 @@ export function desktopOnly() {
     )
 }
 
+function applyDemoSettings(values: unknown) {
+    // Tauri serializes settings as JSON, including nested Vue proxies from the widget picker.
+    const snapshot: Partial<AppSettings> = JSON.parse(JSON.stringify(values ?? {}))
+    Object.assign(settings, snapshot)
+}
+
 export const settingsHandlers: Handlers = {
     'plugin:settings|settings_get': () => structuredClone(settings),
     'plugin:settings|settings_set': ({ settings: next }) => {
-        Object.assign(settings, next)
+        applyDemoSettings(next)
     },
     'plugin:settings|settings_patch': ({ patch }) => {
-        Object.assign(settings, patch)
+        applyDemoSettings(patch)
         return structuredClone(settings)
     },
     'plugin:auth|set_mojang_auth_use_mirror': () => true,
