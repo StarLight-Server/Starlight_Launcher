@@ -152,6 +152,37 @@ it('uses indeterminate progress without stale summary bytes and restores measure
     }
 })
 
+it('shows a paused download failure in the trigger without a live spinner or stale progress', async () => {
+    const paused = {
+        job_id: 'pack',
+        phase: 'downloading_content',
+        kind: 'create_modpack_instance',
+        status: 'waiting_for_user',
+        pause_reason: { type: 'missing_required_content', failed_files: 1, paths: ['a.jar'] },
+        summary: { bytes_downloaded: 40, files_completed: 1, files_total: 2 },
+        progress: { current: 1, total: 2 },
+        items: [{ id: 'a.jar', name: 'a.jar', status: 'failed' }],
+    }
+    const activeJobs = ref([paused])
+    fixture.manager = { initializationState: ref('ready'), activeJobs, legacyDownloads: ref([]) }
+    const wrapper = mount(DownloadCenterButton, { global: { directives: { tooltip: () => {} } } })
+    try {
+        const trigger = () => wrapper.get('button[aria-label="Downloads"]')
+        expect(trigger().text()).toContain('Download failed')
+        expect(trigger().find('.animate-spin').exists()).toBe(false)
+        expect(wrapper.find('[role="progressbar"]').exists()).toBe(false)
+        activeJobs.value = [{ ...paused, items: [] }]
+        await flushPromises()
+        expect(trigger().text()).toContain('Action needed')
+        activeJobs.value = [{ ...paused, status: 'running' }]
+        await flushPromises()
+        expect(trigger().find('.animate-spin').exists()).toBe(true)
+        expect(wrapper.find('[role="progressbar"]').exists()).toBe(true)
+    } finally {
+        wrapper.unmount()
+    }
+})
+
 it('cancel failures notify the user and release the task-specific busy state', async () => {
     let rejectCancel!: (reason: Error) => void
     const cancel = vi.fn(

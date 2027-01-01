@@ -76,10 +76,11 @@ export function mergeRefreshedDownloadJobs<T extends RefreshableDownloadJob>(
         // execution, including a retry in the same timestamp second.
         return local && changedDuringRefresh ? local : job
     })
-    const changedActiveJobsMissingFromResponse = current.filter((job) => {
+    // A short download can start and fail while the listing is in flight.
+    // Keep its final state even when it never appeared in the older page.
+    const changedJobsMissingFromResponse = current.filter((job) => {
         if (syntheticIds.has(job.job_id) || refreshedIds.has(job.job_id)) return false
         return (
-            activeStatuses.has(job.status) &&
             (currentRevisions.get(job.job_id) ?? 0) !== (revisionsAtDispatch.get(job.job_id) ?? 0)
         )
     })
@@ -89,7 +90,7 @@ export function mergeRefreshedDownloadJobs<T extends RefreshableDownloadJob>(
             !refreshedIds.has(job.job_id) &&
             activeStatuses.has(job.status),
     )
-    return [...merged, ...changedActiveJobsMissingFromResponse, ...activeSynthetics].sort((a, b) =>
+    return [...merged, ...changedJobsMissingFromResponse, ...activeSynthetics].sort((a, b) =>
         b.created.localeCompare(a.created),
     )
 }

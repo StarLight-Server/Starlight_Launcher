@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {
+    PopupNotificationPanel,
     provideI18n,
     provideNotificationManager,
     providePopupNotificationManager,
@@ -13,6 +14,8 @@ import { computed, defineComponent, h, nextTick, ref, Suspense } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 import { useMcpPreview } from '@/features/mcp/preview'
+import type { InstallJobSnapshot } from '@/helpers/install'
+import { AppPopupNotificationManager } from '@/providers/app-popup-notifications'
 import { appUpdateState } from '@/providers/app-update'
 import { mountThemed, waitFor } from '@/test/visual-harness'
 
@@ -21,6 +24,8 @@ import AppTitlebar from './AppTitlebar.vue'
 import Breadcrumbs from './Breadcrumbs.vue'
 
 const fixture = vi.hoisted(() => ({ instanceName: '我的整合包实例名称非常长'.repeat(20) }))
+const installJobs = ref<InstallJobSnapshot[]>([])
+const retryDownload = vi.fn().mockResolvedValue(undefined)
 vi.mock('@/helpers/process', () => ({
     get_all: async () => [
         { uuid: 'process', instance_id: 'demo' },
@@ -32,6 +37,7 @@ vi.mock('@/helpers/instance', () => ({
     get_many: async () => [{ id: 'demo', name: fixture.instanceName }],
 }))
 vi.mock('@/helpers/events', () => ({
+    install_job_listener: async () => vi.fn(),
     loading_listener: async () => vi.fn(),
     process_listener: async () => vi.fn(),
 }))
@@ -59,6 +65,10 @@ vi.mock('@/composables/useNetworkStatus', () => ({
 }))
 vi.mock('@/providers/download-manager', () => ({
     injectDownloadManager: () => ({
+        jobs: installJobs,
+        notificationJobs: installJobs,
+        retry: retryDownload,
+        refresh: vi.fn(async () => {}),
         activeJobs: ref([
             {
                 job_id: 'download',
@@ -77,19 +87,6 @@ vi.mock('@/providers/download-manager', () => ({
         ]),
         legacyDownloads: ref([]),
         cancel: vi.fn(),
-    }),
-}))
-vi.mock(import('@/composables/browse/install-job-notifications'), () => ({
-    useInstallJobNotifications: async () => ({
-        active: computed(() => false),
-        hasItems: computed(() => false),
-        title: computed(() => 'Installs'),
-        progressItems: computed(() => []),
-        stateSignature: computed(() => ''),
-        buttons: computed(() => undefined),
-        refresh: vi.fn(async () => {}),
-        clearFinishedJobs: vi.fn(),
-        dispose: vi.fn(),
     }),
 }))
 vi.mock('@/providers/app-update', () => {
@@ -157,12 +154,14 @@ it('keeps the connected AI control and download actions accessible together', as
     expect(preview.connectedClient.value).toBeNull()
 })
 
-async function mountTitlebar(withActionBar = false) {
+async function mountTitlebar(withActionBar = false, withPopupPanel = false) {
     await page.viewport(1100, 720)
+    const popups = new AppPopupNotificationManager()
     const router = createRouter({
         history: createMemoryHistory(),
         routes: [
             { path: '/instance/demo', component: { render: () => null } },
+            { path: '/downloads', component: { render: () => null } },
             {
                 path: '/browse',
                 component: { render: () => null },
@@ -196,9 +195,7 @@ async function mountTitlebar(withActionBar = false) {
                 ],
                 handleError: vi.fn(),
             } as unknown as Parameters<typeof provideNotificationManager>[0])
-            providePopupNotificationManager({
-                getNotifications: () => [],
-            } as unknown as Parameters<typeof providePopupNotificationManager>[0])
+            providePopupNotificationManager(popups)
             return () =>
                 h(
                     AppTitlebar,
@@ -211,6 +208,7 @@ async function mountTitlebar(withActionBar = false) {
                             withActionBar
                                 ? h('div', { class: 'flex min-w-0 mr-3' }, [
                                       h(Suspense, {}, { default: () => h(AppActionBar) }),
+                                      withPopupPanel ? h(PopupNotificationPanel) : null,
                                   ])
                                 : h(
                                       'div',
@@ -225,8 +223,69 @@ async function mountTitlebar(withActionBar = false) {
         global: { plugins: [router, createPinia()], directives: { tooltip: () => {} } },
     })
     cleanup.push(() => wrapper.unmount())
-    return { wrapper, router, width }
+    return { wrapper, router, width, popups }
 }
+
+it.each(['/browse', '/downloads'])(
+    'shows a failed background install with retry on %s',
+    async (path) => {
+        const { wrapper, router, popups } = await mountTitlebar(true, true)
+        cleanup.push(() => {
+            installJobs.value = []
+            popups.clearAllNotifications()
+        })
+        await waitFor(() => wrapper.find('button[aria-label="Downloads"]').exists())
+        await router.push(path)
+        const running: InstallJobSnapshot = {
+            job_id: 'download',
+            kind: 'install_content',
+            status: 'running',
+            execution_mode: 'normal',
+            provider: 'modrinth',
+            target: { type: 'existing_instance', instance_id: 'demo' },
+            instance_deleted: false,
+            phase: 'downloading_content',
+            display: { title: 'Example mod' },
+            resource_names: ['Example mod'],
+            details: { type: 'empty' },
+            items: [],
+            summary: { files_completed: 0, bytes_downloaded: 0, fallback_count: 0 },
+            created: '2026-12-20T00:00:00Z',
+            modified: '2026-12-20T00:00:00Z',
+        }
+        installJobs.value = [running]
+        await waitFor(() => popups.getNotifications().length === 1)
+        const notice = popups.getNotifications()[0]
+        if (path === '/browse') popups.removeNotification(notice.id)
+        else popups.collapseNotification(notice.id)
+        await nextTick()
+        const panel = wrapper.getComponent(PopupNotificationPanel)
+        expect(panel.text()).not.toContain('Retry')
+        const failed: InstallJobSnapshot = {
+            ...running,
+            status: 'failed',
+            error: { code: 'network_error', message: 'Timed out' },
+        }
+        installJobs.value = [failed]
+        await waitFor(() => panel.text().includes('Retry'))
+        expect(popups.getNotifications()).toHaveLength(1)
+        const alert = popups.getNotifications()[0]
+        expect(alert.collapsed).toBeFalsy()
+        expect(panel.text()).not.toContain('Downloading content')
+        popups.collapseNotification(alert.id)
+        installJobs.value = [{ ...failed }]
+        await nextTick()
+        expect(alert.collapsed).toBe(true)
+        popups.expandNotification(alert.id)
+        await nextTick()
+        retryDownload.mockClear()
+        await panel
+            .findAll('button')
+            .find((button) => button.text() === 'Retry')
+            ?.trigger('click')
+        expect(retryDownload).toHaveBeenCalledWith('download')
+    },
+)
 
 it('keeps both history buttons visible and clickable while breadcrumbs yield to the window width', async () => {
     const { wrapper, width } = await mountTitlebar()

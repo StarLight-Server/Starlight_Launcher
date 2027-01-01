@@ -95,7 +95,7 @@ pub(super) async fn execute(command: Command) -> Result<Value, ToolError> {
             Ok(result)
         }
         Command::DownloadJobRetry { job_id } => Ok(summary(
-            install::retry_job_as_new(job_id)
+            install::retry_download_job(job_id)
                 .await
                 .map_err(business_error)?,
         )),

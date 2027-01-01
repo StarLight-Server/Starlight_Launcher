@@ -11,9 +11,10 @@ import {
     useVIntl,
 } from '@modrinth/ui'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { computed, ref, watch } from 'vue'
+import { computed, markRaw, ref, watch } from 'vue'
 import type { Router } from 'vue-router'
 
+import { isHostedInstallErrorHandled } from '@/composables/hosted-install-errors'
 import {
     install_job_dismiss,
     install_job_repair_cache_and_retry,
@@ -24,7 +25,9 @@ import {
     type InstallPhaseId,
     type InstallProgress,
 } from '@/helpers/install'
+import { createInstallJobNotificationFilter } from '@/helpers/install-job-notification-visibility'
 import { installJobTitle } from '@/helpers/install-job-presentation'
+import { canRetryMissingFiles } from '@/helpers/install-job-status'
 import {
     effectiveInstallProgress,
     hasDeterminateInstallProgress,
@@ -32,8 +35,6 @@ import {
     preserveMonotonicProgress,
 } from '@/helpers/install-progress'
 import { get_many as getInstances } from '@/helpers/instance'
-import { isHostedInstallErrorHandled } from '@/composables/hosted-install-errors'
-import { createInstallJobNotificationFilter } from '@/helpers/install-job-notification-visibility'
 import type { DownloadManager } from '@/providers/download-manager'
 
 import { installPhaseMessage } from './install-job-messages'
@@ -50,6 +51,22 @@ const messages = defineMessages({
     retry: {
         id: 'app.action-bar.install.retry',
         defaultMessage: 'Retry',
+    },
+    retryMissing: {
+        id: 'app.downloads.missing-content.retry-all',
+        defaultMessage: 'Retry all missing files',
+    },
+    completeMissing: {
+        id: 'app.downloads.complete-missing-files',
+        defaultMessage: 'Complete missing files',
+    },
+    actionNeeded: {
+        id: 'app.downloads.status.waiting-for-user',
+        defaultMessage: 'Action needed',
+    },
+    downloadFailed: {
+        id: 'app.downloads.error-details',
+        defaultMessage: 'Download failed',
     },
     copyDetails: {
         id: 'app.action-bar.install.copy-details',
@@ -248,11 +265,13 @@ function getDisplayIconUrl(icon: string | null | undefined): string | null {
     return convertFileSrc(icon)
 }
 
-export async function useInstallJobNotifications(opts: {
+export type DownloadNotificationReason = 'new-download' | 'attention'
+
+export function useInstallJobNotifications(opts: {
     router: Router
     manager: DownloadManager
     handleError: (err: unknown) => void
-    onChange: (resummon?: boolean) => void
+    onChange: (reason?: DownloadNotificationReason) => void
     /** A finished job left the popup on its own, which is not news to the user. */
     onFinishedJobExpired: () => void
 }) {
@@ -295,6 +314,11 @@ export async function useInstallJobNotifications(opts: {
         }
         if (job.status === 'failed' || job.status === 'interrupted') {
             return getFailureSummary(job)
+        }
+        if (job.status === 'waiting_for_user') {
+            return formatMessage(
+                canRetryMissingFiles(job) ? messages.downloadFailed : messages.actionNeeded,
+            )
         }
         if (job.phase === 'preparing_java' && job.details.type === 'java') {
             return formatMessage(javaStepMessages[job.details.step], {
@@ -446,6 +470,10 @@ export async function useInstallJobNotifications(opts: {
         return job.status === 'failed' || job.status === 'interrupted'
     }
 
+    function needsAttention(job: InstallJobSnapshot): boolean {
+        return isFailedJob(job) || job.status === 'waiting_for_user'
+    }
+
     function isFinishedJob(job: InstallJobSnapshot): boolean {
         return isFailedJob(job) || retainedJobStatuses.has(job.status)
     }
@@ -460,6 +488,7 @@ export async function useInstallJobNotifications(opts: {
     }
 
     function getJobSortRank(job: InstallJobSnapshot): number {
+        if (needsAttention(job)) return -1
         if (isFinishedJob(job)) return 0
         if (job.status === 'queued' || job.phase === 'preparing_instance') return 2
         return 1
@@ -607,6 +636,25 @@ export async function useInstallJobNotifications(opts: {
     function getButtons(job: InstallJobSnapshot): PopupNotificationButton[] {
         const buttons: PopupNotificationButton[] = []
 
+        if (job.status === 'waiting_for_user') {
+            const retryMissing = canRetryMissingFiles(job)
+            buttons.push({
+                label: formatMessage(
+                    retryMissing ? messages.retryMissing : messages.completeMissing,
+                ),
+                icon: UpdatedIcon,
+                color: 'brand',
+                keepOpen: true,
+                action: async () => {
+                    if (retryMissing) {
+                        await opts.manager.resume(job.job_id).catch(opts.handleError)
+                    } else {
+                        await opts.router.push({ path: '/downloads', query: { job: job.job_id } })
+                    }
+                },
+            })
+        }
+
         if (cancelableJobStatuses.has(job.status)) {
             buttons.push({
                 label: formatMessage(messages.cancel),
@@ -683,7 +731,9 @@ export async function useInstallJobNotifications(opts: {
             })
         }
 
-        return buttons
+        // These immutable actions contain Vue icon components. Do not proxy them
+        // when the notification manager stores a new progress snapshot.
+        return markRaw(buttons)
     }
 
     function syncFinishedJobExpiry(visibleJobs: InstallJobSnapshot[]) {
@@ -723,8 +773,14 @@ export async function useInstallJobNotifications(opts: {
         syncFinishedJobExpiry(jobs.value)
     }
 
-    const filterVisibleJobs = createInstallJobNotificationFilter(opts.manager.jobs.value)
+    const notificationJobs = opts.manager.notificationJobs
+    let filterVisibleJobs = createInstallJobNotificationFilter(notificationJobs.value)
     function setJobs(nextJobs: InstallJobSnapshot[]) {
+        if (opts.manager.initializationState?.value === 'loading') {
+            // The first list may arrive after the action bar was mounted.
+            // It contains yesterday's failures, not new failed downloads.
+            filterVisibleJobs = createInstallJobNotificationFilter(nextJobs)
+        }
         for (const jobId of clearedFailedJobIds) {
             if (!nextJobs.some((job) => job.job_id === jobId && isFailedJob(job))) {
                 clearedFailedJobIds.delete(jobId)
@@ -774,7 +830,7 @@ export async function useInstallJobNotifications(opts: {
                 waiting:
                     ['queued', 'running'].includes(job.status) &&
                     !hasDeterminateInstallProgress(progress),
-                showProgress: !finished,
+                showProgress: !finished && job.status !== 'waiting_for_user',
                 wrapText: isFailedJob(job),
                 progressType: finished ? undefined : getProgressType(job),
                 progressCurrent:
@@ -859,7 +915,7 @@ export async function useInstallJobNotifications(opts: {
         await opts.manager.refresh().catch((error) => {
             opts.handleError(error)
         })
-        const nextJobs = opts.manager.jobs.value
+        const nextJobs = notificationJobs.value
 
         if (request !== refreshRequest) {
             return
@@ -879,39 +935,50 @@ export async function useInstallJobNotifications(opts: {
 
     let lastCompositionSignature: string | null = null
     let lastMetadataRefreshAt = 0
-    let lastEnteredPackDownload = false
-
-    setJobs(opts.manager.jobs.value)
-    await refreshMetadata(false)
-    const stopJobsWatch = watch(
-        () => opts.manager.jobs.value,
-        (nextJobs) => {
-            const previousPhases = new Map(jobs.value.map((job) => [job.job_id, job.phase]))
-            const enteredPackDownload = nextJobs.some(
-                (job) =>
-                    job.phase === 'downloading_pack_file' &&
-                    previousPhases.get(job.job_id) !== 'downloading_pack_file',
+    setJobs(notificationJobs.value)
+    const stopJobsWatch = watch(notificationJobs, (nextJobs) => {
+        const previous = new Map(jobs.value.map((job) => [job.job_id, job]))
+        const signature = nextJobs
+            .map((job) => `${job.job_id}:${job.status}:${job.phase}`)
+            .join('|')
+        const compositionChanged = signature !== lastCompositionSignature
+        lastCompositionSignature = signature
+        setJobs(nextJobs)
+        // Publish the transition immediately, even if metadata fails to load.
+        if (
+            jobs.value.some(
+                (job) => needsAttention(job) && previous.get(job.job_id)?.status !== job.status,
             )
-            const signature = nextJobs
-                .map((job) => `${job.job_id}:${job.status}:${job.phase}`)
-                .join('|')
-            const compositionChanged = signature !== lastCompositionSignature
-            lastCompositionSignature = signature
-            setJobs(nextJobs)
-            if (enteredPackDownload !== lastEnteredPackDownload) {
-                lastEnteredPackDownload = enteredPackDownload
-                opts.onChange(enteredPackDownload)
-            }
-            if (compositionChanged || Date.now() - lastMetadataRefreshAt >= 2000) {
-                lastMetadataRefreshAt = Date.now()
-                void refreshMetadata()
-            }
-        },
-    )
+        ) {
+            opts.onChange('attention')
+        } else if (
+            jobs.value.some(
+                (job) =>
+                    job.status === 'running' &&
+                    job.phase === 'downloading_pack_file' &&
+                    previous.get(job.job_id)?.phase !== 'downloading_pack_file',
+            )
+        ) {
+            opts.onChange('new-download')
+        } else if (compositionChanged) {
+            opts.onChange()
+        }
+        if (compositionChanged || Date.now() - lastMetadataRefreshAt >= 2000) {
+            lastMetadataRefreshAt = Date.now()
+            void refreshMetadata()
+        }
+    })
+
+    // Subscribe before looking up names and icons. Let the caller bind the
+    // returned notification state before the first possible onChange callback.
+    void Promise.resolve().then(() => {
+        if (metadataRequest === 0) return refreshMetadata()
+    })
 
     return {
         active: computed(() => jobs.value.some((job) => activeJobStatuses.has(job.status))),
         hasItems: computed(() => jobs.value.length > 0),
+        attentionJob: computed(() => jobs.value.find(needsAttention)),
         title: computed(() => formatMessage(messages.installs)),
         progressItems,
         stateSignature,
@@ -919,6 +986,8 @@ export async function useInstallJobNotifications(opts: {
         refresh,
         clearFinishedJobs,
         dispose: () => {
+            metadataRequest++
+            refreshRequest++
             for (const timeout of copiedResetTimeouts.values()) {
                 window.clearTimeout(timeout)
             }

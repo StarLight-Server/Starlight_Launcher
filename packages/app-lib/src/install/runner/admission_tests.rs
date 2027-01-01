@@ -155,9 +155,17 @@ async fn retry_checkpoint_reuses_only_the_original_incomplete_pack_instance() {
     crate::install::recovery::recover_interrupted_jobs(&state)
         .await
         .unwrap();
-    let restored = store::get_required(id, &state).await.unwrap();
+    let mut restored = store::get_required(id, &state).await.unwrap();
     assert_eq!(restored.status, InstallJobStatus::Failed);
     assert!(restored.state.retry_from_checkpoint);
+    assert!(can_resume_pack_download(&restored));
+    restored.status = InstallJobStatus::Interrupted;
+    assert!(can_resume_pack_download(&restored));
+    restored.status = InstallJobStatus::Canceled;
+    assert!(!can_resume_pack_download(&restored));
+    restored.status = InstallJobStatus::Failed;
+    restored.state.retry_from_checkpoint = false;
+    assert!(!can_resume_pack_download(&restored));
     assert!(
         crate::state::get_instance("first", &state.pool)
             .await

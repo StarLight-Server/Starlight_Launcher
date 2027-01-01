@@ -38,6 +38,7 @@ pub(super) struct RangeServerBehavior {
     pub(super) delay_range_body: bool,
     pub(super) pause_range_after_prefix: bool,
     pub(super) fail_prefix_requests: usize,
+    pub(super) stall_before_prefix_failure: bool,
     pub(super) stall_first_range: bool,
     pub(super) vary_mod_validators: bool,
     pub(super) vary_range_validators: bool,
@@ -199,6 +200,9 @@ pub(super) async fn spawn_observed_range_server(
                     let _ = stream
                         .write_all(&body[..body.len().min(16 * 1024)])
                         .await;
+                    if behavior.stall_before_prefix_failure {
+                        tokio::time::sleep(DOWNLOAD_SCHEDULING_GRACE).await;
+                    }
                     return;
                 }
                 if requested_range.is_some()

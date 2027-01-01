@@ -378,10 +378,11 @@ pub(crate) async fn download_segment(
                     let hedge_start =
                         range.start + range.state.lock().downloaded;
                     let hedge_end = range.end();
-                    let hedge_reserved = !hedge_active
-                        .swap(true, Ordering::AcqRel)
-                        && hedge_count.load(Ordering::Acquire)
-                            < MAX_TAIL_HEDGES_PER_FILE;
+                    // Don't claim the per-file slot once its budget is spent:
+                    // no worker would ever release it after a failed reservation.
+                    let hedge_reserved = hedge_count.load(Ordering::Acquire)
+                        < MAX_TAIL_HEDGES_PER_FILE
+                        && !hedge_active.swap(true, Ordering::AcqRel);
                     if hedge_reserved {
                         // sched-order: theseus::util::fetch::throttle::TAIL_HEDGE_SEMAPHORE
                         let global_permit = TAIL_HEDGE_SEMAPHORE.try_acquire();
@@ -1304,12 +1305,12 @@ pub(crate) async fn try_segmented_download(
                     alternate_probe_finished = true;
                     slow_policy.commit();
                 }
-                if hedge_active.load(Ordering::Acquire) {
-                    continue;
-                }
                 let pressure = crate::util::download::local_resources::pressure(part_path);
-                if !request.force_multiconnection && pressure.blocks_expansion() {
-                    tracing::debug!(cpu_percent = pressure.cpu_percent, write_latency_ms = pressure.write_latency_ms, "Pausing range expansion under local resource pressure");
+                // Pausing speculative splits must never strand the last queued
+                // range. Under pressure resume one existing range at a time.
+                let pause_expansion = hedge_active.load(Ordering::Acquire)
+                    || (!request.force_multiconnection && pressure.blocks_expansion());
+                if pause_expansion && (!downloads.is_empty() || pending_ranges.is_empty()) {
                     continue;
                 }
                 let configured_limit = super::segment::range_concurrency_limit(request, semaphore);
@@ -1326,7 +1327,8 @@ pub(crate) async fn try_segmented_download(
                     health.consecutive_failures,
                     range_recovery,
                 ) };
-                while downloads.len() < concurrency_cap {
+                let recovery_cap = if pause_expansion { concurrency_cap.min(1) } else { concurrency_cap };
+                while downloads.len() < recovery_cap {
                     let Some(&index) = pending_ranges.front() else { break; };
                     let Some(permit) = try_acquire_native_connection(route, semaphore, request.force_multiconnection) else { break; };
                     pending_ranges.pop_front();
@@ -1341,6 +1343,7 @@ pub(crate) async fn try_segmented_download(
                         semaphore, &hedge_count, &hedge_active, request,
                     ));
                 }
+                if pause_expansion { continue; }
                 let snapshot = speed.speed_snapshot();
                 use crate::util::download::endpoint_selection::tuning::{TRIALS, TrialKind};
                 if expansion_trial.as_ref().is_some_and(|lease| !lease.valid(Instant::now())) {

@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import {
     download_job_cancel,
     download_job_get,
+    download_job_resume,
     download_job_retry,
     type InstallJobSnapshot,
 } from '@/helpers/install'
@@ -297,6 +298,57 @@ it('reconciles a rejected retry and keeps real errors without reviving an old ac
     }
 })
 
+it('shares simultaneous retries and keeps an accepted replacement if its follow-up read fails', async () => {
+    const failure = job('failed', '2026-10-28T00:00:00Z')
+    const replacement = { ...job('queued', failure.modified), job_id: 'two' }
+    backend.list.mockResolvedValue({ jobs: [failure] })
+    const handleError = vi.fn()
+    const manager = createDownloadManager(handleError)
+    try {
+        await manager.start()
+        const accepted = deferred<InstallJobSnapshot>()
+        vi.mocked(download_job_retry).mockReturnValueOnce(accepted.promise)
+        vi.mocked(download_job_get).mockRejectedValueOnce(new Error('status unavailable'))
+        const first = manager.retry('one')
+        const second = manager.retry('one')
+        accepted.resolve(replacement)
+        await Promise.all([first, second])
+        expect(download_job_retry).toHaveBeenCalledTimes(1)
+        expect(manager.activeJobs.value.map((job) => job.job_id)).toEqual(['two'])
+        expect(manager.notificationJobs.value.map((job) => job.job_id)).toEqual(['two'])
+        expect(manager.historyJobs.value.map((job) => job.job_id)).toEqual(['one'])
+        expect(handleError).toHaveBeenCalledTimes(1)
+        const secondFailure = { ...replacement, status: 'failed' as const }
+        backend.list.mockResolvedValue({ jobs: [failure, secondFailure] })
+        await manager.refresh()
+        expect(manager.notificationJobs.value).toEqual([secondFailure])
+        expect(manager.historyJobs.value).toHaveLength(2)
+    } finally {
+        manager.dispose()
+    }
+})
+
+it('shares simultaneous resumes of a pack and allows another attempt after a second pause', async () => {
+    const paused = job('waiting_for_user', '2026-10-28T00:00:00Z')
+    backend.list.mockResolvedValue({ jobs: [paused] })
+    const manager = createDownloadManager(vi.fn())
+    try {
+        await manager.start()
+        const running = { ...paused, status: 'running' as const }
+        vi.mocked(download_job_resume).mockResolvedValue(running)
+        vi.mocked(download_job_get).mockResolvedValue(running)
+        await Promise.all([manager.resume('one'), manager.resume('one')])
+        expect(download_job_resume).toHaveBeenCalledTimes(1)
+        expect(manager.jobs.value[0].status).toBe('running')
+        backend.jobs.mock.calls[0][0](paused)
+        await manager.resume('one')
+        expect(download_job_resume).toHaveBeenCalledTimes(2)
+        expect(download_job_retry).not.toHaveBeenCalled()
+    } finally {
+        manager.dispose()
+    }
+})
+
 it('polls stale active jobs, preserves events received during reads and stops on disposal', async () => {
     vi.useFakeTimers()
     backend.list.mockResolvedValue({ jobs: [job('running', '2026-10-28T00:00:00Z')] })
@@ -318,6 +370,81 @@ it('polls stale active jobs, preserves events received during reads and stops on
         manager.dispose()
         await vi.advanceTimersByTimeAsync(120_000)
         expect(download_job_get).toHaveBeenCalledTimes(2)
+    } finally {
+        manager.dispose()
+        vi.useRealTimers()
+    }
+})
+
+it.each(['failed', 'waiting_for_user'] as const)(
+    'recovers a missed %s snapshot after request failures without opening downloads',
+    async (status) => {
+        vi.useFakeTimers()
+        const current = job('running', '2026-10-28T00:00:00Z')
+        backend.list.mockResolvedValue({ jobs: [current] })
+        vi.mocked(download_job_get).mockResolvedValue({ ...current, status })
+        const manager = createDownloadManager(vi.fn())
+        try {
+            await manager.start()
+            const request = backend.requests.mock.calls[0][0]
+            for (let i = 0; i < 10; i++) {
+                request({ type: 'failed', job_id: 'one', id: `mods/${i}.jar` })
+            }
+            await vi.advanceTimersByTimeAsync(100)
+            expect(manager.jobs.value[0].status).toBe('running')
+            await vi.advanceTimersByTimeAsync(1900)
+            expect(download_job_get).toHaveBeenCalledTimes(1)
+            expect(manager.jobs.value[0].status).toBe(status)
+        } finally {
+            manager.dispose()
+            vi.useRealTimers()
+        }
+    },
+)
+
+it('ignores late request events after completion and cancels redundant failure checks', async () => {
+    vi.useFakeTimers()
+    const current = job('running', '2026-10-28T00:00:00Z')
+    backend.list.mockResolvedValue({ jobs: [current] })
+    const manager = createDownloadManager(vi.fn())
+    try {
+        await manager.start()
+        const request = backend.requests.mock.calls[0][0]
+        request({ type: 'failed', job_id: 'one', id: 'a.jar' })
+        await vi.advanceTimersByTimeAsync(100)
+        backend.jobs.mock.calls[0][0]({ ...current, status: 'succeeded' })
+        request({ type: 'started', job_id: 'one', id: 'late.jar', name: 'late.jar' })
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(download_job_get).not.toHaveBeenCalled()
+        expect(manager.jobs.value[0].items).toHaveLength(0)
+        backend.jobs.mock.calls[0][0](job('running', '2026-10-28T00:00:01Z'))
+        request({ type: 'failed', job_id: 'one', id: 'b.jar' })
+        await vi.advanceTimersByTimeAsync(100)
+        manager.dispose()
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(download_job_get).not.toHaveBeenCalled()
+    } finally {
+        manager.dispose()
+        vi.useRealTimers()
+    }
+})
+
+it('keeps a new retry running if a failure check returns an outdated snapshot', async () => {
+    vi.useFakeTimers()
+    const current = job('running', '2026-10-28T00:00:00Z')
+    backend.list.mockResolvedValue({ jobs: [current] })
+    const read = deferred<InstallJobSnapshot>()
+    vi.mocked(download_job_get).mockReturnValueOnce(read.promise)
+    const manager = createDownloadManager(vi.fn())
+    try {
+        await manager.start()
+        backend.requests.mock.calls[0][0]({ type: 'failed', job_id: 'one', id: 'a.jar' })
+        await vi.advanceTimersByTimeAsync(2000)
+        expect(download_job_get).toHaveBeenCalledTimes(1)
+        backend.jobs.mock.calls[0][0](job('running', '2026-10-28T00:00:01Z'))
+        read.resolve({ ...current, status: 'failed' })
+        await flushPromises()
+        expect(manager.jobs.value[0].status).toBe('running')
     } finally {
         manager.dispose()
         vi.useRealTimers()

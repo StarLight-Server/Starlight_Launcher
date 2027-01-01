@@ -277,13 +277,19 @@
                             ><XIcon />{{ formatMessage(messages.cancel) }}
                         </Button>
                         <Button
-                            v-if="canRetry(job)"
+                            v-if="canRetry(job) || canRetryMissingFiles(job)"
                             type="colored"
                             color="brand"
                             size="2xs"
                             :disabled="busy.has(job.job_id)"
                             @click="retry(job)"
-                            ><RefreshCwIcon />{{ formatMessage(messages.retry) }}
+                            ><RefreshCwIcon />{{
+                                formatMessage(
+                                    canRetryMissingFiles(job)
+                                        ? messages.retryMissing
+                                        : messages.retry,
+                                )
+                            }}
                         </Button>
                         <Button
                             v-if="canSkipMissingContent(job)"
@@ -385,10 +391,15 @@
                                 class="size-5 text-green"
                                 aria-hidden="true"
                             />
+                            <CircleAlertIcon
+                                v-else-if="job.status === 'waiting_for_user'"
+                                class="size-5 text-orange"
+                                aria-hidden="true"
+                            />
                             <SpinnerIcon v-else class="size-5 animate-spin" aria-hidden="true" />
                         </template>
                     </ProgressBar>
-                    <div v-if="job.parallel" class="mt-2">
+                    <div v-if="job.parallel && job.status !== 'waiting_for_user'" class="mt-2">
                         <ProgressBar
                             full-width
                             :progress="parallelPercent(job)"
@@ -607,6 +618,7 @@ import {
     ArrowBigRightDashIcon,
     CheckCircleIcon,
     ChevronDownIcon,
+    CircleAlertIcon,
     ClipboardCopyIcon,
     ClockIcon,
     CurseForgeIcon,
@@ -655,8 +667,13 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { exportMessages } from '@/components/ui/export/messages'
 import MissingModpackContentModal from '@/components/ui/modal/MissingModpackContentModal.vue'
-import { useDownloadTelemetry } from '@/composables/useDownloadTelemetry'
 import { isHostedInstallErrorHandled } from '@/composables/hosted-install-errors'
+import { useDownloadTelemetry } from '@/composables/useDownloadTelemetry'
+import { listPendingCurseForgeManualDownloads } from '@/helpers/curseforge'
+import type { CurseForgeManualDownloadItem } from '@/helpers/curseforge-manual'
+import { resolveDownloadUrl } from '@/helpers/download-url'
+import { retiredDownloadMessage } from '@/helpers/download-url-messages'
+import { selectDownloadEmptyState } from '@/helpers/downloads-empty-state'
 import {
     type HostedDownloadAction,
     hostedDownloadActions,
@@ -665,11 +682,6 @@ import {
 } from '@/helpers/hosted-download-controls'
 import { hostedRetryRoute } from '@/helpers/hosted-install-retry'
 import { controlHostedDownload } from '@/helpers/hosted-packs'
-import { listPendingCurseForgeManualDownloads } from '@/helpers/curseforge'
-import type { CurseForgeManualDownloadItem } from '@/helpers/curseforge-manual'
-import { resolveDownloadUrl } from '@/helpers/download-url'
-import { retiredDownloadMessage } from '@/helpers/download-url-messages'
-import { selectDownloadEmptyState } from '@/helpers/downloads-empty-state'
 import {
     download_job_support_details,
     type InstallJobSnapshot,
@@ -677,7 +689,7 @@ import {
     type InstallPhaseId,
 } from '@/helpers/install'
 import { installJobResourceMatches, installJobTitle } from '@/helpers/install-job-presentation'
-import { isActiveInstallJobStatus } from '@/helpers/install-job-status'
+import { canRetryMissingFiles, isActiveInstallJobStatus } from '@/helpers/install-job-status'
 import {
     effectiveInstallProgress,
     effectiveParallelProgress,
@@ -829,6 +841,10 @@ const messages = defineMessages({
     },
     cancel: { id: 'app.downloads.cancel', defaultMessage: 'Cancel' },
     retry: { id: 'app.downloads.retry', defaultMessage: 'Retry' },
+    retryMissing: {
+        id: 'app.downloads.missing-content.retry-all',
+        defaultMessage: 'Retry all missing files',
+    },
     skipMissingFiles: {
         id: 'app.downloads.skip-missing-files',
         defaultMessage: 'Skip',
@@ -1255,6 +1271,11 @@ function isLocalRecoveryValidation(job: InstallJobSnapshot) {
 
 function jobPhaseLabel(job: InstallJobSnapshot) {
     if (job.rollback_error) return formatMessage(messages.cleanupIncomplete)
+    if (job.status === 'waiting_for_user') {
+        return formatMessage(
+            canRetryMissingFiles(job) ? messages.errorDetails : messages.completeMissingFiles,
+        )
+    }
     if (!isActiveInstallJobStatus(job.status)) return statusLabel(job.status)
     // Older queued content jobs were initialized with the generic instance phase.
     // Keep their label meaningful while they are resumed or waiting for the worker.
@@ -1311,7 +1332,8 @@ function canSkipMissingContent(job: InstallJobSnapshot) {
 }
 
 function showProgress(job: InstallJobSnapshot) {
-    return ['queued', 'running', 'canceling', 'waiting_for_user'].includes(job.status)
+    if (job.status === 'waiting_for_user') return hasDeterminateProgress(job)
+    return ['queued', 'running', 'canceling'].includes(job.status)
 }
 
 function jobPercent(job: InstallJobSnapshot) {
@@ -1349,6 +1371,7 @@ function isParallelTrackComplete(job: InstallJobSnapshot) {
 }
 
 function progressColor(job: InstallJobSnapshot) {
+    if (job.status === 'waiting_for_user') return 'orange'
     return isMainTrackComplete(job) ? 'green' : 'brand'
 }
 
@@ -1622,7 +1645,9 @@ async function hostedAction(bar: LoadingBar, action: HostedDownloadAction) {
 }
 
 async function retry(job: InstallJobSnapshot) {
-    await withBusy(job.job_id, () => manager.retry(job.job_id))
+    await withBusy(job.job_id, () =>
+        canRetryMissingFiles(job) ? manager.resume(job.job_id) : manager.retry(job.job_id),
+    )
 }
 
 async function skipMissingContent(job: InstallJobSnapshot) {

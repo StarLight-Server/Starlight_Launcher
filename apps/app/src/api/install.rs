@@ -537,7 +537,7 @@ pub async fn download_job_get(job_id: Uuid) -> Result<InstallJobSnapshot> {
 #[tracing::instrument(skip_all, level = "info")]
 #[tauri::command]
 pub async fn download_job_retry(job_id: Uuid) -> Result<InstallJobSnapshot> {
-    Ok(theseus::install::retry_job_as_new(job_id).await?)
+    Ok(theseus::install::retry_download_job(job_id).await?)
 }
 
 #[tracing::instrument(skip_all, level = "info")]

@@ -380,6 +380,34 @@ async fn invalid_content_range_disables_range_splitting_after_repeats() {
 
 #[tokio::test]
 async fn exhausted_range_recovers_without_discarding_sibling_progress() {
+    check_range_recovery(RangeServerBehavior {
+        fail_prefix_requests: 3,
+        slow_body: true,
+        ..Default::default()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn exhausted_tail_hedges_do_not_strand_the_last_queued_range() {
+    use crate::util::download::constants::{
+        MAX_TAIL_HEDGES_PER_FILE, SEGMENT_RETRY_ATTEMPTS,
+    };
+    // Each hedge races two replacement requests. Exhaust both the hedge
+    // budget and the original worker, then let the requeued range succeed.
+    check_range_recovery(RangeServerBehavior {
+        fail_prefix_requests: SEGMENT_RETRY_ATTEMPTS
+            + 2 * MAX_TAIL_HEDGES_PER_FILE,
+        stall_before_prefix_failure: true,
+        // Keep the other slot busy so the scheduler cannot split the
+        // prefix into a different range before its last retry.
+        slow_body: true,
+        ..Default::default()
+    })
+    .await;
+}
+
+async fn check_range_recovery(behavior: RangeServerBehavior) {
     let _guard = fixtures::RANGE_SPLITTING_TEST_LOCK.lock().await;
     let size = (SEGMENTED_DOWNLOAD_THRESHOLD * 2) as usize;
     let data = Arc::new(
@@ -388,15 +416,8 @@ async fn exhausted_range_recovers_without_discarding_sibling_progress() {
             .collect::<Vec<_>>(),
     );
     let hash = sha1_smol::Sha1::from(&data[..]).hexdigest();
-    let (url, requests, normal_requests, server) = spawn_range_server(
-        data,
-        RangeServerBehavior {
-            fail_prefix_requests: 3,
-            slow_body: true,
-            ..Default::default()
-        },
-    )
-    .await;
+    let (url, requests, normal_requests, server) =
+        spawn_range_server(data, behavior).await;
     let route = DownloadRoute {
         url: url.clone(),
         source: DownloadRouteSource::Alternate,
@@ -449,9 +470,10 @@ async fn exhausted_range_recovers_without_discarding_sibling_progress() {
     );
     assert_eq!(
         requests.load(Ordering::Relaxed),
-        5,
+        behavior.fail_prefix_requests + 2,
         "the healthy sibling must be requested only once"
     );
+    assert_eq!(semaphore.0.available_permits(), 4);
     assert_eq!(normal_requests.load(Ordering::Relaxed), 0);
     assert_eq!(
         verify_file(&part, &request.integrity).await.unwrap(),

@@ -21,7 +21,8 @@
                 ]"
                 :style="triggerStyle"
             >
-                <LoaderCircleIcon v-if="hasActivity" class="size-5 shrink-0 animate-spin" />
+                <CircleAlertIcon v-if="needsAction" class="size-5 shrink-0 text-orange" />
+                <LoaderCircleIcon v-else-if="hasActivity" class="size-5 shrink-0 animate-spin" />
                 <DownloadIcon v-else class="size-5 shrink-0" />
                 <template v-if="activeJobs.length || hasLegacyDownload">
                     <span class="max-w-[12rem] truncate text-sm font-semibold">
@@ -35,7 +36,8 @@
                         {{ formatBytes(triggerSpeed) }}/s
                     </span>
                     <span
-                        class="flex size-5 shrink-0 items-center justify-center rounded-full bg-green text-xs font-semibold text-white"
+                        class="flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                        :class="needsAction ? 'bg-orange' : 'bg-green'"
                     >
                         {{ Math.min(activeJobs.length || 1, 99) }}
                     </span>
@@ -49,7 +51,8 @@
                         {{ formatMessage(messages.downloads) }}
                     </span>
                     <span
-                        class="flex size-5 items-center justify-center rounded-full bg-green text-xs font-semibold text-white"
+                        class="flex size-5 items-center justify-center rounded-full text-xs font-semibold text-white"
+                        :class="needsAction ? 'bg-orange' : 'bg-green'"
                     >
                         {{ activeJobs.length || 1 }}
                     </span>
@@ -81,7 +84,12 @@
                         class="rounded-lg p-2 hover:bg-surface-4"
                     >
                         <div class="flex items-center gap-2">
-                            <span class="size-2 shrink-0 rounded-full bg-green" />
+                            <span
+                                class="size-2 shrink-0 rounded-full"
+                                :class="
+                                    job.status === 'waiting_for_user' ? 'bg-orange' : 'bg-green'
+                                "
+                            />
                             <button
                                 class="min-w-0 flex-1 truncate text-left text-sm font-semibold text-[var(--color-text-primary)]"
                                 @click="runPopoutAction(hide, () => openDetails(job.job_id))"
@@ -113,10 +121,14 @@
                         <div
                             class="mt-1 flex items-center justify-between gap-2 text-xs text-[var(--color-text-tertiary)]"
                         >
-                            <span class="truncate">{{ phaseLabel(job.phase) }}</span>
+                            <span v-if="job.status === 'waiting_for_user'" class="text-orange">
+                                {{ actionLabel(job) }}
+                            </span>
+                            <span v-else class="truncate">{{ phaseLabel(job.phase) }}</span>
                             <span class="shrink-0">{{ progressLabel(job) }}</span>
                         </div>
                         <ProgressBar
+                            v-if="job.status !== 'waiting_for_user'"
                             class="mt-2"
                             full-width
                             color="green"
@@ -156,7 +168,7 @@
 </template>
 
 <script setup lang="ts">
-import { DownloadIcon, LoaderCircleIcon, XIcon } from '@modrinth/assets'
+import { CircleAlertIcon, DownloadIcon, LoaderCircleIcon, XIcon } from '@modrinth/assets'
 import {
     Button,
     commonMessages,
@@ -175,6 +187,7 @@ import { installPhaseMessage } from '@/composables/browse/install-job-messages'
 import { useDownloadTelemetry } from '@/composables/useDownloadTelemetry'
 import type { InstallJobSnapshot, InstallPhaseId } from '@/helpers/install'
 import { installJobTitle } from '@/helpers/install-job-presentation'
+import { canRetryMissingFiles } from '@/helpers/install-job-status'
 import {
     formatInstallProgressText,
     installProgressFraction,
@@ -195,6 +208,8 @@ const open = ref(false)
 
 const messages = defineMessages({
     downloads: { id: 'app.action-bar.downloads', defaultMessage: 'Downloads' },
+    actionNeeded: { id: 'app.downloads.status.waiting-for-user', defaultMessage: 'Action needed' },
+    downloadFailed: { id: 'app.downloads.error-details', defaultMessage: 'Download failed' },
     cancel: { id: 'app.action-bar.downloads.cancel', defaultMessage: 'Cancel download' },
     viewDetails: { id: 'app.action-bar.downloads.view-details', defaultMessage: 'View details' },
     legacyDownload: {
@@ -278,11 +293,18 @@ const legacyProgress = computed(() => {
     }
     return null
 })
-const triggerTitle = computed(() =>
-    triggerJob.value
-        ? installJobTitle(triggerJob.value, formatMessage, formatMessage(messages.downloads))
-        : formatMessage(messages.downloads),
-)
+const needsAction = computed(() => triggerJob.value?.status === 'waiting_for_user')
+function actionLabel(job: InstallJobSnapshot) {
+    return formatMessage(
+        canRetryMissingFiles(job) ? messages.downloadFailed : messages.actionNeeded,
+    )
+}
+const triggerTitle = computed(() => {
+    const job = triggerJob.value
+    if (!job) return formatMessage(messages.downloads)
+    if (needsAction.value) return actionLabel(job)
+    return installJobTitle(job, formatMessage, formatMessage(messages.downloads))
+})
 const displayedTelemetry = useDownloadTelemetry(activeJobs)
 const triggerSpeed = computed(() => displayedTelemetry(triggerJob.value)?.speed_bytes_per_second)
 const hasLegacyDownload = computed(() => downloadManager.legacyDownloads.value.length > 0)
@@ -311,7 +333,7 @@ function jobTitle(job: InstallJobSnapshot) {
 }
 
 function progressPercent(job: InstallJobSnapshot) {
-    if (job.status === 'queued') return null
+    if (job.status === 'queued' || job.status === 'waiting_for_user') return null
     const fraction = installProgressFraction(job)
     return fraction === null ? null : fraction * 100
 }

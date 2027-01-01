@@ -194,6 +194,56 @@ function downloadingJob(provider: InstallJobSnapshot['provider']): InstallJobSna
     }
 }
 
+it('retries missing pack files directly and keeps manual imports separate', async () => {
+    const paused: InstallJobSnapshot = {
+        ...downloadingJob('modrinth'),
+        status: 'waiting_for_user',
+        pause_reason: { type: 'missing_required_content', failed_files: 1, paths: ['a.jar'] },
+        items: [{ id: 'a.jar', name: 'a.jar', status: 'failed', bytes_downloaded: 0 }],
+    }
+    const jobs = ref([paused])
+    const resume = vi.fn().mockResolvedValue(undefined)
+    const retry = vi.fn()
+    fixture.manager = {
+        initializationState: ref('ready'),
+        jobs,
+        activeJobs: jobs,
+        historyJobs: ref([]),
+        legacyDownloads: ref([]),
+        resume,
+        retry,
+    }
+    const wrapper = mount(Downloads, { global: { directives: { tooltip: () => {} } } })
+    try {
+        const card = () => wrapper.get('[data-install-job-id]')
+        expect(card().text()).toContain('Download failed')
+        expect(card().find('.animate-spin').exists()).toBe(false)
+        const retryMissing = () =>
+            card()
+                .findAll('button')
+                .find((button) => button.text().includes('Retry all missing files'))
+        await retryMissing()?.trigger('click')
+        await flushPromises()
+        expect(resume).toHaveBeenCalledWith(paused.job_id)
+        expect(retry).not.toHaveBeenCalled()
+        jobs.value = [
+            {
+                ...paused,
+                provider: 'curse_forge',
+                items: [
+                    { ...paused.items[0], status: 'skipped', manual_url: 'https://example.com' },
+                ],
+            },
+        ]
+        await nextTick()
+        expect(retryMissing()).toBeUndefined()
+        expect(card().text()).toContain('Complete missing files')
+        expect(card().text()).not.toContain('Download failed')
+    } finally {
+        wrapper.unmount()
+    }
+})
+
 it('links the slow-download hint to settings and distinguishes temporary and persistent dismissal', async () => {
     const storageKey = 'axolotl:downloads:hide-slow-downloads-hint'
     const previousPreference = localStorage.getItem(storageKey)

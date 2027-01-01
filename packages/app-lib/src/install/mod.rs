@@ -48,9 +48,9 @@ pub use runner::{
     import_instance_with_plan, install_content_batch, install_curseforge_world,
     install_existing_instance, install_pack_to_existing_instance,
     job_support_details, list_jobs, queue_content_change,
-    repair_cache_and_retry_job, resume_job, retry_job, retry_job_as_new,
-    skip_missing_content_and_resume_job, update_managed_curseforge_modpack,
-    upgrade_unmanaged_instance,
+    repair_cache_and_retry_job, resume_job, retry_download_job, retry_job,
+    retry_job_as_new, skip_missing_content_and_resume_job,
+    update_managed_curseforge_modpack, upgrade_unmanaged_instance,
 };
 
 /// Returns live observations, or the bounded capture saved with a historical job.

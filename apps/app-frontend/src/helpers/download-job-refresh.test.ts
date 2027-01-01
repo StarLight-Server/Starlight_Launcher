@@ -140,15 +140,18 @@ it('does not overwrite a newly retried job with an older terminal list response'
     expect(merged[0]).toBe(running)
 })
 
-it('keeps a newly announced active job missing from the older response', () => {
-    const announced = job('new', 'running', 1)
-    const merged = mergeRefreshedDownloadJobs(
-        [],
-        [announced],
-        new Map(),
-        new Map([['new', 1]]),
-        new Set(),
-        active,
-    )
-    expect(merged).toEqual([announced])
-})
+it.each(['running', 'failed', 'interrupted'])(
+    'keeps a newly announced %s job missing from the older response',
+    (status) => {
+        const announced = job('new', status, 1)
+        const merged = mergeRefreshedDownloadJobs(
+            [],
+            [announced],
+            new Map(),
+            new Map([['new', 1]]),
+            new Set(),
+            active,
+        )
+        expect(merged).toEqual([announced])
+    },
+)

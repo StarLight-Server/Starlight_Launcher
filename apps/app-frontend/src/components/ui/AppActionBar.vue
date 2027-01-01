@@ -316,7 +316,10 @@ import { useRoute, useRouter } from 'vue-router'
 
 import AppUpdateButton from '@/components/ui/app-update-button/index.vue'
 import DownloadCenterButton from '@/components/ui/DownloadCenterButton.vue'
-import { useInstallJobNotifications } from '@/composables/browse/install-job-notifications'
+import {
+    type DownloadNotificationReason,
+    useInstallJobNotifications,
+} from '@/composables/browse/install-job-notifications'
 import { useScopedEventListeners } from '@/composables/use-scoped-event-listeners'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { trackEvent } from '@/helpers/analytics'
@@ -1009,9 +1012,10 @@ function buildDownloadSignature(items: PopupNotificationProgressItem[]): string 
     return stateSignature ? `${itemSignature}|state:${stateSignature}` : itemSignature
 }
 
-function updateNotification(resummon = false): void {
+function updateNotification(reason?: DownloadNotificationReason): void {
     if (isDisposed()) return
-    const shouldResummon = resummon && !isDownloadsPage.value
+    const shouldResummon =
+        reason === 'attention' || (reason === 'new-download' && !isDownloadsPage.value)
     if (shouldResummon) {
         dismissed.value = false
         dismissedDownloadSignature.value = null
@@ -1037,9 +1041,11 @@ function updateNotification(resummon = false): void {
 
     if (notificationId.value && !getNotification()) {
         notificationId.value = null
-        dismissed.value = true
-        dismissedDownloadSignature.value = signature
-        persistDismissedDownloadSignature(signature)
+        if (!shouldResummon) {
+            dismissed.value = true
+            dismissedDownloadSignature.value = signature
+            persistDismissedDownloadSignature(signature)
+        }
     }
 
     if (dismissed.value && !shouldResummon) {
@@ -1077,7 +1083,7 @@ function updateNotification(resummon = false): void {
             onClick: hasDownloadNotificationItems.value ? goToDownloads : undefined,
         })
         notificationId.value = notif.id
-        if (isDownloadsPage.value) {
+        if (isDownloadsPage.value && !shouldResummon) {
             popupNotificationManager.collapseNotification(notif.id)
         }
         if (
@@ -1215,7 +1221,7 @@ async function refreshLoadingBars() {
     updateNotification()
 }
 
-const installJobNotifications = await useInstallJobNotifications({
+const installJobNotifications = useInstallJobNotifications({
     router,
     manager: downloadManager,
     handleError,
@@ -1262,7 +1268,7 @@ await subscribe(loading_listener, (payload: LoadingEventPayload) => {
                 updateNotification()
             } else {
                 removeNotification()
-                updateNotification(true)
+                updateNotification('new-download')
             }
         } else {
             updateNotification()
@@ -1271,7 +1277,12 @@ await subscribe(loading_listener, (payload: LoadingEventPayload) => {
 })
 
 function goToDownloads() {
-    router.push('/downloads')
+    const job = installJobNotifications.attentionJob.value
+    if (job && buildDownloadItems().length === 1) {
+        router.push({ path: '/downloads', query: { job: job.job_id } })
+    } else {
+        router.push('/downloads')
+    }
 }
 
 if (!isDisposed()) {

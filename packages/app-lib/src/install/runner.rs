@@ -993,11 +993,39 @@ fn prepare_resumed_job(job_state: &mut InstallJobState) {
     });
 }
 
-pub async fn retry_job_as_new(
+fn can_resume_pack_download(job: &store::InstallJobRecord) -> bool {
+    matches!(
+        job.status,
+        InstallJobStatus::Failed | InstallJobStatus::Interrupted
+    ) && job.state.retry_from_checkpoint
+        && job.state.is_new_pack_checkpoint()
+}
+
+/// Keep the original partial instance when a recoverable pack transfer failed.
+/// retry_job rechecks instance identity, the local archive and admission under
+/// the instance lock. Other downloads keep their separate history records.
+pub async fn retry_download_job(
     job_id: Uuid,
 ) -> crate::Result<InstallJobSnapshot> {
     let state = State::get().await?;
     let job = store::get_required(job_id, &state).await?;
+    if can_resume_pack_download(&job) {
+        return retry_job(job_id).await;
+    }
+    restart_download(job, &state).await
+}
+
+pub async fn retry_job_as_new(
+    job_id: Uuid,
+) -> crate::Result<InstallJobSnapshot> {
+    let state = State::get().await?;
+    restart_download(store::get_required(job_id, &state).await?, &state).await
+}
+
+async fn restart_download(
+    job: store::InstallJobRecord,
+    state: &State,
+) -> crate::Result<InstallJobSnapshot> {
     if !matches!(
         job.status,
         InstallJobStatus::Failed
@@ -1025,9 +1053,7 @@ pub async fn retry_job_as_new(
     let new_job = start(job.state.request).await?;
     // The spawned job may already have progressed (or finished) by the time
     // the command returns; hand the caller the freshest stored state.
-    Ok(store::get_required(new_job.job_id, &state)
-        .await?
-        .snapshot())
+    Ok(store::get_required(new_job.job_id, state).await?.snapshot())
 }
 
 pub async fn cancel_job(job_id: Uuid) -> crate::Result<InstallJobSnapshot> {

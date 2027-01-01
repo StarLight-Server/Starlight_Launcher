@@ -33,6 +33,45 @@ export const ANNOUNCEMENT_CHANGE_TYPES: readonly AnnouncementChangeType[] = [
 
 export const launcherAnnouncements: readonly LauncherAnnouncement[] = [
 	{
+		id: 'launcher-1.1.0-beta7',
+		version: '1.1.0-beta7',
+		publishedAt: '2027-01-01',
+		title: {
+			'en-US': 'Starlight Launcher 1.1.0-beta7',
+			'zh-CN': 'Starlight Launcher 1.1.0-beta7',
+		},
+		changes: {
+			changed: [
+				{
+					'en-US':
+						'Retrying a new modpack installation now reuses saved progress when available. You can retry missing files directly from the notification or the Downloads page.',
+					'zh-CN':
+						'新建整合包实例时，如果下载中断，重试会尽量复用已保存的进度。可直接从通知或下载页重试缺失文件。',
+				},
+			],
+			fixed: [
+				{
+					'en-US':
+						'Fixed mod and modpack downloads getting stuck after repeated connection drops. The launcher now retries the unfinished part and keeps completed parts.',
+					'zh-CN':
+						'修复模组和整合包在多次断流后可能卡住的问题。启动器会保留已完成的分段，继续下载未完成的部分。',
+				},
+				{
+					'en-US':
+						'Failed downloads now bring the notification back with a Retry button, even if you closed it. Packs that need manual downloads show that they require action.',
+					'zh-CN':
+						'下载失败时会自动弹出通知并提供重试按钮，无需手动打开下载页。需要手动补齐文件的整合包也会给出提示。',
+				},
+				{
+					'en-US':
+						'Clicking Retry multiple times no longer starts duplicate tasks. Previous attempts stay in download history without covering the new task’s progress.',
+					'zh-CN':
+						'修复连续点击重试可能重复创建任务的问题。旧记录保留在下载历史中，不再遮挡新任务的进度。',
+				},
+			],
+		},
+	},
+	{
 		id: 'launcher-1.1.0-beta6',
 		version: '1.1.0-beta6',
 		publishedAt: '2026-12-30',

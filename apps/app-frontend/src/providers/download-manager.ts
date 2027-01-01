@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { createContext } from '@modrinth/ui'
-import { computed, type ComputedRef, type Ref, ref } from 'vue'
+import { computed, type ComputedRef, type Ref, ref, shallowReactive } from 'vue'
 
 import {
     forgetHostedCreation,
@@ -10,9 +10,6 @@ import {
     markHostedCreationFailed,
 } from '@/composables/useHostedCreation'
 import { runHostedSync } from '@/composables/useHostedSync'
-import { createHostedDownloadFailures } from '@/helpers/hosted-download-failures'
-import { retryInstallJob } from '@/helpers/hosted-install-retry'
-import { getInstanceMode, onHostedPackAttemptStarted } from '@/helpers/hosted-packs'
 import { setCurseForgeManualDownloads } from '@/helpers/curseforge-manual'
 import {
     isRegressiveActiveJobSnapshot,
@@ -25,6 +22,9 @@ import {
     instance_listener,
     loading_listener,
 } from '@/helpers/events'
+import { createHostedDownloadFailures } from '@/helpers/hosted-download-failures'
+import { retryInstallJob } from '@/helpers/hosted-install-retry'
+import { getInstanceMode, onHostedPackAttemptStarted } from '@/helpers/hosted-packs'
 import {
     download_history_clear,
     download_job_cancel,
@@ -58,6 +58,7 @@ export const downloadBarTypes = new Set([
 export interface DownloadManager {
     initializationState: Ref<'loading' | 'ready' | 'error'>
     jobs: Ref<InstallJobSnapshot[]>
+    notificationJobs: ComputedRef<InstallJobSnapshot[]>
     pendingContentChanges: Ref<PendingContentChange[]>
     legacyDownloads: Ref<LoadingBar[]>
     activeJobs: ComputedRef<InstallJobSnapshot[]>
@@ -153,8 +154,11 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
     const lastJobActivity = new Map<string, number>()
     const cancellationRequests = new Map<string, 'pending' | 'accepted'>()
     const cancellationsInFlight = new Set<string>()
+    const restartsInFlight = new Map<string, Promise<void>>()
+    const replacedJobs = shallowReactive(new Set<string>())
     const reopenedJobs = new Map<string, string>()
     const confirmingJobs = new Set<string>()
+    const failureChecks = new Map<string, ReturnType<typeof setTimeout>>()
 
     function bumpJobRevision(jobId: string) {
         jobRevisions.set(jobId, (jobRevisions.get(jobId) ?? 0) + 1)
@@ -326,6 +330,11 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
                 pendingRequestUpdatesByJob.set(update.job_id, pending)
                 continue
             }
+            const status = next[jobIndex].status
+            if (!isActiveInstallJobStatus(status)) continue
+            if (update.type === 'failed' && status === 'running') {
+                scheduleFailureCheck(update.job_id)
+            }
             let job = mutableJobs.get(jobIndex)
             if (!job) {
                 const current = next[jobIndex]
@@ -351,7 +360,7 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
                 syncLiveByteProgress(job, updatedItems.get(job.job_id))
         for (const job of mutableJobs.values()) bumpJobRevision(job.job_id)
         for (const job of mutableJobs.values()) lastJobActivity.set(job.job_id, Date.now())
-        jobs.value = next
+        if (mutableJobs.size) jobs.value = next
     }
 
     function syncLiveByteProgress(
@@ -604,6 +613,23 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
         return job
     }
 
+    // One failed request can be followed by an automatic retry. Confirm the
+    // job's actual status, coalescing a burst of file failures into one read.
+    function scheduleFailureCheck(jobId: string) {
+        if (failureChecks.has(jobId) || syntheticIds.has(jobId)) return
+        const timer = setTimeout(async () => {
+            try {
+                const current = jobs.value.find((job) => job.job_id === jobId)
+                if (!disposed && current?.status === 'running') {
+                    await readCurrentJob(jobId).catch(handleError)
+                }
+            } finally {
+                failureChecks.delete(jobId)
+            }
+        }, 1000)
+        failureChecks.set(jobId, timer)
+    }
+
     function scheduleStaleRefresh() {
         if (disposed || staleRefreshTimer !== null) return
         staleRefreshTimer = setTimeout(async () => {
@@ -777,6 +803,16 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
         }
     }
 
+    // The same action is offered by the notification and the download page.
+    // Share the pending command so a double click cannot create two instances.
+    function restartOnce(jobId: string, action: (id: string) => Promise<void>) {
+        const pending = restartsInFlight.get(jobId)
+        if (pending) return pending
+        const restart = action(jobId).finally(() => restartsInFlight.delete(jobId))
+        restartsInFlight.set(jobId, restart)
+        return restart
+    }
+
     async function retry(jobId: string) {
         const revision = jobRevisions.get(jobId) ?? 0
         let job
@@ -791,13 +827,21 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
             })
             if (!job) return
             cancellationRequests.delete(jobId)
-            if (job.job_id === jobId && isActiveInstallJobStatus(job.status))
+            if (job.job_id !== jobId) {
+                // Keep the old attempt in history without pinning a stale
+                // failure and its Retry button above the new download.
+                replacedJobs.add(jobId)
+            } else if (isActiveInstallJobStatus(job.status)) {
+                replacedJobs.delete(jobId)
                 reopenedJobs.set(jobId, job.modified)
+            }
         } catch (error) {
             await readCurrentJob(jobId).catch(handleError)
             throw error
         }
-        await reconcileJob(job, revision)
+        // A new history entry has its own revision counter. Only a checkpoint
+        // retry of the original job can reuse the revision captured above.
+        await reconcileJob(job, job.job_id === jobId ? revision : 0)
     }
 
     async function retryHosted(instanceId: string, sourceJobId?: string) {
@@ -853,11 +897,13 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
     async function remove(jobId: string) {
         await download_job_delete(jobId)
         jobs.value = jobs.value.filter((job) => job.job_id !== jobId)
+        replacedJobs.delete(jobId)
     }
 
     async function clearHistory() {
         await download_history_clear()
         jobs.value = jobs.value.filter((job) => isActiveInstallJobStatus(job.status))
+        replacedJobs.clear()
     }
 
     const activeJobs = computed(() =>
@@ -897,6 +943,11 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
     return {
         initializationState,
         jobs,
+        notificationJobs: computed(() =>
+            replacedJobs.size
+                ? jobs.value.filter((job) => !replacedJobs.has(job.job_id))
+                : jobs.value,
+        ),
         pendingContentChanges,
         legacyDownloads,
         activeJobs,
@@ -906,9 +957,9 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
         start,
         refresh,
         cancel,
-        retry,
+        retry: (jobId) => restartOnce(jobId, retry),
         retryHosted,
-        resume,
+        resume: (jobId) => restartOnce(jobId, resume),
         skipMissingContent,
         remove,
         clearHistory,
@@ -925,8 +976,12 @@ export function createDownloadManager(handleError: (error: unknown) => void): Do
             lastJobActivity.clear()
             cancellationRequests.clear()
             cancellationsInFlight.clear()
+            restartsInFlight.clear()
+            replacedJobs.clear()
             reopenedJobs.clear()
             confirmingJobs.clear()
+            for (const timer of failureChecks.values()) clearTimeout(timer)
+            failureChecks.clear()
             pendingContentChanges.value = []
             initializing = false
             pendingInitialUpdates.length = 0
